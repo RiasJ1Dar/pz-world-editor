@@ -88,7 +88,8 @@ def chunks_of(x: int, y: int, w: int, h: int) -> set[tuple[int, int]]:
 
 
 def plan(p: dict) -> dict:
-    """What a project changes in an existing world: {api, basements: [placement records], chunks: [[wx, wy]]}."""
+    """What a project changes in an existing world: {api, basements: [placement records],
+    edits: [{kind: moved|moved_from|demolished|cleared, rect: [x, y, w, h]}], chunks: [[wx, wy]]}."""
     recs, chunks = [], set()
     for q in p.get("placements", []):
         r = placement(q["basement"], q["x"], q["y"], q.get("z", 0))
@@ -101,16 +102,19 @@ def plan(p: dict) -> dict:
             if a:
                 recs.append(a)
                 chunks |= chunks_of(a["x"], a["y"], a["w"] + 1, a["h"] + 1)
+    edits = []
     for m in p.get("moved", []):
         x, y, w, h = m["bbox"]
-        chunks |= chunks_of(m["to"][0] + (x - m["src"][0]), m["to"][1] + (y - m["src"][1]), w, h)
+        edits.append({"kind": "moved", "rect": [m["to"][0] + (x - m["src"][0]), m["to"][1] + (y - m["src"][1]), w, h]})
         if m.get("clear"):
-            chunks |= chunks_of(x, y, w, h)
+            edits.append({"kind": "moved_from", "rect": [x, y, w, h]})
     for d in p.get("demolished", []):
-        chunks |= chunks_of(*d["bbox"])
+        edits.append({"kind": "demolished", "rect": list(d["bbox"])})
     for c in p.get("cleared", []):
-        chunks |= chunks_of(*c["rect"])
-    return {"api": 1, "basements": recs, "chunks": sorted([list(c) for c in chunks])}
+        edits.append({"kind": "cleared", "rect": list(c["rect"])})
+    for e in edits:
+        chunks |= chunks_of(*e["rect"])
+    return {"api": 1, "basements": recs, "edits": edits, "chunks": sorted([list(c) for c in chunks])}
 
 
 def write_plan(root: Path, p: dict) -> str | None:

@@ -102,6 +102,15 @@ WORDS.update({k.lower(): v.lower() for k, v in list(WORDS.items()) if len(k.spli
 MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {1}… may change order)
     "Мод {} уже є: відкрийте його": "The mod {0} already exists: open it",
     "Немає проєкту {}": "No project {0}",
+    "Підвали модів {} і {} накладаються на {},{}: гра поставить лише один із них":
+        "The basements of mods {0} and {1} overlap at {2},{3}: the game places only one of them",
+    "Мод {} змінює карту там, де мод {} ставить підвал ({},{})":
+        "Mod {0} changes the map where mod {1} places a basement ({2},{3})",
+    "Моди {} і {} обидва замінюють клітинку карти {},{}: діятиме лише одна з них (порядок задає Map=)":
+        "Mods {0} and {1} both replace map cell {2},{3}: only one of them takes effect (Map= sets the order)",
+    "Підвал мода {} на {},{} стоїть у клітинці, яку замінює мод {}: гра його не поставить, якщо карта цього мода є в Map=":
+        "The basement of mod {0} at {1},{2} is in a cell that mod {3} replaces: the game will not place it "
+        "if that mod's map is in Map=",
     "Тіло запиту — не JSON: {}": "The request body is not JSON: {0}",
     "На місці {} стоїть: {}. Виберіть вільніше місце.": "At the place of {0} there is: {1}. Choose a freer place.",
     "Не знайдено теку гри {}: запустіть Project Zomboid хоч раз і повторіть.":

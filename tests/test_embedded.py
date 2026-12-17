@@ -109,6 +109,12 @@ class Embedded(unittest.TestCase):
         code, j = self._raw("/api/goto", b'{"x": "' + b"a" * (1 << 20) + b'"}')
         self.assertEqual((code, j.get("error")), (413, "The request is too big (over 1 MB)"))
 
+    def test_check_mods(self):
+        code, j = self._raw("/api/check_mods", json.dumps({"dirs": []}).encode())
+        self.assertEqual((code, j), (200, {"mods": [], "conflicts": []}))
+        code, j = self._raw("/api/check_mods", json.dumps({"dirs": [str(Path(__file__).parent)]}).encode())
+        self.assertEqual((code, j["mods"][0]["source"], j["conflicts"]), (200, "none", []))
+
     def test_goto_unknown_mod(self):
         code, j = self._raw("/api/goto", json.dumps({"mod": "NoSuchProject_xyz"}).encode(), lang="uk")
         self.assertEqual((code, j.get("error")), (404, "Немає проєкту NoSuchProject_xyz"))
