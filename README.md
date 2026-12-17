@@ -25,7 +25,8 @@
 - **Бібліотека Steam Workshop**: топ-20/50/100/200/500 або всі карти Workshop з розмірами, прев'ю й описом. Їх можна позначити галочками й завантажити через SteamCMD (анонімно). Повторно вже скачане не завантажується, а нові версії позначаються «є оновлення».
 - **Конвертер карт B41 → B42**: увесь мод карти переводиться в новий мод з клітинками 256×256 і тими самими координатами.
 - **Перевірка в грі** (необов'язково): тимчасовий світ із модом, гравець біля сходів.
-- **87 MCP-інструментів**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+- **«Встановити в гру»**: одна кнопка зберігає мод і кладе його в гру (`%USERPROFILE%\Zomboid\mods`), разом з Bunker Lift, якщо бункер глибокий. Стару копію в грі програма зберігає в резерв, а потім показує, що увімкнути в меню «Моди».
+- **88 MCP-інструментів**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
 | Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
@@ -115,7 +116,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ### Безпека
 
-- **Гра, теки Steam Workshop і профіль гравця лише читаються**: запис туди заборонено навіть через переходи (junction).
+- **Гра, теки Steam Workshop і профіль гравця лише читаються**: запис туди заборонено навіть через переходи (junction). Єдиний виняток — кнопка «Встановити в гру»: вона пише лише в `Zomboid\mods\<id мода>` (і `Zomboid\mods\BunkerLift`), а стару копію спершу зберігає в `temp\worlded-backups\game-mods`.
 - **Писати можна тільки в робочу теку** (`mods`, `projects`, `temp`). Перед кожною зміною файл копіюється (`.worlded-mcp-backup`, для модів — `temp\worlded-backups`), а копії можна відновити (`backups_list`, `backup_restore`).
 - **Мережа** потрібна лише бібліотеці Workshop: відкриті сторінки Steam Workshop, відкритий виклик `GetPublishedFileDetails` (без ключа) і SteamCMD з анонімним входом.
 
@@ -164,7 +165,8 @@ The game's files are only read. Writes go only to the work folder, and every cha
 - **Steam Workshop library**: top 20/50/100/200/500 or all map mods with size, previews and description; downloads through SteamCMD (anonymous), duplicate protection and update detection.
 - **B41 → B42 map converter**.
 - **In-game check** (optional): a throw-away game profile, your own profile is not touched.
-- **87 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+- **«Встановити в гру» (install into the game)**: saves the mod and copies it into `%USERPROFILE%\Zomboid\mods` (with Bunker Lift for deep bunkers), backing up an older copy, then says what to enable.
+- **88 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
 ### Install (for players)
 

@@ -115,3 +115,4 @@ button.info:hover,button.info.on{color:#fff;border-color:var(--accent);backgroun
 #setup li small{color:var(--muted);margin-left:6px;word-break:break-all}
 #setupLog{max-height:140px;overflow:auto;background:var(--bg);padding:8px;border-radius:6px;font-size:12px;color:var(--muted);white-space:pre-wrap}
 #setupLog:empty{display:none}#setup .row{display:flex;justify-content:flex-end;margin-top:12px}
+#tab-project .row{flex-wrap:wrap}#projGame{flex-basis:100%;background:#2e7d4f;border-color:#2e7d4f;color:#fff}#projGame:hover{background:#38965f}

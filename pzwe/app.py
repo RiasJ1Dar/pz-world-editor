@@ -103,7 +103,7 @@ POST = {
     "setup_start": lambda: __import__("pzwe.firstrun", fromlist=["start"]).start(),
     "check": E.check, "find_spots": E.find_spots, "project_new": E.project_new, "project_set": E.project_set,
     "project_add": E.project_add, "project_move": E.project_move, "project_remove": E.project_remove,
-    "build": E.project_build, "test": E.test_start, "closeup": E.closeup, "view": E.view,
+    "build": E.project_build, "install_game": E.install_to_game, "test": E.test_start, "closeup": E.closeup, "view": E.view,
     "mods_available": E.mods_available, "mod_open": E.mod_open, "mod_buildings": E.mod_buildings,
     "mod_building_preview": E.mod_building_preview, "mod_convert": E.mod_convert,
     "workshop_list": E.workshop_list, "workshop_download": E.workshop_download, "workshop_status": E.workshop_status, "workshop_info": E.workshop_info,

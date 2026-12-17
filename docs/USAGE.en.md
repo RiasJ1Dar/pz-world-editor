@@ -92,6 +92,8 @@ Items already downloaded are never downloaded twice. Each downloaded mod opens i
 
 «Перевірити в грі» (check in game) launches the game itself, with a throw-away profile in `temp\runs`; your own profile is not touched.
 
+«Встановити в гру» (install into the game) saves the mod and copies it into `%USERPROFILE%\Zomboid\mods\<mod id>` (plus Bunker Lift for deep bunkers); an older copy is backed up first. Then in the game: Mods → enable it → start a **new** world (for moved or demolished houses pick the mod's map above Muldraugh, KY).
+
 ## Troubleshooting
 
 | Message | Fix |

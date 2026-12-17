@@ -272,7 +272,8 @@ def write_mod(out_dir: str, mod_id: str, placements: list[dict], name: str | Non
     # the lift used to live inside each mod (single player, then shared/server parts): now it is the Bunker Lift
     # mod, so those old copies go (backed up above); the same list as PZ Server Config's BasementLifts.AllPaths
     for rel in (("client", "BunkerLift.lua"), ("shared", "BunkerLiftCore.lua"), ("server", "BunkerLiftServer.lua")):
-        (v42 / "media" / "lua" / rel[0] / mod_id / rel[1]).unlink(missing_ok=True)
+        if mod_id != LIFT_MOD_ID:  # these are the Bunker Lift mod's own files
+            (v42 / "media" / "lua" / rel[0] / mod_id / rel[1]).unlink(missing_ok=True)
     lf = v42 / "media" / "lua" / "shared" / mod_id / "BunkerLiftData.lua"
     if not lift:
         lf.unlink(missing_ok=True)

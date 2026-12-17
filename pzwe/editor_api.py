@@ -538,6 +538,59 @@ def project_build(mod_id: str) -> dict:
     return placement.save_project(p)
 
 
+# ------------------------------------------------------------------ into the player's game
+
+def _copy_into_game(src: Path, name: str) -> dict:
+    """Copy one mod folder to <player profile>\\mods\\<name>, the folder the game lists mods from. The only place
+    in the player's profile this program writes; an older copy there is backed up first (temp\\worlded-backups)."""
+    import shutil
+    from . import config
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
+        raise ValueError(f"bad mod folder name: {name}")
+    mods = config.PLAYER_PROFILE / "mods"
+    dest = mods / name
+    if dest.resolve().parent != mods.resolve() or dest.is_symlink() or (hasattr(dest, "is_junction") and dest.is_junction()):
+        raise PermissionError(f"{dest}: not a plain folder of the game's mods, left alone")
+    backup = None
+    if dest.exists():
+        backup = config.ZOMBOID_ROOT / "temp" / "worlded-backups" / "game-mods" / name / time.strftime("%Y%m%d-%H%M%S")
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(dest, backup)
+        shutil.rmtree(dest)
+    mods.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("worlded-project.json", ".worlded-mcp-backup", "*.bak"))
+    return {"mod": name, "to": str(dest), "backup": str(backup) if backup else None}
+
+
+def install_to_game(mod_id: str) -> dict:
+    """Save the mod and put it into the player's game (%USERPROFILE%\\Zomboid\\mods\\<mod id>), with the
+    Bunker Lift mod too when a bunker needs it. Then: enable it in the game's Mods menu and start a NEW world."""
+    from . import basements, config
+    if not config.PLAYER_PROFILE.is_dir():
+        raise FileNotFoundError(f"Не знайдено теку гри {config.PLAYER_PROFILE}: запустіть Project Zomboid хоч раз і повторіть.")
+    built = project_build(mod_id)
+    src = Path(built["mod"])
+    name = next((l.split("=", 1)[1].strip() for l in (src / "42" / "mod.info").read_text(encoding="utf-8").splitlines()
+                 if l.startswith("name=")), mod_id)
+    done = [_copy_into_game(src, mod_id)]
+    lift = None
+    if next(src.glob("42/media/lua/shared/*/BunkerLiftData.lua"), None):
+        extra = basements.with_lift_mod([str(src)])[1:]
+        if extra:
+            done.append(_copy_into_game(Path(extra[0]), basements.LIFT_MOD_ID))
+            lift = "installed"
+        else:
+            lift = "workshop"
+    maps = [d.name for d in sorted((src / "42" / "media" / "maps").glob("*")) if (d / "map.info").exists()]
+    steps = [f"У грі: «Моди» → увімкніть «{name}»" + (" і «Bunker Lift»" if lift else "") + "."]
+    if lift == "workshop":
+        steps.append("Для ліфта в бункері підпишіться в Steam Workshop на Bunker Lift (3857720053).")
+    if maps:
+        steps.append(f"Під час створення світу виберіть карту «{maps[0]}» над «Muldraugh, KY» (перенесені й знесені будинки).")
+    steps.append("Створіть новий світ: у вже почату гру підвали й зміни карти не потраплять.")
+    return {"installed": done, "name": name, "lift": lift, "maps": maps, "steps": steps}
+
+
 # ------------------------------------------------------------------ in-game test
 
 _tests: dict[str, dict] = {}
@@ -795,6 +848,12 @@ def register(mcp) -> None:
     def _build(mod_id: str) -> dict:
         """Write the mod files from the project (mod.info, Basements.lua); the old folder is backed up."""
         return project_build(mod_id)
+
+    @mcp.tool(name="editor_install_to_game")
+    def _install_to_game(mod_id: str) -> dict:
+        """Save the mod and copy it into the player's game (%USERPROFILE%\\Zomboid\\mods\\<mod id>, plus the Bunker
+        Lift mod if a bunker needs it); an older copy there is backed up. Returns what to enable in the game."""
+        return install_to_game(mod_id)
 
     @mcp.tool(name="editor_test_start")
     def _test_start(mod_id: str) -> dict:

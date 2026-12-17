@@ -1342,6 +1342,15 @@ $('#projSave').onclick = async () => {
     loadProjects(S.project.mod_id);
   } catch (e) { msg(esc(e.message), 'bad'); }
 };
+$('#projGame').onclick = async () => {
+  if (!S.project.mod_id) return msg('Спершу створіть або відкрийте мод.', 'bad');
+  msg('<span class="spin"></span>Зберігаю мод і кладу в гру…');
+  try {
+    const r = await api('install_game', {mod_id: S.project.mod_id});
+    msg(`Мод «${esc(r.name)}» у грі.\n` + r.steps.map(t => '• ' + esc(t)).join('\n'), 'ok');
+    loadProjects(S.project.mod_id);
+  } catch (e) { msg(esc(e.message), 'bad'); }
+};
 $('#projTest').onclick = async () => {
   const pp = S.project, mapEdits = (pp.cleared || []).length + (pp.demolished || []).length + (pp.moved || []).length;
   if (!pp.mod_id || (!pp.placements.length && !mapEdits))
@@ -1438,7 +1447,7 @@ async function ensureSetup() {
   await loadCatalog(); await loadProjects();
   checkWorkshopUpdates();
   const u = new URLSearchParams(location.search);
-  if (u.get('mod')) await openProject(u.get('mod'), !u.get('x'));
+  if (u.get('mod')) { await openProject(u.get('mod'), !u.get('x')); tab('project'); }
   if (u.get('x')) goTo(+u.get('x'), +u.get('y'), 2);
   syncLoop();
 })();
