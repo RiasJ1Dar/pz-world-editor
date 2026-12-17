@@ -33,8 +33,50 @@ EDGE = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "M
 _i = int
 _EMPTY_PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
                            "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+WINDOW_TITLE = "Редактор світу — Project Zomboid"  # <title> of app/index.html: the Edge app window's caption
+_GOTO = {"seq": 0, "mod": None, "x": None, "y": None}
+
+
+def _to_front() -> bool:
+    """Bring the editor window to the front (restore it if minimised)."""
+    try:
+        import win32api
+        import win32con
+        import win32gui
+    except ImportError:
+        return False
+    found = []
+
+    def cb(h, _):
+        if win32gui.IsWindowVisible(h) and win32gui.GetWindowText(h) == WINDOW_TITLE:
+            found.append(h)
+        return True
+    win32gui.EnumWindows(cb, None)
+    for h in found[:1]:
+        try:
+            if win32gui.IsIconic(h):
+                win32gui.ShowWindow(h, win32con.SW_RESTORE)
+            # Windows lets only the foreground process change the foreground window; a lone Alt press unlocks it
+            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
+            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+            win32gui.SetForegroundWindow(h)
+            return True
+        except Exception:
+            win32gui.FlashWindow(h, True)
+    return False
+
+
+def goto(mod: str | None = None, x: int | None = None, y: int | None = None, **_) -> dict:
+    """From another program (the server configurator): open project `mod` and/or go to x,y; window to the front.
+    The page picks the request up within ~1.5 s (goto_poll)."""
+    _GOTO.update(seq=_GOTO["seq"] + 1, mod=mod or None, x=int(x) if x is not None else None,
+                 y=int(y) if y is not None else None)
+    return {"ok": True, "seq": _GOTO["seq"], "front": _to_front()}
+
+
 GET = {  # name -> (function, {param: type})
     "ping": (lambda: {"ok": True}, {}),
+    "goto_poll": (lambda: dict(_GOTO), {}),
     "setup": (lambda: __import__("pzwe.firstrun", fromlist=["status"]).status(), {}),
     "info": (E.info, {}),
     "towns": (lambda: {"towns": E.towns()}, {}),
@@ -57,6 +99,7 @@ GET = {  # name -> (function, {param: type})
              {"basement": str, "limit": _i}),
 }
 POST = {
+    "goto": goto,
     "setup_start": lambda: __import__("pzwe.firstrun", fromlist=["start"]).start(),
     "check": E.check, "find_spots": E.find_spots, "project_new": E.project_new, "project_set": E.project_set,
     "project_add": E.project_add, "project_move": E.project_move, "project_remove": E.project_remove,

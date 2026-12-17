@@ -1372,6 +1372,15 @@ $('#projTest').onclick = async () => {
 
 // changes made by Claude (MCP) land in the same file: pick them up
 async function syncLoop() {
+  try {  // «Відкрити в редакторі» from the server configurator: POST /api/goto {mod, x, y}
+    const g = await api('goto_poll');
+    if (S.gotoSeq === undefined) S.gotoSeq = g.seq;
+    else if (g.seq > S.gotoSeq) {
+      S.gotoSeq = g.seq;
+      if (g.mod) { await loadProjects(g.mod); await openProject(g.mod, g.x == null); tab('project'); }
+      if (g.x != null && g.y != null) goTo(g.x, g.y, Math.max(S.s, 2));
+    }
+  } catch (e) { /* server busy or project missing */ }
   try {
     if (S.project.mod_id) {
       const r = await api('project_mtime?mod_id=' + encodeURIComponent(S.project.mod_id));

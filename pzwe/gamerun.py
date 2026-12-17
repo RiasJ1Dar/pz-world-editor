@@ -185,14 +185,14 @@ def window(pid: int) -> int:
     return found[0] if found else 0
 
 
-def capture(pid: int, out: Path) -> str | None:
-    """Save the game window's picture to `out`; None on success, else the reason."""
+def capture(pid: int, out: Path, hwnd: int | None = None) -> str | None:
+    """Save the game window's picture to `out` (or the window `hwnd`); None on success, else the reason."""
     import ctypes
 
     import win32gui
     import win32ui
     from PIL import Image, ImageGrab
-    h = window(pid)
+    h = hwnd or window(pid)
     if not h:
         return f"no window for pid {pid}"
     l, t, r, b = win32gui.GetClientRect(h)

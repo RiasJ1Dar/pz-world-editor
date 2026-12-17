@@ -269,13 +269,16 @@ def write_mod(out_dir: str, mod_id: str, placements: list[dict], name: str | Non
               "Events.OnLoadMapZones.Add(addBasements)", ""]
     lua.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     files.append(str(lua))
-    if lift:
+    # the lift used to live inside each mod (single player, then shared/server parts): now it is the Bunker Lift
+    # mod, so those old copies go (backed up above); the same list as PZ Server Config's BasementLifts.AllPaths
+    for rel in (("client", "BunkerLift.lua"), ("shared", "BunkerLiftCore.lua"), ("server", "BunkerLiftServer.lua")):
+        (v42 / "media" / "lua" / rel[0] / mod_id / rel[1]).unlink(missing_ok=True)
+    lf = v42 / "media" / "lua" / "shared" / mod_id / "BunkerLiftData.lua"
+    if not lift:
+        lf.unlink(missing_ok=True)
+    else:
         lifts = [l for l in (lift_data(r, custom.get(r["choices"][0]) or vanilla["basements"].get(r["choices"][0]))
                              for r in report if len(r["choices"]) == 1) if l]
-        old = v42 / "media" / "lua" / "client" / mod_id / "BunkerLift.lua"  # the single-player lift of before
-        if old.exists():
-            old.unlink()  # backed up above
-        lf = v42 / "media" / "lua" / "shared" / mod_id / "BunkerLiftData.lua"
         if lifts:
             lf.parent.mkdir(parents=True, exist_ok=True)
             lf.write_text(lift_lua(lifts, mod_id), encoding="utf-8", newline="\n")
