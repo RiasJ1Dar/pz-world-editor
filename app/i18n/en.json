@@ -298,6 +298,14 @@
     "ws.stUpdate": "update available",
     "ws.sum": "Selected {0}, {1} · free on disk {2}",
     "ws.top": "<button data-top=\"{0}\" class=\"{1}\">top {2}</button>",
-    "ws.unselect": "Remove from the selection"
+    "ws.unselect": "Remove from the selection",
+    "hist.undo": "Undo: {0} (Ctrl+Z), steps: {1}",
+    "hist.undoNone": "Nothing to undo (Ctrl+Z)",
+    "hist.redo": "Redo: {0} (Ctrl+Shift+Z), steps: {1}",
+    "hist.redoNone": "Nothing to redo (Ctrl+Shift+Z)",
+    "hist.undoing": "Undoing: {0}…",
+    "hist.redoing": "Redoing: {0}…",
+    "hist.undone": "Undone: {0}",
+    "hist.redone": "Redone: {0}"
   }
 }

@@ -298,6 +298,14 @@
     "ws.stUpdate": "є оновлення",
     "ws.sum": "Вибрано {0}, {1} · вільно на диску {2}",
     "ws.top": "<button data-top=\"{0}\" class=\"{1}\">топ-{2}</button>",
-    "ws.unselect": "Зняти з вибору"
+    "ws.unselect": "Зняти з вибору",
+    "hist.undo": "Скасувати: {0} (Ctrl+Z), кроків: {1}",
+    "hist.undoNone": "Немає що скасовувати (Ctrl+Z)",
+    "hist.redo": "Повернути: {0} (Ctrl+Shift+Z), кроків: {1}",
+    "hist.redoNone": "Немає що повертати (Ctrl+Shift+Z)",
+    "hist.undoing": "Скасовую: {0}…",
+    "hist.redoing": "Повертаю: {0}…",
+    "hist.undone": "Скасовано: {0}",
+    "hist.redone": "Повернуто: {0}"
   }
 }

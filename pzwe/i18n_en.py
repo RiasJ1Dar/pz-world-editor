@@ -16,6 +16,16 @@ from .worldmap import TYPES, TYPES_EN
 CYR = re.compile(r"[А-Яа-яІіЇїЄєҐґ]")
 
 WORDS = {
+    # undo steps (pzwe/history.py LABELS) and their messages
+    "Перейменування": "Rename", "Підвал": "Basement", "Переміщення підвалу": "Basement moved",
+    "Видалення підвалу": "Basement removed", "Перенесення будинку": "House moved",
+    "Скасування перенесення": "Move taken back", "Знесення будинку": "House demolished",
+    "Повернення будинку": "House restored", "Розчищення ділянки": "Area cleared",
+    "Повернення рослин": "Plants restored", "Додано на карту": "Added to the map",
+    "Прибрано з карти": "Removed from the map", "Облаштування бункера": "Bunker furnished",
+    "Немає що скасовувати": "Nothing to undo", "Немає що повертати": "Nothing to redo",
+    "Проєкт змінено поза редактором після цього кроку: скасувати його вже не можна":
+        "The project was changed outside the editor after this step: it can no longer be undone",
     # towns
     "Малдро": "Muldraugh", "Вест-Пойнт": "West Point", "Ріверсайд": "Riverside", "Роузвуд": "Rosewood",
     "Марч-Рідж": "March Ridge", "Луїсвілл": "Louisville", "Екрон": "Ekron", "Ірвінгтон": "Irvington",

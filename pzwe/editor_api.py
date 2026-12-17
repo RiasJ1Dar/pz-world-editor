@@ -15,7 +15,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import placement, render, worldmap, worldvec
+from . import history, placement, render, worldmap, worldvec
 from .config import GAME_MAPS, RUNS_DIR
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -328,6 +328,7 @@ def project_new(mod_id: str, name: str = "") -> dict:
     return project_open(mod_id)
 
 
+@history.undoable
 def project_set(mod_id: str, name: str | None = None) -> dict:
     p = project_open(mod_id)
     if name is not None:
@@ -337,6 +338,7 @@ def project_set(mod_id: str, name: str | None = None) -> dict:
     return project_open(mod_id)
 
 
+@history.undoable
 def project_add(mod_id: str, name: str, x: int, y: int, force: bool = False) -> dict:
     """Add a placement after check(); a blocked spot is refused unless force."""
     p = project_open(mod_id)
@@ -351,6 +353,7 @@ def project_add(mod_id: str, name: str, x: int, y: int, force: bool = False) -> 
     return out
 
 
+@history.undoable
 def project_move(mod_id: str, index: int, x: int, y: int) -> dict:
     p = project_open(mod_id)
     p.pop("mtime", None)
@@ -365,6 +368,7 @@ def project_move(mod_id: str, index: int, x: int, y: int) -> dict:
     return out
 
 
+@history.undoable
 def project_remove(mod_id: str, index: int) -> dict:
     p = project_open(mod_id)
     p.pop("mtime", None)
@@ -381,6 +385,7 @@ def house_move_check(src_x: int, src_y: int, dst_x: int, dst_y: int, mod_id: str
     return house_copy.plan(src_x, src_y, dst_x, dst_y, margin, mod_id=mod_id, source=source)
 
 
+@history.undoable
 def house_move(mod_id: str, src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 6,
                source: dict | None = None) -> dict:
     """Copy the game house to the new place as a map mod (the project's mods/<mod_id>); returns the result
@@ -469,6 +474,7 @@ def mod_building_preview(slug: str, key: str) -> dict:
     return {"file": str(out), "squares": len(sq)}
 
 
+@history.undoable
 def house_move_remove(mod_id: str, index: int) -> dict:
     """Take a moved house out of the project; its map cell is built again without it."""
     from . import house_copy
@@ -483,6 +489,7 @@ def house_demolish_check(x: int, y: int, mod_id: str | None = None, margin: int 
     return house_copy.demolish_plan(x, y, margin, mod_id=mod_id)
 
 
+@history.undoable
 def house_demolish(mod_id: str, x: int, y: int, margin: int = 2) -> dict:
     """Take the game house on x,y off the map as a map mod (the project's mods/<mod_id>); returns the result
     and the project with the house recorded in "demolished"."""
@@ -494,6 +501,7 @@ def house_demolish(mod_id: str, x: int, y: int, margin: int = 2) -> dict:
     return {"result": r, "project": project_open(mod_id)}
 
 
+@history.undoable
 def house_demolish_remove(mod_id: str, index: int) -> dict:
     """Bring a demolished house back; its map cell is built again."""
     from . import house_copy
@@ -508,6 +516,7 @@ def area_clear_check(x: int, y: int, w: int, h: int, what: str = "all", mod_id: 
     return house_copy.clear_plan(x, y, w, h, what, mod_id=mod_id)
 
 
+@history.undoable
 def area_clear(mod_id: str, x: int, y: int, w: int, h: int, what: str = "all") -> dict:
     """Clear trees (what="trees") or trees, bushes and undergrowth (what="all") off the area as a map mod."""
     from . import house_copy
@@ -517,11 +526,29 @@ def area_clear(mod_id: str, x: int, y: int, w: int, h: int, what: str = "all") -
     return {"result": r, "project": project_open(mod_id)}
 
 
+@history.undoable
 def area_clear_remove(mod_id: str, index: int) -> dict:
     """Give a cleared area its plants back; its map cells are built again."""
     from . import house_copy
     r = house_copy.unclear_area(mod_id, index)
     return {"result": r, "project": project_open(mod_id)}
+
+
+def project_undo(mod_id: str) -> dict:
+    """Take back the last change of the project (Ctrl+Z); the map cells it touched are built again."""
+    r = history.undo(mod_id)
+    return {**project_open(mod_id), "history": r}
+
+
+def project_redo(mod_id: str) -> dict:
+    """Do again the last change undone (Ctrl+Shift+Z)."""
+    r = history.redo(mod_id)
+    return {**project_open(mod_id), "history": r}
+
+
+def project_history(mod_id: str) -> dict:
+    """{undo: label|None, redo: label|None, undo_steps, redo_steps}"""
+    return history.state(mod_id)
 
 
 def project_checks(mod_id: str) -> list[dict]:
@@ -557,6 +584,7 @@ def _extras_done(mod_id: str, p: dict, **more) -> dict:
     return out
 
 
+@history.undoable
 def extra_add(mod_id: str, kind: str, x: int, y: int, z: int = 0, kits: list[str] | None = None,
               script: str | None = None, dir: str = "S", r: int = 20) -> dict:
     """Add a stash (kits), a car (script, dir), a zombie-free zone (radius r) or the start point to the project."""
@@ -567,6 +595,7 @@ def extra_add(mod_id: str, kind: str, x: int, y: int, z: int = 0, kits: list[str
     return _extras_done(mod_id, p, check_warnings=warn)
 
 
+@history.undoable
 def extra_remove(mod_id: str, kind: str, index: int = 0) -> dict:
     from . import extras
     p = project_open(mod_id)
@@ -574,6 +603,7 @@ def extra_remove(mod_id: str, kind: str, index: int = 0) -> dict:
     return _extras_done(mod_id, p)
 
 
+@history.undoable
 def bunker_furnish(mod_id: str, index: int, kits: list[str] | None = None, zone_r: int = 20,
                    spawn: bool = True) -> dict:
     """«Облаштувати бункер»: start inside placement #index, a stash in its biggest room, no zombies around the door."""
@@ -973,6 +1003,17 @@ def register(mcp) -> None:
     def _remove(mod_id: str, index: int) -> dict:
         """Remove placement #index (0-based) from the project."""
         return project_remove(mod_id, index)
+
+    @mcp.tool(name="editor_undo")
+    def _undo(mod_id: str) -> dict:
+        """Take back the last change of the project (same as Ctrl+Z in the window): one step = one editing
+        call (a placement, a moved/demolished house, a cleared area, a stash…). Map cells it touched are rebuilt."""
+        return project_undo(mod_id)
+
+    @mcp.tool(name="editor_redo")
+    def _redo(mod_id: str) -> dict:
+        """Do again the last change taken back by editor_undo (Ctrl+Shift+Z)."""
+        return project_redo(mod_id)
 
     @mcp.tool(name="editor_build_mod")
     def _build(mod_id: str) -> dict:

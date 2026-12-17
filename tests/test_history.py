@@ -1,0 +1,74 @@
+"""history: undo and redo of project changes, map cells rebuilt with them."""
+import json
+import shutil
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pzwe import editor_api as E, history, house_copy, placement  # noqa: E402
+from pzwe.backup import MOD_BACKUPS  # noqa: E402
+from pzwe.config import GAME_DIR  # noqa: E402
+
+HAVE_GAME = (GAME_DIR / "media" / "binmap").is_dir()
+M = "WETestUndo"
+
+
+@unittest.skipUnless(HAVE_GAME, "the game is not installed")
+class Undo(unittest.TestCase):
+    def setUp(self):
+        self.tearDown()
+
+    def tearDown(self):
+        for d in (placement.MODS_DIR / M, history.HISTORY_DIR / M, MOD_BACKUPS / M):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_steps(self):
+        E.project_new(M)
+        self.assertEqual(E.project_history(M)["undo"], None)
+        E.project_add(M, "lot_basement_house_23", 10644, 9750)
+        E.project_add(M, "lot_basement_house_23", 10700, 9750, force=True)
+        E.project_set(M, name="Нова назва")
+        h = E.project_history(M)
+        self.assertEqual((h["undo"], h["undo_steps"], h["redo"]), ("Перейменування", 3, None))
+        self.assertEqual(E.project_undo(M)["name"], M)
+        p = E.project_undo(M)
+        self.assertEqual((len(p["placements"]), p["history"]["redo_steps"]), (1, 2))
+        p = E.project_redo(M)
+        self.assertEqual(len(p["placements"]), 2)
+        E.project_remove(M, 0)  # a new change drops what could be redone
+        h = E.project_history(M)
+        self.assertEqual((h["redo"], h["undo"]), (None, "Видалення підвалу"))
+        with self.assertRaises(ValueError):
+            E.project_redo(M)
+
+    def test_failed_call_is_no_step(self):
+        E.project_new(M)
+        with self.assertRaises(Exception):
+            E.project_remove(M, 5)
+        self.assertEqual(E.project_history(M)["undo_steps"], 0)
+
+    def test_map_cell_follows(self):
+        E.project_new(M)
+        E.area_clear(M, 10560, 9700, 12, 12, "all")
+        md = house_copy.map_dir(M)
+        self.assertEqual(len(list(md.glob("*.lotheader"))), 1)
+        p = E.project_undo(M)
+        self.assertEqual((p.get("cleared", []), p["history"]["cells"]), ([], [[41, 37]]))
+        self.assertEqual(list(md.glob("*.lotheader")), [])  # the cell is the game's again
+        E.project_redo(M)
+        self.assertEqual(len(list(md.glob("*.lotheader"))), 1)
+
+    def test_outside_change_refused(self):
+        E.project_new(M)
+        E.project_add(M, "lot_basement_house_23", 10644, 9750)
+        f = placement.MODS_DIR / M / placement.PROJECT_FILE
+        p = json.loads(f.read_text(encoding="utf-8"))
+        p["name"] = "edited by hand"
+        f.write_text(json.dumps(p), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            E.project_undo(M)
+
+
+if __name__ == "__main__":
+    unittest.main()

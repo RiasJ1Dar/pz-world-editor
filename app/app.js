@@ -392,6 +392,9 @@ cv.addEventListener('wheel', e => {
 }, {passive: false});
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
+  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
+    e.preventDefault(); undoRedo(e.code === 'KeyY' || e.shiftKey); return;
+  }
   const v = {'1': 'terrain', '2': 'types', '3': '3d'}[e.key];
   if (v) setView(v);
   if (e.key === 'Escape') stopPlacing();
@@ -1242,7 +1245,27 @@ function drawExtras() {
 
 // ------------------------------------------------------------------ project (file on disk = shared with Claude via MCP)
 const EMPTY = () => ({mod_id: '', name: '', map: 'Muldraugh, KY', placements: [], mtime: 0});
-function setProject(p) { S.project = p || EMPTY(); refreshProject(); }
+function setProject(p) { S.project = p || EMPTY(); refreshProject(); refreshHistory(); }
+async function refreshHistory() {
+  const id = S.project.mod_id;
+  const h = id ? await api('project_history?mod_id=' + encodeURIComponent(id)).catch(() => null) : null;
+  S.history = h || {};
+  $('#projUndo').disabled = !(h && h.undo); $('#projRedo').disabled = !(h && h.redo);
+  $('#projUndo').title = h && h.undo ? t('hist.undo', esc(h.undo), h.undo_steps) : t('hist.undoNone');
+  $('#projRedo').title = h && h.redo ? t('hist.redo', esc(h.redo), h.redo_steps) : t('hist.redoNone');
+}
+async function undoRedo(redo) {
+  if (!S.project.mod_id || !(redo ? S.history?.redo : S.history?.undo)) return;
+  const what = redo ? S.history.redo : S.history.undo;
+  $('#status').textContent = t(redo ? 'hist.redoing' : 'hist.undoing', what);
+  try {
+    const p = await api(redo ? 'project_redo' : 'project_undo', {mod_id: S.project.mod_id});
+    setProject(p);
+    $('#status').textContent = t(redo ? 'hist.redone' : 'hist.undone', what);
+  } catch (e) { alert(e.message); refreshHistory(); }
+}
+$('#projUndo').onclick = () => undoRedo(false);
+$('#projRedo').onclick = () => undoRedo(true);
 async function newProject() {
   const id = prompt(t('proj.newPrompt'), 'MyBunkers');
   if (!id) return false;
