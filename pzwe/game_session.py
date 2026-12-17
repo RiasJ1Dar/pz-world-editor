@@ -253,7 +253,7 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
 def _wait_ready(s: dict, pz, ids: list[str], timeout: int) -> None:
     profile, proc = s["profile"], s["proc"]
     deadline = time.monotonic() + timeout
-    next_click = 0.0
+    next_click, clicks = 0.0, 0
     console = profile / "console.txt"
     while True:
         rf = pz.result_file(profile, ids)
@@ -271,11 +271,11 @@ def _wait_ready(s: dict, pz, ids: list[str], timeout: int) -> None:
         if time.monotonic() > deadline:
             s["state"] = "timeout while loading"
             break
-        if time.monotonic() > next_click and console.exists() and \
-                "game loading took" in console.read_text(encoding="utf-8", errors="replace") and "world\tstarted" not in text:
-            time.sleep(2)
-            pz.click_start(profile)
-            next_click = time.monotonic() + 6
+        if time.monotonic() > next_click and "world\tstarted" not in text and pz.start_screen(profile):
+            time.sleep(2 if not clicks else 0)
+            pz.click_start(profile, attempt=clicks)
+            clicks += 1
+            next_click = time.monotonic() + 4
         time.sleep(0.5)
 
 

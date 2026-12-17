@@ -230,13 +230,16 @@ def spawn_point(name: str, x: int, y: int, z: int = 0, avoid: frozenset = frozen
 
 def write_spawns(root: Path, p: dict) -> str | None:
     """42/worlded-spawns.json in the built mod: a spawn point per placement, for a server (PZ Server Config reads it;
-    the project file is not copied onto a server). Removed when the project has no basements."""
+    the project file is not copied onto a server), and the start point first as kind start. Removed when there is neither."""
     f = Path(root) / "42" / SPAWNS_FILE
     rows = []
+    if p.get("spawn"):  # the project's start point («Облаштувати бункер»): a server puts players there first
+        sp = p["spawn"]
+        rows.append({"kind": "start", "x": sp["x"], "y": sp["y"], "z": sp.get("z", 0)})
     for i, q in enumerate(p.get("placements", [])):
         s = q.get("spawn")
         if s:
-            rows.append({"index": i, "basement": q["basement"], "entry": {"x": q["x"], "y": q["y"], "z": q.get("z", 0)},
+            rows.append({"kind": "basement", "index": i, "basement": q["basement"], "entry": {"x": q["x"], "y": q["y"], "z": q.get("z", 0)},
                          **{k: s[k] for k in ("x", "y", "z", "room", "free")}})
     if not rows:
         f.unlink(missing_ok=True)

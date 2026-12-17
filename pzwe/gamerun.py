@@ -246,8 +246,35 @@ def click(pid: int, x: int, y: int) -> bool:
     return True
 
 
-def click_start(profile: Path, pid: int | None = None) -> None:
-    """after a world loads the game waits on the «Start game» button (bottom centre): click it"""
+def post_click(pid: int, x: int, y: int) -> bool:
+    """Press the left button in the game window by window messages: needs neither focus nor the real mouse, so it
+    works while someone uses the computer or another window covers the game."""
+    import win32api
+    import win32con
+    import win32gui
+    h = window(pid)
+    if not h:
+        return False
+    lp = win32api.MAKELONG(int(x), int(y))
+    win32gui.PostMessage(h, win32con.WM_MOUSEMOVE, 0, lp)
+    win32gui.PostMessage(h, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lp)
+    time.sleep(0.4)  # the loading screen reads "button is down" once a frame
+    win32gui.PostMessage(h, win32con.WM_LBUTTONUP, 0, lp)
+    return True
+
+
+def start_screen(profile: Path) -> bool:
+    """The world has loaded and the game waits for a click on its loading screen."""
+    con = profile / "console.txt"
+    if not con.exists():
+        return False
+    t = con.read_text(encoding="utf-8", errors="replace")
+    return "game loading took" in t and "exit zombie.gameStates.GameLoadingState" not in t
+
+
+def click_start(profile: Path, pid: int | None = None, attempt: int = 0) -> None:
+    """after a world loads the game waits on the «Start game» button (bottom centre): click it. A window-message click
+    first (the game takes a press anywhere in its window); from the third try also a real click, which needs focus."""
     w, h = 1280, 720
     for line in (profile / "options.ini").read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("width="):
@@ -259,9 +286,14 @@ def click_start(profile: Path, pid: int | None = None) -> None:
         pid = json.loads(meta.read_text(encoding="utf-8")).get("pid") if meta.exists() else None
     if pid:
         try:
-            click(int(pid), w // 2, h - 55)
+            post_click(int(pid), w // 2, h - 55)
         except Exception:
             pass
+        if attempt >= 2:
+            try:
+                click(int(pid), w // 2, h - 55)
+            except Exception:
+                pass
 
 
 def close_window(pid: int) -> None:
@@ -305,16 +337,15 @@ def run(mod_dirs, probe=None, timeout=180, shot="shot.png", watch=0, lang="UA", 
     rows: list[str] = []
     try:
         deadline = time.monotonic() + timeout
-        next_click = 0.0
+        next_click, clicks = 0.0, 0
         while True:
             rf = result_file(profile, ids)
-            con = profile / "console.txt"
-            if world and time.monotonic() > next_click and con.exists() \
-                    and "game loading took" in con.read_text(encoding="utf-8", errors="replace") \
-                    and not (rf and "world\tstarted" in rf.read_text(encoding="utf-8")):
-                time.sleep(2)
-                click_start(profile, proc.pid)
-                next_click = time.monotonic() + 6
+            if world and time.monotonic() > next_click and start_screen(profile):
+                time.sleep(2 if not clicks else 0)
+                click_start(profile, proc.pid, clicks)
+                clicks += 1
+                res["start_clicks"] = clicks
+                next_click = time.monotonic() + 4
             if rf:
                 rows = rf.read_text(encoding="utf-8").splitlines()
                 if rows and (rows[-1] == "done\tPASS" or rows[-1].startswith("error\t")):

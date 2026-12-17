@@ -101,6 +101,7 @@ class Furnish(unittest.TestCase):
             j = json.loads(f.read_text(encoding="utf-8"))
             self.assertEqual(j["api"], 1)
             row = j["spawns"][0]
+            self.assertEqual(row["kind"], "basement")
             self.assertEqual((row["index"], row["basement"], row["z"], row["free"]),
                              (0, "lot_basement_coldwar_bunker_01", -4, True))
             self.assertEqual(row["entry"], {"x": 5997, "y": 5414, "z": 0})
