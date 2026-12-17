@@ -2,7 +2,7 @@
 
 **Українська** · [English](#english)
 
-> **0.5.0 — останній окремий випуск.** Далі редактор світу розвивається всередині конфігуратора сервера [PZ Server Config](https://github.com/RiasJ1Dar/pz-server-config): там він відкривається у вкладці «Світ», і всі оновлення виходять разом із конфігуратором. Окремий `PzWorldEditor.exe` 0.5.0 і далі працює сам.
+> **Редактор світу тепер живе в конфігураторі сервера** [PZ Server Config](https://github.com/RiasJ1Dar/pz-server-config): там він відкривається у вкладці «Світ» і оновлюється разом із конфігуратором. Випуски тут, починаючи з 0.5.1, — це «двигун», який конфігуратор вшиває в себе. Окремий `PzWorldEditor.exe` і далі працює сам, але нових можливостей для окремого вікна вже не буде.
 
 Редактор світу для **Project Zomboid (Build 42)** у Windows. У ньому можна ставити на карту підвали й бункери, переносити, зносити й розчищати будинки, брати будівлі з чужих карт-модів, а результат зберігати звичайним модом. Він працює двома способами:
 
@@ -151,7 +151,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ## English
 
-> **0.5.0 is the last standalone release.** From now on the world editor lives inside the server configurator [PZ Server Config](https://github.com/RiasJ1Dar/pz-server-config): it opens in the "World" tab, and updates ship with the configurator. The standalone `PzWorldEditor.exe` 0.5.0 keeps working on its own.
+> **The world editor now lives inside the server configurator** [PZ Server Config](https://github.com/RiasJ1Dar/pz-server-config): it opens in the "World" tab and is updated with the configurator. From 0.5.1 on, the releases here are the "engine" the configurator embeds. The standalone `PzWorldEditor.exe` keeps working on its own, but the standalone window gets no new features.
 
 **World editor for Project Zomboid (Build 42)** on Windows. It places basements and bunkers, moves, demolishes and clears houses, takes buildings from other map mods, and saves the result as an ordinary mod. Two ways to use it:
 
