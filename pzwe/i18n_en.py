@@ -92,6 +92,8 @@ WORDS = {
     "Потрібен .zip мода або тека мода": "A mod .zip or a mod folder is needed",
     "Немає такого комплекту: спершу editor_kits": "No such set: call editor_kits first",
     "Лише у вбудованому режимі.": "Embedded mode only.",
+    "Запит завеликий (понад 1 МБ)": "The request is too big (over 1 MB)",
+    "Тіло запиту має бути об'єктом JSON": "The request body must be a JSON object",
 }
 # building type labels in lower case (used in «стоїть будівель: житло, офіси»)
 WORDS.update({TYPES[k][0].lower(): TYPES_EN[k].lower() for k in TYPES})
@@ -99,6 +101,8 @@ WORDS.update({k.lower(): v.lower() for k, v in list(WORDS.items()) if len(k.spli
 
 MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {1}… may change order)
     "Мод {} уже є: відкрийте його": "The mod {0} already exists: open it",
+    "Немає проєкту {}": "No project {0}",
+    "Тіло запиту — не JSON: {}": "The request body is not JSON: {0}",
     "На місці {} стоїть: {}. Виберіть вільніше місце.": "At the place of {0} there is: {1}. Choose a freer place.",
     "Не знайдено теку гри {}: запустіть Project Zomboid хоч раз і повторіть.":
         "The game folder {0} was not found: start Project Zomboid at least once and try again.",

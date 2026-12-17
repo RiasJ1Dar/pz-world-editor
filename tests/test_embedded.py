@@ -88,6 +88,32 @@ class Embedded(unittest.TestCase):
         v = json.loads(body)
         self.assertEqual((v["api"], v["embedded"], v["app"]), (1, True, "PzWorldEditor"))
 
+    def _raw(self, path: str, data: bytes, lang: str = "en") -> tuple[int, dict]:
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            c.request("POST", path, data, {"X-PZWE-Token": TOKEN, "X-PZWE-Lang": lang,
+                                           "Content-Type": "application/json"})
+            r = c.getresponse()
+            return r.status, json.loads(r.read() or b"{}")
+        except (ConnectionError, OSError):
+            return -1, {}  # the editor may close the socket while a refused body is still being sent
+        finally:
+            c.close()
+
+    def test_bad_bodies(self):
+        code, j = self._raw("/api/goto", b"{not json")
+        self.assertEqual(code, 400)
+        self.assertTrue(j["error"].startswith("The request body is not JSON"), j)
+        self.assertEqual(self._raw("/api/goto", b"[1, 2]")[0], 400)
+        code, j = self._raw("/api/goto", b'{"x": "' + b"a" * (1 << 20) + b'"}')
+        self.assertEqual((code, j.get("error")), (413, "The request is too big (over 1 MB)"))
+
+    def test_goto_unknown_mod(self):
+        code, j = self._raw("/api/goto", json.dumps({"mod": "NoSuchProject_xyz"}).encode(), lang="uk")
+        self.assertEqual((code, j.get("error")), (404, "Немає проєкту NoSuchProject_xyz"))
+        self.assertEqual(self._raw("/api/goto", b'{"x": 10600, "y": 9700}')[0], 200)
+
     def test_token_required(self):
         self.assertEqual(_req(self.port, "/api/version", token=None)[0], 403)
         self.assertEqual(_req(self.port, "/api/version", token="wrong")[0], 403)

@@ -129,9 +129,23 @@ def _to_front() -> bool:
     return False
 
 
+class HttpError(Exception):
+    """An answer with this status and {"error": message} (a bad request, not a fault of the editor)."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+MAX_BODY = 1 << 20  # POST bodies: the page sends small JSON; anything bigger is refused
+
+
 def goto(mod: str | None = None, x: int | None = None, y: int | None = None, **_) -> dict:
     """From another program (the server configurator): open project `mod` and/or go to x,y; window to the front.
     The page picks the request up within ~1.5 s (goto_poll)."""
+    from .placement import MODS_DIR, PROJECT_FILE
+    if mod and not (MODS_DIR / str(mod) / PROJECT_FILE).is_file():
+        raise HttpError(404, f"Немає проєкту {mod}")
     _GOTO.update(seq=_GOTO["seq"] + 1, mod=mod or None, x=int(x) if x is not None else None,
                  y=int(y) if y is not None else None)
     return {"ok": True, "seq": _GOTO["seq"], "front": _to_front()}
@@ -228,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method: str):
         if not self._allowed():
             n = int(self.headers.get("Content-Length") or 0)
-            if 0 < n <= 1 << 20:
+            if 0 < n <= MAX_BODY:
                 self.rfile.read(n)  # read the refused body: otherwise Windows resets the connection
             self.close_connection = True
             return self._send(403, b"forbidden", "text/plain")
@@ -263,9 +277,24 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(fn(**{k: t(q[k]) for k, t in types.items() if k in q}))
                 if method == "POST" and name in POST:
                     n = int(self.headers.get("Content-Length") or 0)
-                    body = json.loads(self.rfile.read(n) or b"{}")
+                    if n > MAX_BODY:
+                        # read it away first (Windows resets a socket closed with unread data, and the client would
+                        # see a broken connection instead of this answer); past 16 MB just drop the connection
+                        left = n if n <= 16 * MAX_BODY else 0
+                        while left > 0:
+                            left -= len(self.rfile.read(min(left, 1 << 16)) or b"x" * left)
+                        self.close_connection = True
+                        raise HttpError(413, "Запит завеликий (понад 1 МБ)")
+                    try:
+                        body = json.loads(self.rfile.read(n) or b"{}")
+                    except ValueError as e:  # not JSON, or not UTF-8
+                        raise HttpError(400, f"Тіло запиту — не JSON: {e}") from None
+                    if not isinstance(body, dict):
+                        raise HttpError(400, "Тіло запиту має бути об'єктом JSON")
                     return self._json(POST[name](**body))
             self._send(404, b"not found", "text/plain")
+        except HttpError as e:
+            self._json({"error": str(e)}, e.code)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self._json({"error": str(e)}, 500)
