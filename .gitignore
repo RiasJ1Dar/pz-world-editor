@@ -14,3 +14,4 @@ spzm_proxy.py
 spzm_tools_cache.json
 process_whitelist.json
 UnrealEngineMCP_IPC/
+.archify/

@@ -1,98 +1,186 @@
-# worlded MCP: міст Claude до редакторів карти Project Zomboid (B42)
+# PZ World Editor
 
-MCP-сервер `worlded` (`server.py`, Python 3 + FastMCP) дає Claude працювати з картою:
-- з проєктами WorldEd / TileZed / BuildingEd (`tools\PZ_Mapping_Tools`);
-- зі скомпільованими лотами гри;
-- з підвалами (Basements API).
+**Українська** · [English](#english)
 
-Зареєстровано в Claude Code (user scope) і в `%APPDATA%\Claude\claude_desktop_config.json`. Резервна копія конфігурації: `.bak-2026-12-14-worlded`.
+Редактор світу для **Project Zomboid (Build 42)** у Windows. У ньому можна ставити на карту підвали й бункери, переносити, зносити й розчищати будинки, брати будівлі з чужих карт-модів, а результат зберігати звичайним модом. Він працює двома способами:
 
-- **Одна гра — багато перевірок** (`pzwe/game_session.py`, `editor_game_*`): гра запускається один раз і читає файл команд (`tp`, `pos`, `sq`, `rooms`, `walk`, `doors open`, `lights on`, `ui off`, `hour`, `lua`). Сесію можна лишити відкритою для людини й під'єднатися до неї пізніше. Перевірено 17.12.2026: персонаж сам зійшов сходами з поверхні в секретний бункер.
-- **Ліфт бункера** (з 17.12 окремий мод `BunkerLift` у `mods\BunkerLift`, спільний із конфігуратором; мод підвалів пише лише зупинки — `media/lua/shared/<мод>/BunkerLiftData.lua`, `basements.lift_data`, `lift_lua`; тестові сесії додають мод ліфта самі): у бункерах, глибших за −1, правий клік біля входу чи всередині → «Ліфт бункера» → поверхня або поверх із приміщеннями. Везе й речі з підлоги поруч (до 2 клітинок). Машини між поверхами в грі не їздять, тож в'їзду для машини немає. Перевірено 17.12.2026 у грі: гравець і три речі з підлоги проїхали з −1 на −13, на −17 і назад на поверхню. У сесіях вимкнено «Break On Error»: у режимі `-debug` гра інакше зупиняється в налагоджувачі на першій помилці Lua.
-- **Комплекти «хата + бункер»** (`pzwe/kits.py`, `editor_kits`, `editor_kit_place`, у вікні «Каталог → Комплекти»): будинки гри з гаражем, що стоять окремо (до сусідів від 25 клітинок), під які лізе вибраний бункер, а сходи стають на голу підлогу всередині (спершу гараж, коридор, комора). Найвідокремленіший — біля Роузвуда (8166, 12391, сусіди за 95 клітинок). Мод `RosewoodHouseBunker` перевірено 17.12.2026 у грі: гра прорізала підлогу в коридорі, гравець зійшов у бункер.
-- **Перенесення будинку** (`pzwe/house_copy.py`, `editor_house_copy_check`, `editor_house_copy`, `editor_house_copy_remove`; у вікні — кнопка «Перенести будинок в інше місце» в картці будинку): будинок гри з двором копіюється на нове місце модом карти (`mods/<мод>/42/media/maps/<мод>/`, одна клітинка 256×256 замість ванільної), дерева довкола вирубуються, кімнати лишаються з тими самими назвами, тож гра наповнить їх як звичайно. Оригінал стоїть де стояв. Перевірки місця для підвалу бачать перенесений будинок, якщо мод карти належить тому самому проєкту. Для сесії гри мапа мода ставиться перед «Muldraugh, KY». Перенесення записуються в проєкт (`worlded-project.json`, `moved`), а клітинка щоразу збирається заново: ванільна клітинка + усі перенесення в неї (старі файли — у резервну копію). Тому будинок можна прибрати, а кілька будинків уживаються в одній клітинці. Вікно малює перенесені будинки блакитним, бо карта місцевості береться з файлів гри. Тека карти містить і тексти `.source`: перед публікацією їх треба прибрати з мода.
-- **Вирубка ділянки** (`house_copy.clear_area`, `editor_area_clear_check`, `editor_area_clear`, `editor_area_clear_remove`; у вікні — «Вирубати ділянку» в картці порожнього місця, потім два кути на карті). Прямокутник до 200×200: знімаються дерева або дерева, кущі й підлісок, трава й будівлі лишаються. Запис — `cleared` у проєкті; повернути рослини можна зі списку «Вирубані ділянки». «Перевірити в грі» для проєкту без підвалів ставить гравця посеред ділянки й рахує дерева довкола.
-- **Вхід у підвал на вигляді будинку** (`pzwe/houseview.py`, `house_views`; у вікні: будинок → «Додати підвал» → вибрати підвал). Відкривається перший поверх будинку з усіма точками, де можуть стати сходи вниз; найкраща (за кімнатою: гараж, хол, комора…, `placement.ROOM_PREF`) — жовта. Наведення показує сходи й контур підвалу під землею, клік вибирає, «Поставити вхід тут» відкриває звичайну перевірку з «Додати в проєкт».
-  - Три вигляди. «Зверху»: тайли гри, підлога розгорнута в квадрати, меблі власними спрайтами, стіни по межах кімнат, двері й вікна. «Ізометрія»: рівень 0 без даху, як у грі. «Схема кімнат»: лише контури.
-  - `house_stair_spots` перевіряє кандидатів у порядку кімнат (ліміт 400), тож гараж у дальньому кінці великого будинку не губиться. Підлога гаража більше не вважається «асфальтом чи дорогою».
-- **Будівлі з чужих модів** (`pzwe/modimport.py`, `editor_mods_available`, `editor_mod_open`; у вікні — Каталог → «З модів»). Мод карти (тека чи .zip, лоти B41 або B42) відкривається в бібліотеку `temp\worlded-imports\<slug>`. Його будівлі можна подивитись і поставити у свій мод тим самим перенесенням (`editor_house_move` з `source={"import": slug, "key": key}`). Тайли B41, яких у B42 немає, замінюються (старі дерева jumbo стають маркерами дерев) або випадають з підрахунком. Будівлі з власних тайлів мода поки не ставляться (`missing_tilesets`).
-- **Бібліотека зі Steam Workshop** (`pzwe/workshop.py`, `editor_workshop_list`, `editor_workshop_download`, `editor_workshop_status`; у вікні — «Бібліотека Steam Workshop…» у вкладці «З модів»).
-  - **Список.** Найпопулярніші карти (тег Map, за кількістю підписників): топ-20/50/100/200/500 або всі (≈3400). Порядок дають сторінки Workshop, розміри й теги — відкритий `GetPublishedFileDetails`. Кеш на добу.
-  - **Вибір.** Галочки поштучно, «Позначити всі нові», підсумок розміру і вільне місце на диску: завантаження, що не влізе, не почнеться.
-  - **Завантаження.** SteamCMD анонімно, у фоні, в `temp\downloads\workshop`. Кожен скачаний мод одразу відкривається в бібліотеку будівель.
-  - **Захист від дублів.** Уже скачане (і підписки Steam) двічі не качається ні з вікна, ні через MCP. Якщо у Workshop новіша версія (за `appworkshop_108600.acf`), предмет позначено «є оновлення» і його можна перекачати.
-  - **Оновлення.** Під час запуску вікно перевіряє скачані моди, і на кнопці з'являється число оновлень.
-- **Конвертер карт B41 → B42** (`pzwe/convert.py`, `editor_mod_convert`).
-  - **Що робить.** Увесь мод карти B41 (клітинки 300×300, чанки 10×10) переводиться в новий мод `mods\<id>_B42` (256×256, чанки 8×8, `42\mod.info`, `common\`) з тими самими світовими координатами.
-  - **Кімнати й будівлі** ріжуться по нових межах клітинок.
-  - **Щільність зомбі** переноситься по чанках.
-  - **Точки появи** (`worldX/worldY + posX`) переводяться у світові.
-  - **Решта файлів.** `objects.lua`, `worldmap.xml`, `thumb.png` копіюються. Власні тайли мода (`.pack`, `.tiles`) їдуть разом і записуються в `mod.info`.
-  - **Навігацію** перебудовує редактор (`--import-lot-sources`, потім `--rebuild-lot-source-navigation`).
-  - Перевірено на Rosewood VHS (1 клітинка B41 → 6 B42, 9 будівель, 82 кімнати; малюнок як в оригіналі). У грі ще не перевірено.
-- **Знесення будинку** (`house_copy.demolish_house`, `editor_house_demolish_check`, `editor_house_demolish`, `editor_house_demolish_remove`; у вікні — «Знести будинок» у картці будинку і «Знести старий будинок» після перенесення, тож разом це справжнє перенесення). Будинок гри зникає з клітинки мода: кімнати, поверхи, дах і підвал. На його місці лягає трава, переважна в дворі. У дворі (2 клітинки довкола) лишаються тільки земля, рослини й доріжки. Будівлі поруч і клітинку навколо них не чіпаємо. Запис іде в проєкт (`demolished`), клітинку збирають так: ваніль, мінус знесені будинки, плюс перенесені.
-  - **Пастка гри, яку обходимо.** Гра читає `.lotheader` усіх карт, що мають клітинку, і додає в покажчик кімнат кімнати з кожної (`IsoMetaGrid.loadCell` для кожного `MapFiles`, `consolidateBuildings`). Без обходу порожня ділянка лишається «кімнатою» знесеного будинку. Тому мод отримує `DemolishedHouses.lua`: на `OnLoadMapZones` (покажчик уже складено, квадрати ще не завантажено) він прибирає з покажчика кімнати ванільної будівлі, звіряючи її межі.
-  - Перевірено в грі 17.12.2026: на місці знесеного будинку немає тайлів будинку й кімнат (`room=-`, гравець «outside»), копія в тій самій клітинці має всі 13 кімнат.
-  - Контур будинку на карті гри (М) лишається: карту гри мод не змінює.
-- **Виправлене місце сходів** (`basements.STAIR_FIXES`): у закоментованому описі гри `lot_basement_government_06_secret` сходи записано на y=57, а у файлі вони на y=59–60; без виправлення вхід опинявся поруч зі сходами.
+- **вікно для людини**: карта всього світу, каталоги, перевірки місця, проєкти;
+- **MCP-сервер `worlded`** для Claude чи іншого ШІ-клієнта. Кнопки вікна й MCP-інструменти `editor_*` викликають ті самі функції, тож Claude і людина працюють з одним проєктом.
 
-## Безпека
-- **Куди пише.** Лише в `mods\`, `projects\` і `temp\runs\` (`pzwe\config.py`).
-- **Що заборонено.** Гра, профіль гравця, `projects\translation-ua` (і переходи на нього, зокрема `mods\UACompletionB42*`: шлях перевіряється через realpath), `tools\pzmod`, `apps\server-config`.
-- **Резервні копії.** Кожна правка спершу робить копію: для файлів поза модами — у `.worlded-mcp-backup\<час>` поруч із файлом, для файлів у `mods\` — у `temp\worlded-backups\<шлях у mods>\<час>` (у моді копій бути не може: гра виконує всі `.lua` у `media/lua`, з підтеками теж, тож стара копія `Basements.lua` спрацювала б, перевірено 17.12.2026). `backups_list` / `backup_restore` знаходять обидва місця.
-- **Гра.** Запускається лише через `pzmod run --world`, з тимчасовим профілем у `temp\runs\worlded-preview-*`.
+Файли гри редактор лише читає. Пише він тільки в робочу теку і перед кожною зміною робить резервну копію.
 
-## Інструменти (65)
-| Група | Інструменти |
+![Карта світу у вікні редактора](docs/images/01-map.jpg)
+
+**Детальна інструкція з користування — [docs/USAGE.md](docs/USAGE.md).**
+
+### Що вміє
+
+- **Карта всього світу** з файлів гри у трьох виглядах: місцевість, типи будівель (житло, магазини, поліція, медицина…) з легендою та 3D з поверхами будинків. Клік по будинку показує тип, поверхи, кімнати й підвал.
+- **Підвали й бункери** (Basements API гри): каталог усіх 332 підвалів гри з описовими назвами українською й англійською, розміром, глибиною та мініатюрою. Місце для сходів програма перевіряє за лотами гри: чи не заважають чужі кімнати, підвали, вода, стіни, дерева, меблі чи дорога. Результат — мод `Basements.lua`, а клітинок карти він не змінює.
+- **Вхід у підвал на вигляді будинку.** Будинок показано зверху й в ізометрії, як у грі, з усіма точками, де можуть стати сходи вниз. Найкраща точка (гараж, хол, комора) позначена жовтим. Наведення показує сходи й контур підвалу під землею.
+- **Комплекти «хата + бункер»**: окремі будинки гри з гаражем, під які пасує вибраний бункер, зі сходами всередині.
+- **Будинки гри**: 9102 будівлі карти, зведені в 3114 видів з назвами й описом.
+- **Перенесення будинку** на нове місце, **знесення** будинку й **вирубка** ділянки. Результат — мод карти, що перекриває клітинку 256×256. Кожну зміну можна скасувати.
+- **Будівлі з чужих модів**: карта-мод (тека чи `.zip`, лоти B41 або B42) відкривається в бібліотеку, і її будівлі можна поставити у свій мод.
+- **Бібліотека Steam Workshop**: топ-20/50/100/200/500 або всі карти Workshop з розмірами, прев'ю й описом. Їх можна позначити галочками й завантажити через SteamCMD (анонімно). Повторно вже скачане не завантажується, а нові версії позначаються «є оновлення».
+- **Конвертер карт B41 → B42**: увесь мод карти переводиться в новий мод з клітинками 256×256 і тими самими координатами.
+- **Перевірка в грі** (необов'язково): тимчасовий світ із модом, гравець біля сходів.
+- **87 MCP-інструментів**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+
+| Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
-| Огляд | `worlded_status`, `projects_list`, `game_maps_list`, `world_coords` |
-| WorldEd `.pzw` | `world_describe`, `world_cell`, `world_edit_lot`, `world_edit_object`, `world_set_generate_lots` |
-| BuildingEd `.tbx` | `building_describe`, `building_edit_room`, `building_paint_rooms` |
-| TileZed `.tmx` | `cellmap_describe`, `cellmap_objects`, `cellmap_tiles_at`, `cellmap_set_tile` |
-| Лоти гри | `lots_copy_game_cells`, `lots_describe_cell`, `lots_find_rooms`, `lots_get_square`, `lots_set_square`, `lots_rename_room`, `lots_export_sources`, `lots_import` |
-| Малюнки | `render_world_area` (ізометрія до 160×160, `marks` — рамки), `render_world_map` (карта згори до 2048×2048, вигляди terrain / buildings / 3d), `map_viewer` (HTML з трьома виглядами), `render_building_iso` (будівля чи бункер в ізометрії по рівнях), `render_cell_map`, `render_building_plan`, `tilesets_search`, `render_tileset` |
-| Збирання | `world_generate_lots` (кнопка Generate Lots у вікні WorldEd) |
-| Підвали | `basements_catalog`, `basement_mod_write` |
-| Гра | `game_preview` (новий світ без зомбі, гравець у x,y,z, звіт про кімнати й тайли, знімок) |
-| Копії | `backups_list`, `backup_restore` |
-| Редактор світу | `editor_info`, `editor_towns`, `editor_view`, `editor_closeup`, `editor_buildings_in`, `editor_building_at`, `editor_cell_buildings`, `editor_catalog`, `editor_catalog_preview`, `editor_check`, `editor_find_spots`, `editor_houses`, `editor_house_preview`, `editor_house_places`, `editor_house_basements`, `editor_house_spots`, `editor_projects`, `editor_project_open`, `editor_project_new`, `editor_project_rename`, `editor_place`, `editor_move`, `editor_remove`, `editor_build_mod`, `editor_test_start`, `editor_test_status`, `editor_game_start`, `editor_game_status`, `editor_game_cmd`, `editor_game_shot`, `editor_game_stop`, `editor_open_window` |
+| ![Точки входу на вигляді зверху](docs/images/06-entrance-top.png) | ![Точки входу в ізометрії](docs/images/07-entrance-iso.png) |
+| **Типи будівель** | **3D** |
+| ![Будівлі за призначенням](docs/images/02-types.png) | ![3D-вигляд](docs/images/03-3d.png) |
+| **Бібліотека Steam Workshop** | **Проєкт = мод** |
+| ![Бібліотека Workshop](docs/images/09-workshop.png) | ![Проєкт](docs/images/05-project.png) |
 
-## Програма «Редактор світу»
-Вікно для людини: `WorldEditor.cmd` (або `.venv\Scripts\python.exe -I worldeditor.py`, без вікна: `--no-window`, адреса http://127.0.0.1:48790).
-- Карта всього світу з плиток гри (`pyramid.zip`), три вигляди: Місцевість, Типи будівель (з `worldmap.xml`), 3D (висоти з лотів). Клавіші 1/2/3, колесо — масштаб, перетягування — рух.
-- Клік по будинку: тип, поверхи, підвал, кімнати, «Показати зблизька» (малюнок тайлами гри).
-- Каталог: 332 готові підвали й бункери гри. Назви описові (`pzwe/catalog_names.py`): вид · розмір · форма · для чого (з баром, зі зброярнею, комора…) · рівні · без меблів · «вид N» для однакових, нумерація від меншого. Кнопка «i» розкриває опис: розмір підлоги, кімнати за видами, поверхи, кількість меблів, і де такий підвал уже вбудований у карту (48 записів, 51 місце; кнопка «Показати, де він уже є в грі»). Є й англійські назви та опис (`pzwe/catalog_names_en.py`), для конфігуратора. Сортування: спершу менші / більші, за глибиною, за назвою; фільтр розміру: малі (до 150 клітинок), середні (150–600), великі. «Розмістити» → клік на карті → перевірка місця (червоне — не можна, жовте — можна з увагою, зелене — вільно) → «Додати в проєкт».
-- «Будинки гри» в каталозі: 9102 будівлі карти, зведені в 3114 видів (однакові кімнати й розмір), з назвами на кшталт «Будинок · 2 поверхи · середній · квадратний · 3 спальні · 11 кімнат · з гаражем на 1 машину · вид 1» і описом «i» (площа, кімнати, гараж і скільки машин уміщує — оцінка ≈24 кв. на машину, скільки таких на карті). Читаються прямо з `.lotheader` гри (`pzwe/houses.py`, 2 с, далі кеш). «Показати на карті», «Інша копія», «Додати сюди підвал чи бункер».
-- Будинок → підвал: клік по будинку → «Додати підвал чи бункер» → список: що пасує під будинок за розміром, бункери, більші підвали → вибір → на карті зелені точки, де всередині будинку можна зробити вхід (чиста підлога, без стін і меблів, під землею нічого не заважає) → клік по точці → перевірка → «Додати в проєкт».
-- Підвал під будинком: сходи можна ставити й усередині будинку, на чисту підлогу (так роблять ванільні підвали: гра прорізає підлогу). `editor_find_spots(where="inside")` шукає такі місця.
-- Проєкт = мод у `mods\<назва>\` (файл `worlded-project.json`): «Зберегти мод» пише `mod.info` і `Basements.lua`, «Перевірити в грі» запускає тимчасовий світ.
-- **Усе те саме Claude робить через MCP `editor_*` без вікна**: це ті самі функції (`pzwe/editor_api.py`). Проєкт лежить у файлі, тож зміни Claude вікно підхоплює саме (раз на 1,5 с), а зміни у вікні Claude бачить через `editor_project_open`.
-- Обмеження: через Basements API ставляться лише підвали й бункери, і гра розставляє їх, коли створює **новий** світ. Звичайні будівлі — це правка клітинок карти (`lots_*` / WorldEd): у новому світі видно все, у старому збереженні — лише там, де гравець ще не був.
+Мапа, тайли й спрайти на знімках — з гри Project Zomboid (© The Indie Stone). Програма бере їх з вашої встановленої гри і з собою не поширює.
 
-## Підвали й бункери
-- **Як працює.** `basement_mod_write` пише мод, який через `Basements.getAPIv1()` додає підвал у точці сходів. Клітинки карти він не змінює.
-- **Лише нові світи.** Гра вирішує, де будуть підвали, коли створює світ (`map_basements.bin` у збереженні).
-- **Глибина.** Береться із заголовка `.pzby`: бункер холодної війни має 4 рівні (z −4…−1).
-- **Шум у лозі з `-debug`.** Підвали з кімнатою `emptyoutside` (бункер холодної війни та ще 6) дають повідомлення `checkBuildingAndRoomIDs ... roomDef missing`. Це діагностика гри, сам підвал працює.
-- **Приклад.** `mods\RiversideColdWarBunker`: сходи на 5997,5414 біля футбольного поля Ріверсайда. Перевірено в грі 14.12.2026: кімнати на −4…−1, сходи на −1, отвір на поверхні.
+### Як це влаштовано
 
-## Що перевірено і що ні
-- **Перевірено:**
-  - `tests\test_core.py` (13 тестів, на копіях);
-  - `selftest.py` (stdio-клієнт: список інструментів, читання, відмова в записі в гру);
-  - малюнки Роузвуда й Ріверсайда;
-  - мод бункера в грі.
-- **Не до кінця перевірено.** `world_generate_lots`: меню й діалог натискаються, але повний прогін із картою зомбі ще не пройшов до вікна з результатом. Щоб клікати по вікну, WorldEd має бути на екрані, тож поки він працює, мишу не чіпати.
-- **Не перевірено:** кнопку «Перевірити в грі» з вікна (`editor_test_start`) не проганяли до кінця; сам тест у грі тим самим `game_preview` перевірено окремо. Підвал під будинком (сходи всередині) у грі ще не перевіряли.
-- **Не зроблено:** поставити будинок гри в нове місце (і «комплект» будинок + бункер) — це мод карти, що перекриває клітинки; каталог будинків поки лише показує й веде до наявних копій. Розвідка й план — у `RECON.md`, розділ «Наземні будівлі в каталозі».
-- **Демо:** `mods\WorldEdDemo` — тестовий проєкт з одним бункером, створений під час перевірки; можна видалити.
-- **Перенесення в конфігуратор сервера:** `MERGE.md` і приклади для звірки `merge\golden\`.
-- **Не працює.** «Play Map Source» у WorldEd працює лише з JAR гри 42.22.2 (звіряє SHA-256), тож на 42.23 замість нього `game_preview`.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="Архітектура редактора світу" src="docs/images/architecture-light.svg">
+</picture>
 
-## Запуск і перевірка
+Інтерактивна версія схеми з поясненнями й посиланнями на код — [docs/architecture.html](docs/architecture.html) (завантажте файл і відкрийте в браузері).
+
+### Що потрібно
+
+| Що | Навіщо | Де взяти |
+|---|---|---|
+| Windows 10/11 | — | — |
+| Project Zomboid **Build 42** (перевірено на 42.23) | карта, тайли, лоти, каталог підвалів | Steam |
+| Python **3.11+** (перевірено на 3.14) | сама програма | [python.org](https://www.python.org/downloads/) |
+| **PZ Mapping Tools** (Unjammer, реліз 43.00B261205) | читання й компіляція лотів: перевірки місця, перенесення будинків, конвертер | [GitHub](https://github.com/Unjammer/PZ_Mapping_Tools/releases) |
+| Microsoft Edge | вікно програми (без Edge відкриється звичайний браузер) | є у Windows |
+| SteamCMD (необов'язково) | лише для бібліотеки Workshop | [Valve](https://developer.valvesoftware.com/wiki/SteamCMD) |
+
+### Встановлення
+
+1. Створіть робочу теку, наприклад `D:\PZWork`. Програма пише лише в її підтеки `mods`, `projects` і `temp`.
+2. Склонуйте репозиторій у `D:\PZWork\apps\pz-world-editor` (тоді `D:\PZWork` стане робочою текою сама):
+   ```powershell
+   git clone https://github.com/RiasJ1Dar/pz-world-editor.git D:\PZWork\apps\pz-world-editor
+   ```
+3. Розпакуйте PZ Mapping Tools у `D:\PZWork\tools\PZ_Mapping_Tools` (там має бути `bin\PZWorldEd.exe`).
+4. Запустіть `setup.cmd`: він створить `.venv` і поставить пакети з `requirements.txt`.
+5. Зберіть аркуші тайлів з текстур гри (≈550 МБ, кілька хвилин; потрібні для малюнків і для редакторів набору):
+   ```powershell
+   cd D:\PZWork\apps\pz-world-editor
+   .venv\Scripts\python.exe -X utf8 -m pzwe.tilesheets D:\PZWork\tools\PZ_Tiles
+   ```
+   Потім у `D:\PZWork\tools\PZ_Mapping_Tools\settings\PZTools.ini`, розділ `[Paths]`, мають бути рядки:
+   ```ini
+   [Paths]
+   ProjectZomboidDirectory=C:/Program Files (x86)/Steam/steamapps/common/ProjectZomboid
+   TilesDirectory=D:/PZWork/tools/PZ_Tiles
+   ```
+6. Запустіть `WorldEditor.cmd`. Відкриється вікно з картою.
+
+#### Налаштування
+
+Шляхи програма визначає сама. Якщо щось лежить в іншому місці, задайте змінні середовища:
+
+| Змінна | Типово |
+|---|---|
+| `PZWE_ZOMBOID_ROOT` — робоча тека | тека над `apps\`, якщо програма лежить у `<тека>\apps\…`, інакше `%USERPROFILE%\PZWorldEditor` |
+| `PZWE_GAME_DIR` — гра | `C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid` |
+| `PZWE_EDITOR_ROOT` — PZ Mapping Tools | `<робоча тека>\tools\PZ_Mapping_Tools` |
+| `PZWE_PLAYER_PROFILE` — профіль гравця (лише читання) | `%USERPROFILE%\Zomboid` |
+| `PZWE_STEAMCMD` — SteamCMD | `<робоча тека>\tools\steamcmd\steamcmd.exe` або `steamcmd` з PATH |
+| `PZWE_WRITE_ROOTS` — куди можна писати | `mods`, `projects`, `temp\runs`, `temp\worlded-imports` робочої теки |
+| `PZWE_PROTECTED` — додаткові заборонені теки (через `;`) | — |
+
+#### MCP для Claude
+
+Claude Code:
+```powershell
+claude mcp add worlded -- D:\PZWork\apps\pz-world-editor\.venv\Scripts\python.exe -I D:\PZWork\apps\pz-world-editor\server.py
 ```
-.venv\Scripts\python.exe -I server.py      # сервер (stdio)
-.venv\Scripts\python.exe selftest.py       # самоперевірка як MCP-клієнт
-cd tests; ..\.venv\Scripts\python.exe -I test_core.py   # PZWE_SKIP_CLI=1 — без викликів WorldEd
+Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
+```json
+{
+  "mcpServers": {
+    "worlded": {
+      "command": "D:\\PZWork\\apps\\pz-world-editor\\.venv\\Scripts\\python.exe",
+      "args": ["-I", "D:\\PZWork\\apps\\pz-world-editor\\server.py"]
+    }
+  }
+}
 ```
-Модулі: `pzwe\` (`config`, `backup`, `pzw`, `tbx`, `tmx`, `lotsrc`, `editor_cli`, `projects`, `render`, `tilesheets`, `gui`, `preview`, `basements`). Розвідка — `RECON.md`. `spzm_proxy.py` — окремий міст до SimplePZMapmaker (сервер `simplepzmap`).
+Почніть з `worlded_status`. Повний перелік інструментів і технічні подробиці — у [docs/NOTES.md](docs/NOTES.md).
+
+### Безпека
+
+- **Гра, теки Steam Workshop і профіль гравця лише читаються**: запис туди заборонено навіть через переходи (junction).
+- **Писати можна тільки в робочу теку** (`mods`, `projects`, `temp`). Перед кожною зміною файл копіюється (`.worlded-mcp-backup`, для модів — `temp\worlded-backups`), а копії можна відновити (`backups_list`, `backup_restore`).
+- **Мережа** потрібна лише бібліотеці Workshop: відкриті сторінки Steam Workshop, відкритий виклик `GetPublishedFileDetails` (без ключа) і SteamCMD з анонімним входом.
+
+### Обмеження
+
+- **Підвали з'являються лише в новому світі.** Гра розставляє їх, коли створює світ.
+- **Перенесені й знесені будинки видно там, де гравець ще не був**, бо це мод карти, який перекриває клітинку.
+- **Конвертер B41 → B42 перевірено на компіляції й малюнках, у грі — ще ні.** Lua-код старих модів він не переписує.
+- **Будівлі з власних тайлів чужого мода поки не ставляться.**
+- **Кнопка «Перевірити в грі»** використовує окремий інструмент автора `pzmod`, якого в цьому репозиторії немає. Без нього кнопка повідомить, що інструмент не знайдено. Все інше працює.
+- Неофіційний інструмент, не пов'язаний з The Indie Stone.
+
+### Перевірка
+
+```powershell
+.venv\Scripts\python.exe -X utf8 -m unittest tests.test_core
+.venv\Scripts\python.exe -I -X utf8 selftest.py
+```
+Частина тестів пропускається, якщо немає гри чи PZ Mapping Tools.
+
+### Ліцензія
+
+[MIT](LICENSE). Гра Project Zomboid і її файли належать The Indie Stone. PZ Mapping Tools, SteamCMD і Edge — окремі програми зі своїми ліцензіями, у репозиторій вони не входять.
+
+---
+
+## English
+
+**World editor for Project Zomboid (Build 42)** on Windows. It places basements and bunkers, moves, demolishes and clears houses, takes buildings from other map mods, and saves the result as an ordinary mod. Two ways to use it:
+
+- **a window for people**: the whole world map, catalogs, spot checks, projects (the UI is in Ukrainian; building names also exist in English);
+- **the MCP server `worlded`** for Claude or another AI client. Window buttons and the `editor_*` MCP tools call the same functions, so Claude and a person work on the same project.
+
+The game's files are only read. Writes go only to the work folder, and every change is backed up first.
+
+**Usage guide (in English): [docs/USAGE.en.md](docs/USAGE.en.md).** Architecture diagram: see above, or open [docs/architecture.html](docs/architecture.html) for the interactive version.
+
+### Features
+
+- **World map** from the game's own files in three views: terrain, building types with a legend, and 3D with floors. Click a house to see its type, floors, rooms and basement.
+- **Basements and bunkers** (the game's Basements API): all 332 of the game's basements with descriptive names, size, depth and a thumbnail. The stairs spot is checked against the game's lots: other rooms, basements, water, walls, trees, furniture or a road in the way. The result is a `Basements.lua` mod that does not touch map cells.
+- **Basement entrance on the house view.** The house is shown top-down and isometric, as in the game, with every point where the stairs can go. The best point (garage, hall, storage) is yellow.
+- **House + bunker kits**; **the game's houses** (9102 buildings in 3114 kinds).
+- **Moving, demolishing and clearing** houses and plots: a map mod that overrides one 256×256 cell. Each change can be undone.
+- **Buildings from other map mods** (folder or `.zip`, B41 or B42 lots).
+- **Steam Workshop library**: top 20/50/100/200/500 or all map mods with size, previews and description; downloads through SteamCMD (anonymous), duplicate protection and update detection.
+- **B41 → B42 map converter**.
+- **In-game check** (optional, needs the author's separate `pzmod` tool, not included).
+- **87 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+
+### Requirements and setup
+
+Windows 10/11, Project Zomboid Build 42 (tested on 42.23), Python 3.11+, [PZ Mapping Tools](https://github.com/Unjammer/PZ_Mapping_Tools/releases) by Unjammer (43.00B261205) in `<work>\tools\PZ_Mapping_Tools`, Microsoft Edge; SteamCMD only for the Workshop library.
+
+1. Clone into `<work>\apps\pz-world-editor` (then `<work>` is the work folder).
+2. Unpack PZ Mapping Tools into `<work>\tools\PZ_Mapping_Tools`.
+3. Run `setup.cmd`.
+4. Build the tile sheets from the game's texture packs (about 550 MB): `.venv\Scripts\python.exe -X utf8 -m pzwe.tilesheets <work>\tools\PZ_Tiles`, and set `TilesDirectory=<work>/tools/PZ_Tiles` and `ProjectZomboidDirectory=<game>` under `[Paths]` in `<work>\tools\PZ_Mapping_Tools\settings\PZTools.ini`.
+5. Run `WorldEditor.cmd`.
+
+Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above). MCP registration: `claude mcp add worlded -- <path>\.venv\Scripts\python.exe -I <path>\server.py`.
+
+### Limits
+
+Basements appear only in new worlds. Moved or demolished houses show where the player has not been yet. The B41 → B42 converter is checked by compiling and rendering, not yet in game. Buildings that use a mod's own tiles cannot be placed yet. This is an unofficial tool, not affiliated with The Indie Stone.
+
+### License
+
+[MIT](LICENSE). Project Zomboid and its files belong to The Indie Stone; map tiles and sprites in the screenshots come from the game and are not distributed with this program.
