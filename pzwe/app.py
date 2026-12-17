@@ -197,6 +197,7 @@ POST = {
     "house_demolish_remove": E.house_demolish_remove,
     "area_clear_check": E.area_clear_check, "area_clear": E.area_clear, "area_clear_remove": E.area_clear_remove,
     "check_mods": lambda dirs: __import__("pzwe.modcheck", fromlist=["check"]).check(list(dirs)),
+    "mod_spawns": lambda dir: __import__("pzwe.modcheck", fromlist=["mod_spawns"]).mod_spawns(str(dir)),
 }
 
 

@@ -82,6 +82,30 @@ class Conflicts(unittest.TestCase):
         (root / "worlded-project.json").unlink()
         self.assertEqual(modcheck.footprint(root)["basements"], via_plan)
 
+    def test_mod_spawns_file_and_lua_agree(self):
+        # an editor mod: the point from 42/worlded-spawns.json; the same mod as built before 0.5.1 (no file): from Lua
+        p = {"mod_id": "WETestCheck", "name": "x", "placements": [{"basement": "lot_basement_house_23", "x": 10644,
+                                                                    "y": 9750, "z": 0}]}
+        placement.save_project(p, TMP)
+        root = TMP / "WETestCheck"
+        a = modcheck.mod_spawns(str(root))
+        self.assertEqual((a["source"], a["missing"]), ("file", []))
+        (root / "42" / "worlded-spawns.json").unlink()
+        b = modcheck.mod_spawns(str(root))
+        self.assertEqual(b["source"], "lua")
+        pick = lambda r: [{k: s[k] for k in ("basement", "x", "y", "z", "room", "free")} for s in r["spawns"]]
+        self.assertEqual(pick(b), pick(a))
+        self.assertTrue(b["spawns"][0]["free"])
+
+    def test_mod_spawns_missing(self):
+        lua = ('api:addSpawnLocations("Muldraugh, KY", {\n'
+               '    { x=10644, y=9750, stairDir="N", choices={"no_such_basement_xyz"} },\n'
+               '    { x=10700, y=9750, stairDir="N" },\n})\n')
+        r = modcheck.mod_spawns(_mod("M", lua=lua))
+        self.assertEqual(r["spawns"], [])
+        self.assertEqual([m["reason"] for m in r["missing"]], ["unknown_basement", "no_choice"])
+        self.assertEqual(modcheck.mod_spawns(_mod("E"))["source"], "none")
+
 
 if __name__ == "__main__":
     unittest.main()

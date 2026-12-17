@@ -52,8 +52,8 @@ def _own_cells(root: Path) -> dict[tuple[int, int], str]:
     return out
 
 
-def _from_lua(root: Path) -> list[dict]:
-    """Basements of a mod that is not the editor's: definitions and spawn locations found in its Lua."""
+def _lua_entries(root: Path) -> tuple[dict, list[tuple[list[str], int, int, int]]]:
+    """Definitions (vanilla, overridden by the mod's own) and spawn locations [(choices, x, y, z)] in a mod's Lua."""
     defs = dict(basements._parse_vanilla()["basements"])
     texts = []
     for lua in list((root / "42").rglob("*.lua")) + list((root / "media").rglob("*.lua")):
@@ -69,18 +69,26 @@ def _from_lua(root: Path) -> list[dict]:
                                    root / "media" / "binmap" / f"{name}.pzby") if p.exists()), None)
             defs[name] = {"width": int(m.group(3)), "height": int(m.group(4)), "stairx": int(m.group(5)),
                           "stairy": int(m.group(6)), "stairDir": m.group(7), **({"pzby": str(pz)} if pz else {})}
-    out = []
+    entries = []
     for t in texts:
         for m in _SPAWN_RE.finditer(t):
             rest = m.group(4)
             if "stairDir" not in rest and "choices" not in rest:
                 continue
             c = _CHOICES_RE.search(rest)
-            names = _NAME_RE.findall(c.group(1)) if c else []
-            x, y, z = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
-            r = _placement(defs, names[0], x, y, z) if names else None
-            out.append(r or {"name": names[0] if names else "?", "x": x - 1, "y": y - 1, "z": z - 1, "w": 3, "h": 3,
-                             "approx": True})
+            entries.append((_NAME_RE.findall(c.group(1)) if c else [], int(m.group(1)), int(m.group(2)),
+                            int(m.group(3) or 0)))
+    return defs, entries
+
+
+def _from_lua(root: Path) -> list[dict]:
+    """Basements of a mod that is not the editor's: definitions and spawn locations found in its Lua."""
+    defs, entries = _lua_entries(root)
+    out = []
+    for names, x, y, z in entries:
+        r = _placement(defs, names[0], x, y, z) if names else None
+        out.append(r or {"name": names[0] if names else "?", "x": x - 1, "y": y - 1, "z": z - 1, "w": 3, "h": 3,
+                         "approx": True})
     return out
 
 
@@ -171,3 +179,32 @@ def check(dirs: list[str]) -> dict:
                       "basements": len(m["basements"]), "edits": len(m["edits"]),
                       "cells": [list(c) for c in sorted(m["cells"])]} for m in mods],
             "conflicts": conflicts}
+
+
+def mod_spawns(dir: str) -> dict:  # noqa: A002
+    """Where players can appear in the basements of a mod folder, for a server's spawn points.
+    The mod's 42/worlded-spawns.json when it has one (source "file"); else worked out from its Lua (source "lua":
+    an editor mod built before 0.5.1 or another author's mod). Same rows as that file, plus `missing`: basements
+    with no point ({basement, entry, reason}). A row with free=false: no source to check the square, the middle of
+    the room is given."""
+    from . import extras
+    root = Path(dir)
+    f = root / "42" / extras.SPAWNS_FILE
+    if f.exists():
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return {"api": 1, "source": "file", "spawns": d.get("spawns", []), "missing": []}
+    defs, entries = _lua_entries(root)
+    rows, missing = [], []
+    for i, (names, x, y, z) in enumerate(entries):
+        entry = {"x": x, "y": y, "z": z}
+        if not names:
+            missing.append({"basement": None, "entry": entry, "reason": "no_choice"})
+            continue
+        name = names[0]
+        sp = extras.spawn_point(name, x, y, z, d=defs.get(name))
+        if not sp:
+            missing.append({"basement": name, "entry": entry, "reason": "unknown_basement"})
+            continue
+        rows.append({"kind": "basement", "index": i, "basement": name, "entry": entry,
+                     **{k: sp[k] for k in ("x", "y", "z", "room", "free")}})
+    return {"api": 1, "source": "lua" if entries else "none", "spawns": rows, "missing": missing}

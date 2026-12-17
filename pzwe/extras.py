@@ -121,9 +121,9 @@ def remove(p: dict, kind: str, index: int = 0) -> dict:
     return p
 
 
-def bunker_rooms(name: str, x: int, y: int, z: int = 0) -> list[dict]:
+def bunker_rooms(name: str, x: int, y: int, z: int = 0, d: dict | None = None) -> list[dict]:
     """Rooms of a placed basement in world squares: [{name, z, rects: [[x, y, w, h]], area}], top level first."""
-    d = basements._parse_vanilla()["basements"].get(name)
+    d = d or basements._parse_vanilla()["basements"].get(name)  # d: a mod's own definition of it
     if not d:
         return []
     h = basements.pzby_header(d.get("pzby") or GAME_DIR / "media" / "binmap" / f"{name}.pzby")
@@ -196,11 +196,12 @@ def free_squares(name: str) -> dict[int, frozenset] | None:
     return out
 
 
-def spawn_point(name: str, x: int, y: int, z: int = 0, avoid: frozenset = frozenset()) -> dict | None:
+def spawn_point(name: str, x: int, y: int, z: int = 0, avoid: frozenset = frozenset(),
+                d: dict | None = None) -> dict | None:
     """Where a player can appear in a placed basement: a free square (floor only, the most free neighbours) near the
     middle of its main room; else in another room of that level, then of the other levels. {x, y, z, room, free};
     free=False: nothing could be checked (no source), the middle of the main room is given."""
-    rooms = bunker_rooms(name, x, y, z)
+    rooms = bunker_rooms(name, x, y, z, d)
     if not rooms:
         return None
     main = main_room(rooms)
