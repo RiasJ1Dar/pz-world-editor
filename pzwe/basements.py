@@ -270,7 +270,7 @@ def write_mod(out_dir: str, mod_id: str, placements: list[dict], name: str | Non
     lua.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     files.append(str(lua))
     # the lift used to live inside each mod (single player, then shared/server parts): now it is the Bunker Lift
-    # mod, so those old copies go (backed up above); the same list as PZ Server Config's BasementLifts.AllPaths
+    # mod, so those old copies go (backed up above); the same list as PZ Server Studio's BasementLifts.AllPaths
     for rel in (("client", "BunkerLift.lua"), ("shared", "BunkerLiftCore.lua"), ("server", "BunkerLiftServer.lua")):
         if mod_id != LIFT_MOD_ID:  # these are the Bunker Lift mod's own files
             (v42 / "media" / "lua" / rel[0] / mod_id / rel[1]).unlink(missing_ok=True)
@@ -335,7 +335,7 @@ def lift_data(r: dict, d: dict | None) -> dict | None:
 
 
 # The lift itself is the separate, optional Bunker Lift mod (id BunkerLift, <work>\mods\BunkerLift),
-# the same one PZ Server Config uses: it works in single player and multiplayer. A basement mod only lists
+# the same one PZ Server Studio uses: it works in single player and multiplayer. A basement mod only lists
 # its stops in 42/media/lua/shared/<mod id>/BunkerLiftData.lua (format in that mod's README).
 LIFT_MOD_ID = "BunkerLift"
 LIFT_WORKSHOP_ID = "3857720053"  # Steam Workshop item of the Bunker Lift mod

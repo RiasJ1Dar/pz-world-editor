@@ -392,6 +392,8 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
         (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
         ex = extras.write(root, mod_id, p)
         extras.write_spawns(root, p)  # no basements: removes an old file
+        from . import savefix
+        savefix.write_plan(root, p)  # moved, demolished or cleared houses
         return {"mod": str(root), "files": [str(info)] + ([ex] if ex else []), "warnings": [],
                 "project_file": str(root / PROJECT_FILE)}
     if not p.get("placements"):
@@ -408,7 +410,8 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     r = basements.write_mod(str(mods_dir), mod_id, placements, name=p.get("name") or mod_id,
                             map_id=p.get("map", "Muldraugh, KY"), overwrite=root.exists())
     (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
-    for f in (extras.write(root, mod_id, p), extras.write_spawns(root, p)):
+    from . import savefix
+    for f in (extras.write(root, mod_id, p), extras.write_spawns(root, p), savefix.write_plan(root, p)):
         if f:
             r["files"].append(f)
     r["project_file"] = str(root / PROJECT_FILE)

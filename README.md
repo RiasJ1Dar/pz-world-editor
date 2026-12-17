@@ -2,7 +2,7 @@
 
 **Українська** · [English](#english)
 
-> **Редактор світу тепер живе в конфігураторі сервера** [PZ Server Config](https://github.com/RiasJ1Dar/pz-server-config): там він відкривається у вкладці «Світ» і оновлюється разом із конфігуратором. Випуски тут, починаючи з 0.5.1, — це «двигун», який конфігуратор вшиває в себе. Окремий `PzWorldEditor.exe` і далі працює сам, але нових можливостей для окремого вікна вже не буде.
+> **Редактор світу тепер живе в конфігураторі сервера** [PZ Server Studio](https://github.com/RiasJ1Dar/pz-server-studio): там він відкривається у вкладці «Світ» і оновлюється разом із конфігуратором. Випуски тут, починаючи з 0.5.1, — це «двигун», який конфігуратор вшиває в себе. Окремий `PzWorldEditor.exe` і далі працює сам, але нових можливостей для окремого вікна вже не буде.
 
 Редактор світу для **Project Zomboid (Build 42)** у Windows. У ньому можна ставити на карту підвали й бункери, переносити, зносити й розчищати будинки, брати будівлі з чужих карт-модів, а результат зберігати звичайним модом. Він працює двома способами:
 
@@ -50,7 +50,7 @@
 
 Інтерактивна версія схеми з поясненнями й посиланнями на код — [docs/architecture.html](docs/architecture.html) (завантажте файл і відкрийте в браузері).
 
-Інтерфейс вікна — українською або англійською (кнопка мови вгорі). Редактор можна вбудувати в іншу програму: режим `--embedded` з токеном, сторінка через проксі й повідомлення між вікнами. Домовленість і готовий код для хоста (C#, JS) — [docs/INTEGRATION.md](docs/INTEGRATION.md). Так його вбудовує конфігуратор сервера PZ Server Config.
+Інтерфейс вікна — українською або англійською (кнопка мови вгорі). Редактор можна вбудувати в іншу програму: режим `--embedded` з токеном, сторінка через проксі й повідомлення між вікнами. Домовленість і готовий код для хоста (C#, JS) — [docs/INTEGRATION.md](docs/INTEGRATION.md). Так його вбудовує конфігуратор сервера PZ Server Studio.
 
 ### Встановлення (для гравця)
 
@@ -151,7 +151,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ## English
 
-> **The world editor now lives inside the server configurator** [PZ Server Config](https://github.com/RiasJ1Dar/pz-server-config): it opens in the "World" tab and is updated with the configurator. From 0.5.1 on, the releases here are the "engine" the configurator embeds. The standalone `PzWorldEditor.exe` keeps working on its own, but the standalone window gets no new features.
+> **The world editor now lives inside the server configurator** [PZ Server Studio](https://github.com/RiasJ1Dar/pz-server-studio): it opens in the "World" tab and is updated with the configurator. From 0.5.1 on, the releases here are the "engine" the configurator embeds. The standalone `PzWorldEditor.exe` keeps working on its own, but the standalone window gets no new features.
 
 **World editor for Project Zomboid (Build 42)** on Windows. It places basements and bunkers, moves, demolishes and clears houses, takes buildings from other map mods, and saves the result as an ordinary mod. Two ways to use it:
 
@@ -162,7 +162,7 @@ The game's files are only read. Writes go only to the work folder, and every cha
 
 **Usage guide (in English): [docs/USAGE.en.md](docs/USAGE.en.md).** Architecture diagram: see above, or open [docs/architecture.html](docs/architecture.html) for the interactive version.
 
-Another program can embed the editor (`--embedded` with a token, the page behind the host's proxy, `postMessage` between the windows). The contract and ready host code in C# and JS are in [docs/INTEGRATION.md](docs/INTEGRATION.md) (in Ukrainian); the PZ Server Config configurator embeds it this way.
+Another program can embed the editor (`--embedded` with a token, the page behind the host's proxy, `postMessage` between the windows). The contract and ready host code in C# and JS are in [docs/INTEGRATION.md](docs/INTEGRATION.md) (in Ukrainian); the PZ Server Studio configurator embeds it this way.
 
 ### Features
 

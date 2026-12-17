@@ -1,6 +1,6 @@
 """Regression checks against fixed results on the real game (tests/golden/*.json).
 
-The same files were the reference for PZ Server Config's basement code (pz-server-config, commit 2d2f1f1), so
+The same files were the reference for PZ Server Studio's basement code (pz-server-studio, commit 2d2f1f1), so
 both programs agree: catalog sizes, spot checks, bunker lift stops and the mod files for one and two basements.
 Skipped without the game.
 """

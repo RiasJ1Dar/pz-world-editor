@@ -5,7 +5,7 @@ All of it is one generated Lua file in the mod, 42/media/lua/shared/<mod id>/Wor
 is made once per save, the first time its square is loaded (a crate, carpentry_01_16, as the game's own debug
 scenario does; a car with addVehicleDebug and its key in the glove box). Zones remove the zombies that walk in.
 The start point moves the player on a new game, single player only: a server sets its own spawn points
-(PZ Server Config). Project fields: stashes [{x, y, z, kits}], vehicles [{x, y, z, script, dir}],
+(PZ Server Studio). Project fields: stashes [{x, y, z, kits}], vehicles [{x, y, z, script, dir}],
 safe_zones [{x, y, r}], spawn {x, y, z}.
 """
 from __future__ import annotations
@@ -229,7 +229,7 @@ def spawn_point(name: str, x: int, y: int, z: int = 0, avoid: frozenset = frozen
 
 
 def write_spawns(root: Path, p: dict) -> str | None:
-    """42/worlded-spawns.json in the built mod: a spawn point per placement, for a server (PZ Server Config reads it;
+    """42/worlded-spawns.json in the built mod: a spawn point per placement, for a server (PZ Server Studio reads it;
     the project file is not copied onto a server), and the start point first as kind start. Removed when there is neither."""
     f = Path(root) / "42" / SPAWNS_FILE
     rows = []
