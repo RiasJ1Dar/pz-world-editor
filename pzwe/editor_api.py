@@ -576,15 +576,18 @@ def install_to_game(mod_id: str) -> dict:
     lift = None
     if next(src.glob("42/media/lua/shared/*/BunkerLiftData.lua"), None):
         extra = basements.with_lift_mod([str(src)])[1:]
+        workshop = config.GAME_DIR.parent.parent / "workshop" / "content" / "108600" / basements.LIFT_WORKSHOP_ID
         if extra:
             done.append(_copy_into_game(Path(extra[0]), basements.LIFT_MOD_ID))
             lift = "installed"
+        elif workshop.is_dir() or (config.PLAYER_PROFILE / "mods" / basements.LIFT_MOD_ID).is_dir():
+            lift = "installed"  # subscribed in the Workshop or already in the game's mods
         else:
             lift = "workshop"
     maps = [d.name for d in sorted((src / "42" / "media" / "maps").glob("*")) if (d / "map.info").exists()]
     steps = [f"У грі: «Моди» → увімкніть «{name}»" + (" і «Bunker Lift»" if lift else "") + "."]
     if lift == "workshop":
-        steps.append("Для ліфта в бункері підпишіться в Steam Workshop на Bunker Lift (3857720053).")
+        steps.append(f"Для ліфта в бункері підпишіться в Steam Workshop на Bunker Lift ({basements.LIFT_WORKSHOP_ID}).")
     if maps:
         steps.append(f"Під час створення світу виберіть карту «{maps[0]}» над «Muldraugh, KY» (перенесені й знесені будинки).")
     steps.append("Створіть новий світ: у вже почату гру підвали й зміни карти не потраплять.")

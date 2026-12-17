@@ -88,7 +88,9 @@ end)
 '''
 # vanilla noise in console.txt (appears without any mod too)
 NOISE = [r"AngelCodeFont failed to load page", r"Sanitizing container name", r"Lua\(Vanilla\)",
-         r"Recipe Piano missing UiConfigScript", r"Basements\.mergeRoomsOntoMetaCell", r"missing tile vegetation_groundcover_01_"]
+         r"Recipe Piano missing UiConfigScript", r"Basements\.mergeRoomsOntoMetaCell", r"BuildingRoomsEditor\.checkBuildingAndRoomIDs",
+         # ^ both come from the game's own basement at 10707,9484 (Muldraugh) in every new world, with or without mods
+         r"missing tile vegetation_groundcover_01_"]
 
 
 def findings(path, extra_noise=()) -> list[str]:

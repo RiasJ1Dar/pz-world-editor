@@ -338,6 +338,7 @@ def lift_data(r: dict, d: dict | None) -> dict | None:
 # the same one PZ Server Config uses: it works in single player and multiplayer. A basement mod only lists
 # its stops in 42/media/lua/shared/<mod id>/BunkerLiftData.lua (format in that mod's README).
 LIFT_MOD_ID = "BunkerLift"
+LIFT_WORKSHOP_ID = "3857720053"  # Steam Workshop item of the Bunker Lift mod
 
 
 def with_lift_mod(mods: list[str]) -> list[str]:
