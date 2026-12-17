@@ -1,5 +1,6 @@
 """Stashes, cars, zombie-free zones and the start point (pzwe/extras.py): project editing, «Облаштувати бункер»
 and the generated Lua. Skipped without the game (bunker rooms come from its .pzby files)."""
+import json
 import shutil
 import subprocess
 import sys
@@ -74,6 +75,38 @@ class Furnish(unittest.TestCase):
                 self.assertEqual(r["z"], z)
                 self.assertNotEqual((p["spawn"]["x"], p["spawn"]["y"]), (p["stashes"][0]["x"], p["stashes"][0]["y"]))
                 self.assertEqual(p["safe_zones"], [{"x": x, "y": y, "r": 20}])
+
+    def test_spawn_point_is_free_floor(self):
+        for name, x, y, z in (("lot_basement_coldwar_bunker_01", 5997, 5414, -4),
+                              ("lot_basement_government_06_secret", 8175, 12399, -13),
+                              ("lot_basement_house_23", 10000, 10000, -1)):   # its floor is a motel tile
+            s = extras.spawn_point(name, x, y)
+            with self.subTest(name):
+                self.assertTrue(s["free"])
+                self.assertEqual(s["z"], z)
+                room = next(r for r in extras.bunker_rooms(name, x, y) if r["z"] == s["z"] and r["name"] == s["room"]
+                            and any(a <= s["x"] < a + w and b <= s["y"] < b + h for a, b, w, h in r["rects"]))
+                ox, oy = room["origin"]
+                self.assertIn((s["x"] - ox, s["y"] - oy), extras.free_squares(name)[room["level"]])
+
+    def test_save_project_writes_spawns(self):
+        tmp = RUNS_DIR / "_extras-mods"
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            p = {"mod_id": "WETestS", "name": "S", "placements": [
+                {"basement": "lot_basement_coldwar_bunker_01", "x": 5997, "y": 5414, "z": 0}]}
+            r = placement.save_project(p, tmp)
+            f = tmp / "WETestS" / "42" / extras.SPAWNS_FILE
+            self.assertIn(str(f), r["files"])
+            j = json.loads(f.read_text(encoding="utf-8"))
+            self.assertEqual(j["api"], 1)
+            row = j["spawns"][0]
+            self.assertEqual((row["index"], row["basement"], row["z"], row["free"]),
+                             (0, "lot_basement_coldwar_bunker_01", -4, True))
+            self.assertEqual(row["entry"], {"x": 5997, "y": 5414, "z": 0})
+            self.assertEqual(p["placements"][0]["spawn"]["x"], row["x"])   # kept in the project too
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_save_project_writes_lua(self):
         tmp = RUNS_DIR / "_extras-mods"

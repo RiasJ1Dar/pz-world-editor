@@ -10,12 +10,15 @@ safe_zones [{x, y, r}], spawn {x, y, z}.
 """
 from __future__ import annotations
 
+import json
+from functools import lru_cache
 from pathlib import Path
 
 from . import basements
-from .config import GAME_DIR
+from .config import EDITOR_ROOT, GAME_DIR
 
 LUA_NAME = "WorldEdExtras.lua"
+SPAWNS_FILE = "worlded-spawns.json"  # 42/<this>: where a player can appear in each basement (for a server's spawn points)
 
 # (full type, count[, "petrol"]): every type checked against media/scripts of 42.23
 KITS = {
@@ -132,9 +135,115 @@ def bunker_rooms(name: str, x: int, y: int, z: int = 0) -> list[dict]:
         if room["name"] == "emptyoutside":
             continue
         rects = [[ox + a, oy + b, w, hh] for (a, b, w, hh) in room["rects"]]
-        out.append({"name": room["name"], "z": zb + room["level"], "rects": rects,
-                    "area": sum(w * hh for (_, _, w, hh) in rects)})
+        out.append({"name": room["name"], "z": zb + room["level"], "level": room["level"], "rects": rects,
+                    "area": sum(w * hh for (_, _, w, hh) in rects), "origin": (ox, oy)})
     return sorted(out, key=lambda r: (-r["z"], -r["area"]))
+
+
+def main_room(rooms: list[dict]) -> dict:
+    """The biggest room of the first real level from the top (a level that is only a stairwell or a lift shaft is skipped)."""
+    levels: dict[int, list] = {}
+    for r in rooms:
+        levels.setdefault(r["z"], []).append(r)
+    big = max(sum(r["area"] for r in rs) for rs in levels.values())
+    lv = next(z for z in sorted(levels, reverse=True)
+              if sum(r["area"] for r in levels[z]) >= min(big, max(12, big // 5)))
+    return max(levels[lv], key=lambda r: r["area"])
+
+
+# tiles a player can stand on: floors, blends, dirt and grime decals, rugs, the ceiling of the level below.
+# In these .tbx files the layers are only slots for the tiles of a square, so the tile's name decides, not the layer.
+_WALKABLE = ("floors_", "blends_", "overlay_", "ceilings_", "rugs_", "d_", "f_wallvines", "brokenglass",
+             "street_trafficlines", "papernotices")
+
+
+@lru_cache(maxsize=64)
+def free_squares(name: str) -> dict[int, frozenset] | None:
+    """Per basement level, the room squares with nothing on them but floor (no wall, door, stairs or furniture),
+    in the basement's own coordinates; from its source .tbx (whose floors match the game's levels). None without one."""
+    tbx = EDITOR_ROOT / "pzby_tbx" / "binmap" / f"{name}.tbx"
+    if not tbx.exists():
+        return None
+    from . import xmlio
+    r = xmlio.load(tbx).getroot()
+    w, h = int(r.get("width")), int(r.get("height"))
+    ut = r.find("user_tiles")
+    names = [t.get("tile") or "" for t in (ut.findall("tile") if ut is not None else [])]
+    cells = lambda el: [v.strip() for v in (el.text or "").replace("\n", "").split(",") if v.strip()] \
+        if el is not None else []
+    out = {}
+    for i, f in enumerate(r.findall("floor")):
+        rooms = cells(f.find("rooms"))
+        if len(rooms) != w * h:
+            return None  # a layout this reader does not know: better no answer than a wrong one
+        room = {(k % w, k // w) for k, v in enumerate(rooms) if v != "0"}
+        on: dict[tuple, set] = {}  # square -> tile names on it
+        for layer in f.findall("tiles"):
+            vals = cells(layer)
+            stride = w + 1 if len(vals) == (w + 1) * (h + 1) else w if len(vals) == w * h else 0
+            if not stride:
+                return None
+            for k, v in enumerate(vals):
+                if v != "0" and 0 < int(v) <= len(names):
+                    on.setdefault((k % stride, k // stride), set()).add(names[int(v) - 1])
+        # a tile that covers much of the level is its floor whatever its name (some use a motel's or a factory's set)
+        count: dict[str, int] = {}
+        for q in room:
+            for t in on.get(q, ()):
+                count[t] = count.get(t, 0) + 1
+        floor = {t for t, n in count.items() if n >= 0.4 * len(room)}
+        out[i] = frozenset(q for q in room if all(t.startswith(_WALKABLE) or t in floor for t in on.get(q, ())))
+    return out
+
+
+def spawn_point(name: str, x: int, y: int, z: int = 0, avoid: frozenset = frozenset()) -> dict | None:
+    """Where a player can appear in a placed basement: a free square (floor only, the most free neighbours) near the
+    middle of its main room; else in another room of that level, then of the other levels. {x, y, z, room, free};
+    free=False: nothing could be checked (no source), the middle of the main room is given."""
+    rooms = bunker_rooms(name, x, y, z)
+    if not rooms:
+        return None
+    main = main_room(rooms)
+    order = [main] + sorted((r for r in rooms if r is not main),
+                            key=lambda r: (r["z"] != main["z"], abs(r["z"] - main["z"]), -r["area"]))
+    fs = free_squares(name) or {}
+    for room in order:
+        free = fs.get(room["level"])
+        if not free:
+            continue
+        ox, oy = room["origin"]
+        rx, ry, w, h = max(room["rects"], key=lambda t: t[2] * t[3])
+        cx, cy = rx + (w - 1) / 2, ry + (h - 1) / 2
+        ok = [(X, Y) for (ax, ay, aw, ah) in room["rects"] for X in range(ax, ax + aw) for Y in range(ay, ay + ah)
+              if (X - ox, Y - oy) in free and (X, Y) not in avoid]
+        if ok:
+            nb = lambda q: sum((q[0] + dx - ox, q[1] + dy - oy) in free for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            best = min(ok, key=lambda q: (-nb(q), abs(q[0] - cx) + abs(q[1] - cy), q))
+            return {"x": best[0], "y": best[1], "z": room["z"], "room": room["name"], "free": True}
+    rx, ry, w, h = max(main["rects"], key=lambda t: t[2] * t[3])
+    squares = [(X, Y) for (ax, ay, aw, ah) in main["rects"] for X in range(ax, ax + aw) for Y in range(ay, ay + ah)]
+    mid = (rx + w // 2, ry + h // 2)
+    if mid in avoid:
+        mid = next((q for q in squares if q not in avoid), mid)
+    return {"x": mid[0], "y": mid[1], "z": main["z"], "room": main["name"], "free": False}
+
+
+def write_spawns(root: Path, p: dict) -> str | None:
+    """42/worlded-spawns.json in the built mod: a spawn point per placement, for a server (PZ Server Config reads it;
+    the project file is not copied onto a server). Removed when the project has no basements."""
+    f = Path(root) / "42" / SPAWNS_FILE
+    rows = []
+    for i, q in enumerate(p.get("placements", [])):
+        s = q.get("spawn")
+        if s:
+            rows.append({"index": i, "basement": q["basement"], "entry": {"x": q["x"], "y": q["y"], "z": q.get("z", 0)},
+                         **{k: s[k] for k in ("x", "y", "z", "room", "free")}})
+    if not rows:
+        f.unlink(missing_ok=True)
+        return None
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"api": 1, "spawns": rows}, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
+    return str(f)
 
 
 def furnish(p: dict, index: int, kits: list[str] | None = None, zone_r: int = 20, spawn: bool = True) -> dict:
@@ -144,17 +253,13 @@ def furnish(p: dict, index: int, kits: list[str] | None = None, zone_r: int = 20
     rooms = bunker_rooms(q["basement"], q["x"], q["y"], q.get("z", 0))
     if not rooms:
         raise ValueError("не вдалося прочитати кімнати цього підвалу")
-    levels: dict[int, list] = {}
-    for r in rooms:
-        levels.setdefault(r["z"], []).append(r)
-    big = max(sum(r["area"] for r in rs) for rs in levels.values())
-    lv = next(z for z in sorted(levels, reverse=True)                      # skip a level that is just the stairwell
-              if sum(r["area"] for r in levels[z]) >= min(big, max(12, big // 5)))
-    room = max(levels[lv], key=lambda r: r["area"])
+    room = main_room(rooms)
+    lv = room["z"]
     rx, ry, w, h = max(room["rects"], key=lambda t: t[2] * t[3])
     corners = [(rx, ry), (rx + w - 1, ry), (rx, ry + h - 1), (rx + w - 1, ry + h - 1)]
     stash = max(corners, key=lambda c: abs(c[0] - q["x"]) + abs(c[1] - q["y"]))
-    start = (rx + w // 2, ry + h // 2)
+    sp = spawn_point(q["basement"], q["x"], q["y"], q.get("z", 0), avoid=frozenset({stash}))
+    start = (sp["x"], sp["y"]) if sp else (rx + w // 2, ry + h // 2)
     if start == stash:
         start = min(corners, key=lambda c: abs(c[0] - q["x"]) + abs(c[1] - q["y"]))
     added = {"room": room["name"], "z": lv}
