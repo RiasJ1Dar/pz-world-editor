@@ -34,7 +34,8 @@ def info() -> dict:
     p = worldvec.pyramid()
     v = worldvec.vec()
     return {"bounds": p.bounds, "size": p.size, "levels": p.levels,
-            "types": {k: {"label": t[0], "color": "#%02x%02x%02x" % t[1]} for k, t in worldmap.TYPES.items()},
+            "types": {k: {"label": t[0], "label_en": worldmap.TYPES_EN.get(k, k), "color": "#%02x%02x%02x" % t[1]}
+                      for k, t in worldmap.TYPES.items()},
             "buildings_bounds": v.bounds, "buildings": len(v.buildings), "map": "Muldraugh, KY",
             "mods_dir": str(placement.MODS_DIR)}
 
@@ -51,6 +52,7 @@ def towns() -> list[dict]:
             continue
         xs, ys = sorted(p[0] for p in pts), sorted(p[1] for p in pts)
         out.append({"id": d.name, "name": _TOWN_UK.get(d.name, d.name.replace(", KY", "")),
+                    "name_en": d.name.replace(", KY", ""),
                     "x": xs[len(xs) // 2], "y": ys[len(ys) // 2]})
     return out
 

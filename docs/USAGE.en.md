@@ -2,7 +2,7 @@
 
 [← README](../README.md#english) · [Українською](USAGE.md)
 
-The window's interface is in Ukrainian. The labels quoted below are given in Ukrainian with a translation, so you can find each button. Screenshots are in the [Ukrainian guide](USAGE.md).
+The window's interface is in Ukrainian or English (the language button is in the top bar). The labels quoted below are given in Ukrainian with a translation, so you can find each button in either language. Screenshots are in the [Ukrainian guide](USAGE.md).
 
 ## Window
 

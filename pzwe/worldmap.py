@@ -52,6 +52,10 @@ TYPES = {
     "motel": ("Мотелі й готелі", (240, 140, 196)),
     "other": ("Інше", (205, 205, 205)),
 }
+TYPES_EN = {"home": "Homes", "shop": "Shops and services", "food": "Food and bars", "office": "Offices",
+            "medical": "Medical", "services": "Police, fire, army", "education": "Schools, churches, culture",
+            "industry": "Industry and warehouses", "farm": "Farms", "outbuilding": "Garages and sheds",
+            "motel": "Motels and hotels", "other": "Other"}
 _KEYWORDS = [  # (type, substrings) checked in this order for each room name
     ("services", ("police", "fire", "prison", "security", "interrogation", "evidence", "detective", "captain",
                   "army", "military", "guard", "armory", "radio")),

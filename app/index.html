@@ -3,22 +3,24 @@
 <head>
 <meta charset="utf-8">
 <title>Редактор світу — Project Zomboid</title>
-<link rel="stylesheet" href="/static/app.css">
-<link rel="icon" href="/static/favicon.ico">
+<link rel="stylesheet" href="static/app.css">
+<link rel="icon" href="static/favicon.ico">
+<!--PZWE_TEXTS-->
 </head>
 <body>
+<!-- Texts: data-i18n (inner HTML), data-i18n-title, data-i18n-placeholder → app/i18n/<lang>.json, key worldEditor.<key> -->
 <header id="top">
-  <div class="brand">Редактор світу <span>Project Zomboid · Build 42</span></div>
+  <div class="brand"><span data-i18n="html.brand">Редактор світу</span> <span>Project Zomboid · Build 42</span></div>
   <div class="seg" id="views">
-    <button data-view="terrain" class="on" title="Клавіша 1">Місцевість</button>
-    <button data-view="types" title="Клавіша 2">Типи будівель</button>
-    <button data-view="3d" title="Клавіша 3">3D</button>
+    <button data-view="terrain" class="on" title="Клавіша 1" data-i18n="html.viewTerrain" data-i18n-title="html.key1">Місцевість</button>
+    <button data-view="types" title="Клавіша 2" data-i18n="html.viewTypes" data-i18n-title="html.key2">Типи будівель</button>
+    <button data-view="3d" title="Клавіша 3" data-i18n-title="html.key3">3D</button>
   </div>
-  <select id="towns" title="Перейти до міста"><option value="">Місто…</option></select>
-  <form id="goto"><input id="gotoXY" placeholder="x, y" title="Перейти до координат"><button>Перейти</button></form>
+  <select id="towns" title="Перейти до міста" data-i18n-title="html.townsTitle"><option value="" data-i18n="html.town">Місто…</option></select>
+  <form id="goto"><input id="gotoXY" placeholder="x, y" title="Перейти до координат" data-i18n-title="html.gotoTitle"><button data-i18n="html.goto">Перейти</button></form>
   <div id="coords">—</div>
   <a id="updateLink" class="hidden" target="_blank" rel="noopener"></a>
-  <button id="helpBtn" title="Як почати">?</button>
+  <button id="helpBtn" title="Як почати" data-i18n-title="html.help">?</button>
 </header>
 
 <main>
@@ -26,34 +28,34 @@
     <canvas id="map"></canvas>
     <div id="status"></div>
     <div id="placing" class="hidden">
-      <b>Розміщення:</b> <span id="placingName"></span>
-      <span class="muted" id="placingHint">— клікніть на карті туди, де будуть сходи вниз · Esc — скасувати</span>
+      <b data-i18n="html.placing">Розміщення:</b> <span id="placingName"></span>
+      <span class="muted" id="placingHint" data-i18n="place.clickStairs">— клікніть на карті туди, де будуть сходи вниз · Esc — скасувати</span>
     </div>
     <div id="legend" class="hidden"></div>
-    <div id="hint3d" class="hidden">Наблизьте карту, щоб побачити будинки з точною висотою з файлів гри</div>
+    <div id="hint3d" class="hidden" data-i18n="html.hint3d">Наблизьте карту, щоб побачити будинки з точною висотою з файлів гри</div>
   </section>
 
   <aside id="side">
     <nav class="tabs">
-      <button data-tab="object" class="on">Об'єкт</button>
-      <button data-tab="catalog">Каталог</button>
-      <button data-tab="project">Проєкт <span id="projCount" class="badge">0</span></button>
+      <button data-tab="object" class="on" data-i18n="html.tabObject">Об'єкт</button>
+      <button data-tab="catalog" data-i18n="html.tabCatalog">Каталог</button>
+      <button data-tab="project"><span data-i18n="html.tabProject">Проєкт</span> <span id="projCount" class="badge">0</span></button>
     </nav>
 
     <div class="tab on" id="tab-object">
-      <div id="objectInfo" class="empty">Клікніть на будинок на карті, щоб дізнатися, що це.</div>
+      <div id="objectInfo" class="empty" data-i18n="html.objectEmpty">Клікніть на будинок на карті, щоб дізнатися, що це.</div>
     </div>
 
     <div class="tab" id="tab-catalog">
-      <div id="catKind" class="seg"><button data-k="basements" class="on">Підвали й бункери</button><button data-k="houses">Будинки гри</button><button data-k="kits">Комплекти: хата + бункер</button><button data-k="mods">З модів</button></div>
+      <div id="catKind" class="seg"><button data-k="basements" class="on" data-i18n="html.kindBasements">Підвали й бункери</button><button data-k="houses" data-i18n="html.kindHouses">Будинки гри</button><button data-k="kits" data-i18n="html.kindKits">Комплекти: хата + бункер</button><button data-k="mods" data-i18n="html.kindMods">З модів</button></div>
       <div class="row">
-        <input id="catSearch" placeholder="Пошук: бункер, школа, будинок…" style="flex:2">
-        <select id="catSort" title="Сортування">
-          <option value="size">Спершу менші</option>
-          <option value="size_desc">Спершу більші</option>
-          <option value="depth">За глибиною</option>
-          <option value="common">Спершу поширені</option>
-          <option value="name">За назвою</option>
+        <input id="catSearch" placeholder="Пошук: бункер, школа, будинок…" style="flex:2" data-i18n-placeholder="cat.searchBasements">
+        <select id="catSort" title="Сортування" data-i18n-title="html.sortTitle">
+          <option value="size" data-i18n="html.sortSize">Спершу менші</option>
+          <option value="size_desc" data-i18n="html.sortSizeDesc">Спершу більші</option>
+          <option value="depth" data-i18n="html.sortDepth">За глибиною</option>
+          <option value="common" data-i18n="html.sortCommon">Спершу поширені</option>
+          <option value="name" data-i18n="html.sortName">За назвою</option>
         </select>
       </div>
       <div id="catSizes" class="chips"></div>
@@ -65,20 +67,20 @@
     <div class="tab" id="tab-project">
       <div class="row">
         <select id="projSelect"></select>
-        <button id="projNew" title="Новий мод">Новий</button>
+        <button id="projNew" title="Новий мод" data-i18n="html.projNew" data-i18n-title="html.projNewTitle">Новий</button>
       </div>
-      <label>Назва мода (папка, латиницею)<input id="projId"></label>
-      <label>Назва для гри<input id="projName"></label>
+      <label><span data-i18n="html.projId">Назва мода (папка, латиницею)</span><input id="projId"></label>
+      <label><span data-i18n="html.projName">Назва для гри</span><input id="projName"></label>
       <div id="projList" class="list"></div>
       <div id="projMoved"></div>
       <div id="projExtras"></div>
       <div class="row">
-        <button id="projSave" class="primary">Зберегти мод</button>
-        <button id="projTest">Перевірити в грі</button>
-        <button id="projGame" title="Зберегти мод і покласти його в гру (%USERPROFILE%\Zomboid\mods)">Встановити в гру</button>
+        <button id="projSave" class="primary" data-i18n="html.projSave">Зберегти мод</button>
+        <button id="projTest" data-i18n="html.projTest">Перевірити в грі</button>
+        <button id="projGame" title="Зберегти мод і покласти його в гру (%USERPROFILE%\Zomboid\mods)" data-i18n="html.projGame" data-i18n-title="html.projGameTitle">Встановити в гру</button>
       </div>
       <div id="projMsg" class="msg"></div>
-      <p class="note">Мод кладе підвали через вбудований механізм гри (Basements API) і не змінює клітинки карти.
+      <p class="note" data-i18n="html.projNote">Мод кладе підвали через вбудований механізм гри (Basements API) і не змінює клітинки карти.
       Підвали з'являються лише в <b>новому світі</b>: гра розставляє їх, коли створює світ.
       Перенесений будинок — інша справа: мод замінює всю клітинку карти (256×256), куди його поставлено.</p>
     </div>
@@ -88,15 +90,15 @@
 <div id="check" class="hidden"></div>
 <div id="modal" class="hidden"><div class="box"><button class="close">×</button><div class="body"></div></div></div>
 
-<script src="/static/app.js"></script>
 <div id="setup" class="hidden"><div class="box">
-  <h2>Перший запуск: підготовка</h2>
-  <p class="muted">Редактор сам знайде гру, завантажить PZ Mapping Tools з їхнього GitHub і збере тайли з файлів гри.
-  Це один раз, 2–5 хвилин. Робоча тека: <b id="setupWork"></b></p>
+  <h2 data-i18n="html.setupTitle">Перший запуск: підготовка</h2>
+  <p class="muted"><span data-i18n="html.setupText">Редактор сам знайде гру, завантажить PZ Mapping Tools з їхнього GitHub і збере тайли з файлів гри.
+  Це один раз, 2–5 хвилин. Робоча тека:</span> <b id="setupWork"></b></p>
   <ul id="setupList"></ul>
   <div id="setupStep" class="muted"></div>
   <pre id="setupLog"></pre>
-  <div class="row"><button class="primary" id="setupGo">Підготувати</button></div>
+  <div class="row"><button class="primary" id="setupGo" data-i18n="html.setupGo">Підготувати</button></div>
 </div></div>
+<script src="static/app.js"></script>
 </body>
 </html>

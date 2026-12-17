@@ -139,7 +139,7 @@ def scan(map_folder: str = "Muldraugh, KY") -> dict:
     d = _map_dir(map_folder)
     files = sorted(d.glob("*.lotheader"))
     stamp = int(max(f.stat().st_mtime for f in files))
-    cache = CACHE_DIR / f"houses_{map_folder.replace(',', '').replace(' ', '_')}_{stamp}_v3.json"
+    cache = CACHE_DIR / f"houses_{map_folder.replace(',', '').replace(' ', '_')}_{stamp}_v4.json"
     if cache.exists():
         return json.loads(cache.read_text(encoding="utf-8"))
     designs: dict[str, dict] = {}
@@ -236,6 +236,13 @@ def _name(items: list[dict]) -> None:
             ds.sort(key=lambda d: (-len(d["places"]), d["area"]))   # the most common one is «вид 1»
             for i, d in enumerate(ds, 1):
                 d["title"] = f"{t} · вид {i}"
+                d["variant"] = i
+    from .houses_en import info_en, title_en  # the same names in English (the window shows them for ?lang=en)
+    for d in items:
+        cars = _cars(d["garage"])
+        d["title_en"], d["info_en"] = title_en(d, cars), info_en(d, cars)
+        d["kind_en"] = title_en({**d, "variant": 0}, cars).split(" · ")[0]
+        d["group_en"] = worldmap.TYPES_EN.get(d["type"], "Other")
 
 
 def _info(d: dict) -> list[str]:
@@ -290,7 +297,7 @@ def catalog(search: str = "", group: str = "", sort: str = "", size: str = "", f
     for d in items:
         groups[d["group"]] = groups.get(d["group"], 0) + 1
     short = [{k: d[k] for k in ("id", "title", "kind", "group", "type", "w", "h", "area", "floors", "basement",
-                               "garage", "info")} | {"count": len(d["places"]), "example": d["places"][0]}
+                               "garage", "info", "title_en", "kind_en", "group_en", "info_en")} | {"count": len(d["places"]), "example": d["places"][0]}
              for d in out[:limit]]
     return {"total": len(out), "designs": len(items), "buildings": data["buildings"], "groups": groups,
             "items": short}

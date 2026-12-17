@@ -48,6 +48,8 @@
 
 Інтерактивна версія схеми з поясненнями й посиланнями на код — [docs/architecture.html](docs/architecture.html) (завантажте файл і відкрийте в браузері).
 
+Інтерфейс вікна — українською або англійською (кнопка мови вгорі). Редактор можна вбудувати в іншу програму: режим `--embedded` з токеном, сторінка через проксі й повідомлення між вікнами. Домовленість і готовий код для хоста (C#, JS) — [docs/INTEGRATION.md](docs/INTEGRATION.md). Так його вбудовує конфігуратор сервера PZ Server Config.
+
 ### Встановлення (для гравця)
 
 Потрібні лише Windows 10/11 і Project Zomboid **Build 42** зі Steam (перевірено на 42.23). Розбиратися в модингу не треба.
@@ -134,7 +136,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 ### Перевірка
 
 ```powershell
-.venv\Scripts\python.exe -X utf8 -m unittest tests.test_core
+.venv\Scripts\python.exe -I -X utf8 -m unittest discover -s tests
 .venv\Scripts\python.exe -I -X utf8 selftest.py
 ```
 Частина тестів пропускається, якщо немає гри чи PZ Mapping Tools.
@@ -149,12 +151,14 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 **World editor for Project Zomboid (Build 42)** on Windows. It places basements and bunkers, moves, demolishes and clears houses, takes buildings from other map mods, and saves the result as an ordinary mod. Two ways to use it:
 
-- **a window for people**: the whole world map, catalogs, spot checks, projects (the UI is in Ukrainian; building names also exist in English);
+- **a window for people**: the whole world map, catalogs, spot checks, projects (the UI is in Ukrainian or English: the language button is in the top bar);
 - **the MCP server `worlded`** for Claude or another AI client. Window buttons and the `editor_*` MCP tools call the same functions, so Claude and a person work on the same project.
 
 The game's files are only read. Writes go only to the work folder, and every change is backed up first.
 
 **Usage guide (in English): [docs/USAGE.en.md](docs/USAGE.en.md).** Architecture diagram: see above, or open [docs/architecture.html](docs/architecture.html) for the interactive version.
+
+Another program can embed the editor (`--embedded` with a token, the page behind the host's proxy, `postMessage` between the windows). The contract and ready host code in C# and JS are in [docs/INTEGRATION.md](docs/INTEGRATION.md) (in Ukrainian); the PZ Server Config configurator embeds it this way.
 
 ### Features
 

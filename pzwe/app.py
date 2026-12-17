@@ -10,8 +10,11 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import hmac
 import os
+import secrets
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -35,6 +38,66 @@ _EMPTY_PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806
                            "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
 WINDOW_TITLE = "Редактор світу — Project Zomboid"  # <title> of app/index.html: the Edge app window's caption
 _GOTO = {"seq": 0, "mod": None, "x": None, "y": None}
+
+# The contract with programs that host the editor (the server configurator). Raise API_VERSION only when an
+# existing endpoint, argument or message changes incompatibly; new endpoints keep the number.
+API_VERSION = 1
+# embedded: started by another program (--embedded): no window, no tour, no update check, every request needs
+# the token (header X-PZWE-Token), the page talks to the parent window with postMessage
+STATE: dict = {"embedded": False, "token": None, "origins": set()}
+TOKEN_HEADER = "X-PZWE-Token"
+
+
+LANGS = ("uk", "en")  # app/i18n/<lang>.json; the page language comes from ?lang= (default uk)
+
+
+def version_info() -> dict:
+    return {"app": "PzWorldEditor", "version": __version__, "api": API_VERSION, "embedded": STATE["embedded"],
+            "langs": list(LANGS)}
+
+
+def page(lang: str | None) -> bytes:
+    """index.html with the texts of the chosen language put into it (no extra request, no flash of Ukrainian)."""
+    lang = lang if lang in LANGS else "uk"
+    texts = json.loads((STATIC / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
+    data = json.dumps(texts, ensure_ascii=False).replace("</", "<\\/")
+    js = f"<script>window.PZWE_TEXTS={data};window.PZWE_EMBEDDED={'true' if STATE['embedded'] else 'false'};</script>"
+    html = (STATIC / "index.html").read_text(encoding="utf-8").replace('<html lang="uk">', f'<html lang="{lang}">', 1)
+    return html.replace("<!--PZWE_TEXTS-->", js, 1).encode("utf-8")
+
+
+def _info() -> dict:
+    return {**E.info(), **version_info()}
+
+
+def _update() -> dict:
+    if STATE["embedded"]:  # the host program checks for updates itself
+        return {"current": __version__, "newer": False, "disabled": "embedded"}
+    return __import__("pzwe.updates", fromlist=["check"]).check()
+
+
+def _shutdown() -> dict:
+    """Embedded only: the host asks the editor to stop (it also stops by itself when the host process ends)."""
+    if not STATE["embedded"]:
+        return {"error": "Лише у вбудованому режимі."}
+    threading.Timer(0.3, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
+def _watch_parent(pid: int) -> None:
+    """Exit when the host process ends (so no editor is left running after the configurator closes or crashes)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not h:
+        os._exit(0)  # the parent is already gone
+
+    def wait():
+        k32.WaitForSingleObject(h, 0xFFFFFFFF)
+        os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
 
 
 def _to_front() -> bool:
@@ -76,11 +139,13 @@ def goto(mod: str | None = None, x: int | None = None, y: int | None = None, **_
 
 GET = {  # name -> (function, {param: type})
     "ping": (lambda: {"ok": True}, {}),
+    "version": (version_info, {}),
+    "i18n_missing": (lambda: {"missing": __import__("pzwe.i18n_en", fromlist=["missing"]).missing()}, {}),
     "goto_poll": (lambda: dict(_GOTO), {}),
     "setup": (lambda: __import__("pzwe.firstrun", fromlist=["status"]).status(), {}),
-    "info": (E.info, {}),
+    "info": (_info, {}),
     "extras": (E.extras_catalog, {}),
-    "update": (lambda: __import__("pzwe.updates", fromlist=["check"]).check(), {}),
+    "update": (_update, {}),
     "towns": (lambda: {"towns": E.towns()}, {}),
     "buildings": (lambda: {"buildings": [{"t": b["t"], "p": b["p"]} for b in worldvec.vec().buildings]}, {}),
     "cell3d": (lambda cx, cy: {"cx": cx, "cy": cy, "buildings": E.cell_buildings(cx, cy)}, {"cx": _i, "cy": _i}),
@@ -102,6 +167,7 @@ GET = {  # name -> (function, {param: type})
 }
 POST = {
     "goto": goto,
+    "shutdown": _shutdown,
     "setup_start": lambda: __import__("pzwe.firstrun", fromlist=["start"]).start(),
     "check": E.check, "find_spots": E.find_spots, "project_new": E.project_new, "project_set": E.project_set,
     "project_add": E.project_add, "project_move": E.project_move, "project_remove": E.project_remove,
@@ -134,6 +200,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, obj, code=200):
+        if getattr(self, "lang", "uk") == "en":  # the modules write Ukrainian; English is put in here
+            from .i18n_en import translate
+            obj = translate(obj)
         self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"),
                    "application/json; charset=utf-8")
 
@@ -143,13 +212,33 @@ class Handler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         self._send(200, f.read_bytes(), ctype, cache)
 
+    def _allowed(self) -> bool:
+        """The local API is open to programs on this PC, not to web pages: a page on any site could otherwise
+        call http://127.0.0.1:<port>. Host must be this server (no DNS rebinding); a browser request from
+        another site carries a foreign Origin; embedded mode needs the host's token on every request."""
+        port = self.server.server_address[1]
+        if (self.headers.get("Host") or "").lower() not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return False
+        if STATE["token"]:
+            return hmac.compare_digest(self.headers.get(TOKEN_HEADER) or "", STATE["token"])
+        origin = self.headers.get("Origin")
+        return not origin or origin.lower() in (f"http://127.0.0.1:{port}", f"http://localhost:{port}") \
+            or origin in STATE["origins"]
+
     def _route(self, method: str):
+        if not self._allowed():
+            n = int(self.headers.get("Content-Length") or 0)
+            if 0 < n <= 1 << 20:
+                self.rfile.read(n)  # read the refused body: otherwise Windows resets the connection
+            self.close_connection = True
+            return self._send(403, b"forbidden", "text/plain")
         u = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        self.lang = (self.headers.get("X-PZWE-Lang") or q.pop("lang", None) or "uk").lower()
         parts = [p for p in u.path.split("/") if p]
         try:
             if method == "GET" and (not parts or parts[0] == "index.html"):
-                return self._file(STATIC / "index.html")
+                return self._send(200, page(self.lang), "text/html; charset=utf-8")
             if method == "GET" and parts[0] == "static":
                 f = (STATIC / "/".join(parts[1:])).resolve()
                 if STATIC.resolve() in f.parents and f.is_file():
@@ -195,12 +284,57 @@ def serve(port: int = E.APP_PORT) -> ThreadingHTTPServer:
     return srv
 
 
+def _embedded(a) -> int:
+    """Run for a host program. Contract (docs/INTEGRATION.md): the host passes PZWE_TOKEN in the environment
+    and --parent-pid; the editor prints one line `PZWE_READY {json}` to stdout (and writes --ready-file),
+    then serves until the host ends or calls POST /api/shutdown."""
+    STATE["embedded"] = True
+    given = os.environ.pop("PZWE_TOKEN", "")  # popped: the game and other children do not inherit it
+    STATE["token"] = given or secrets.token_urlsafe(32)
+    if a.parent_pid:
+        _watch_parent(a.parent_pid)
+    port = a.port if a.port != E.APP_PORT else 0  # the default fixed port belongs to the standalone window
+    srv = serve(port)
+    from .config import ZOMBOID_ROOT
+    from .placement import MODS_DIR
+    # work: where the editor keeps PZ Mapping Tools, caches and projects (PZWE_ZOMBOID_ROOT sets it);
+    # mods_dir: where it builds mods (the «install» message names a folder inside it)
+    ready = {**version_info(), "port": srv.server_address[1], "pid": os.getpid(),
+             "work": str(ZOMBOID_ROOT), "mods_dir": str(MODS_DIR)}
+    if not given:
+        ready["token"] = STATE["token"]  # the host did not choose one: tell it (stdout and the file are its own)
+    if a.ready_file:  # first the file, then the line: a host that waits for the line may read the file at once
+        f = Path(a.ready_file)
+        tmp = f.with_suffix(f.suffix + ".tmp")
+        tmp.write_text(json.dumps(ready), encoding="utf-8")
+        os.replace(tmp, f)  # the host never reads a half-written file
+    try:
+        print("PZWE_READY " + json.dumps(ready), flush=True)
+    except (OSError, ValueError, AttributeError):
+        pass  # no stdout (a windowed exe started without pipes): the ready file still works
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    srv.shutdown()
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Редактор світу (Project Zomboid)")
     ap.add_argument("--port", type=int, default=E.APP_PORT)
     ap.add_argument("--no-window", action="store_true")
     ap.add_argument("--open", default="", help="query for the page: mod=..&x=..&y=..")
+    ap.add_argument("--embedded", action="store_true",
+                    help="started by another program: no window, free port (--port 0), token from PZWE_TOKEN")
+    ap.add_argument("--parent-pid", type=int, default=0, help="exit when this process ends")
+    ap.add_argument("--ready-file", default="", help="write {port, api, version, pid} here when ready")
+    ap.add_argument("--allow-origin", action="append", default=[], help="another page origin allowed to call the API")
     a = ap.parse_args(argv)
+    STATE["origins"] = set(a.allow_origin)
+    if a.embedded:
+        return _embedded(a)
     url = f"http://127.0.0.1:{a.port}/" + (f"?{a.open}" if a.open else "")
     if E.app_running(a.port) and not a.no_window:  # already running: just open one more window on it
         if EDGE.exists():

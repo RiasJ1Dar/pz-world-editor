@@ -94,7 +94,7 @@ def _room_uk(room: str) -> str:
 
 def kits(name: str, limit: int = 20, min_gap: int = 25) -> dict:
     """Ready house + bunker kits for basement `name`, the most secluded houses first (cached)."""
-    key = f"kits_{name}_{min_gap}_v2.json"
+    key = f"kits_{name}_{min_gap}_v3.json"  # v3: houses carry title_en
     cache = CACHE / key
     if cache.exists():
         items = json.loads(cache.read_text(encoding="utf-8"))

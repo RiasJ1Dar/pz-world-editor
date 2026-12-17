@@ -4,15 +4,63 @@
 
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
+// Texts: the server puts window.PZWE_TEXTS (app/i18n/<lang>.json, chosen by ?lang=) into the page.
+// The format is the server configurator's: flat keys, {0} {1} … for values (see docs/INTEGRATION.md).
+const TEXTS = (window.PZWE_TEXTS && window.PZWE_TEXTS.worldEditor) || {};
+const LANG = (window.PZWE_TEXTS && window.PZWE_TEXTS.lang) || 'uk';
+const LOCALE = LANG === 'en' ? 'en-GB' : 'uk-UA';
+// Started by another program (the server configurator, docs/INTEGRATION.md): the server says so in the page.
+const EMBEDDED = !!window.PZWE_EMBEDDED;
+function t(key, ...args) {
+  let s = TEXTS[key] ?? key;
+  args.forEach((a, i) => { s = s.split('{' + i + '}').join(String(a)); });
+  return s;
+}
+(function pageSetup() {
+  const q = new URLSearchParams(location.search);
+  // the language the user picked last time (the standalone window; a host passes ?lang= itself)
+  const saved = localStorage.getItem('pzwe_lang');
+  if (!EMBEDDED && !q.get('lang') && saved && saved !== LANG) { q.set('lang', saved); location.replace('?' + q); }
+  const theme = q.get('theme');  // light | dark; without it: dark, or the host's choice
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  if (EMBEDDED) document.documentElement.dataset.embedded = '1';
+  document.documentElement.lang = LANG;
+})();
+const nm = o => (LANG === 'en' && o.en) || o.uk;  // {uk, en} names (supply kits, cars)
+// room names: the game's own (bedroom, kitchen…) are already English; Ukrainian ones come in rooms_uk / room_uk
+const roomUk = (map, n) => (LANG === 'en' ? null : (map || {})[n]) || n || '—';
+function translatePage(root = document) {
+  root.querySelectorAll('[data-i18n]').forEach(e => { if (TEXTS[e.dataset.i18n] !== undefined) e.innerHTML = t(e.dataset.i18n); });
+  root.querySelectorAll('[data-i18n-title]').forEach(e => { if (TEXTS[e.dataset.i18nTitle] !== undefined) e.title = t(e.dataset.i18nTitle); });
+  root.querySelectorAll('[data-i18n-placeholder]').forEach(e => { if (TEXTS[e.dataset.i18nPlaceholder] !== undefined) e.placeholder = t(e.dataset.i18nPlaceholder); });
+  if (TEXTS['page.title'] !== undefined) document.title = t('page.title');
+}
+// Server data comes in both languages: x and x_en (titles, info lines, type labels, town names). For English
+// the page shows x_en in place of x. `group` stays the id (filters compare it); `group_label` is what is shown.
+function localize(o) {
+  if (Array.isArray(o)) { o.forEach(localize); return o; }
+  if (!o || typeof o !== 'object') return o;
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    if (v && typeof v === 'object') localize(v);
+    if (k.endsWith('_en') && v != null) {
+      const base = k.slice(0, -3);
+      if (base === 'group') o.group_label = LANG === 'en' ? v : o.group;
+      else if (LANG === 'en' && base in o) o[base] = v;
+    }
+  }
+  return o;
+}
 const api = async (path, body) => {
-  const r = await fetch('/api/' + path, body === undefined ? {} :
-    {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const headers = {'X-PZWE-Lang': LANG};  // the server answers messages in this language where it can
+  const r = await fetch('api/' + path, body === undefined ? {headers} :
+    {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const text = await r.text();
   let j;
   try { j = JSON.parse(text); }
-  catch (e) { throw new Error(`Програма не знає виклику «${path.split('?')[0]}» (${r.status}). Перезапустіть вікно.`); }
+  catch (e) { throw new Error(t('api.unknownCall', path.split('?')[0], r.status)); }
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
-  return j;
+  return localize(j);
 };
 const modQ = () => S.project.mod_id ? '&mod_id=' + encodeURIComponent(S.project.mod_id) : '';
 const MOVE_COL = '#50b4ff';
@@ -24,7 +72,7 @@ const S = {
   info: null, view: 'terrain', cX: 6000, cY: 5400, s: 0.5,
   buildings: [], bucket: new Map(), types: {},
   tiles: new Map(), cells3d: new Map(), cellsLoading: new Set(),
-  catalog: [], catGroup: 'Усі', catSel: null,
+  catalog: [], catGroup: '', catSel: null,  // '' = all groups
   placing: null, ghost: null, lastCheck: null,
   project: {mod_id: '', name: '', map: 'Muldraugh, KY', placements: [], mtime: 0}, projChecks: [],
   selected: null, hover: null, mouse: null,
@@ -63,7 +111,7 @@ function tile(level, x, y) {
   if (!t) {
     t = new Image(); t.ok = false; t.onload = () => { t.ok = true; redraw(); };
     t.onerror = () => { t.bad = true; };
-    t.src = `/tile/${level}/${x}/${y}.png`;
+    t.src = `tile/${level}/${x}/${y}.png`;
     S.tiles.set(k, t);
     if (S.tiles.size > 1500) S.tiles.delete(S.tiles.keys().next().value);
   }
@@ -96,7 +144,7 @@ async function loadCell3d(cx, cy) {
 }
 function status() {
   const n = S.cellsLoading.size;
-  $('#status').innerHTML = n ? `<span class="spin"></span>Читаю клітинки гри: ${n}` : '';
+  $('#status').innerHTML = n ? t('map.readingCells', n) : '';
 }
 
 // ------------------------------------------------------------------ drawing
@@ -242,8 +290,8 @@ function drawOverlays() {
     ctx.lineWidth = 2; ctx.strokeStyle = MOVE_COL; ctx.stroke();
     const [lx, ly] = toScreen(x + w, y);
     ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    const t = `Будинок ${i + 1} (перенесено)`;
-    ctx.strokeText(t, lx + 6, ly + 4); ctx.fillStyle = MOVE_COL; ctx.fillText(t, lx + 6, ly + 4);
+    const lbl = t('map.movedHouse', i + 1);
+    ctx.strokeText(lbl, lx + 6, ly + 4); ctx.fillStyle = MOVE_COL; ctx.fillText(lbl, lx + 6, ly + 4);
   });
   (S.project.demolished || []).forEach((d, i) => {
     const [x, y, w, h] = d.bbox;
@@ -251,8 +299,8 @@ function drawOverlays() {
     ctx.lineWidth = 2; ctx.strokeStyle = GONE_COL; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
     const [lx, ly] = toScreen(x + w, y);
     ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    const t = `Знесено ${i + 1}`;
-    ctx.strokeText(t, lx + 6, ly + 4); ctx.fillStyle = GONE_COL; ctx.fillText(t, lx + 6, ly + 4);
+    const lbl = t('map.demolishedN', i + 1);
+    ctx.strokeText(lbl, lx + 6, ly + 4); ctx.fillStyle = GONE_COL; ctx.fillText(lbl, lx + 6, ly + 4);
   });
   (S.project.cleared || []).forEach((a, i) => {
     const [x, y, w, h] = a.rect;
@@ -260,8 +308,8 @@ function drawOverlays() {
     ctx.lineWidth = 2; ctx.strokeStyle = CLEAR_COL; ctx.setLineDash([2, 3]); ctx.stroke(); ctx.setLineDash([]);
     const [lx, ly] = toScreen(x + w, y);
     ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    const t = `Вирубано ${i + 1}`;
-    ctx.strokeText(t, lx + 6, ly + 4); ctx.fillStyle = CLEAR_COL; ctx.fillText(t, lx + 6, ly + 4);
+    const lbl = t('map.clearedN', i + 1);
+    ctx.strokeText(lbl, lx + 6, ly + 4); ctx.fillStyle = CLEAR_COL; ctx.fillText(lbl, lx + 6, ly + 4);
   });
   if (S.clearing && S.clearing.a && S.mouse) {
     const [x, y, w, h] = clearRect(S.clearing.a, S.clearing.b || S.mouse);
@@ -321,7 +369,7 @@ cv.addEventListener('mousemove', e => {
   }
   const [X, Y] = toWorld(mx, my).map(Math.floor);
   S.mouse = [X, Y];
-  $('#coords').textContent = `x ${X}, y ${Y} · клітинка ${X >> 8},${Y >> 8}`;
+  $('#coords').textContent = t('map.coords', X, Y, X >> 8, Y >> 8);
   if (S.moving) { S.ghost = moveCorner(X, Y); redraw(); }
   if (S.clearing && S.clearing.a && !S.clearing.b) redraw();
   if (S.placing) {
@@ -355,12 +403,12 @@ async function click(e) {
     const near = S.houseSpots.spots.reduce((best, p) => {
       const d = Math.hypot(p.x - X, p.y - Y); return d < best.d ? {p, d} : best;
     }, {p: null, d: 1.6});
-    if (!near.p) { $('#status').textContent = 'Тут вхід зробити не можна — виберіть зелену точку'; return; }
+    if (!near.p) { $('#status').textContent = t('place.noEntryHere'); return; }
     return checkAt(near.p.x, near.p.y);
   }
   if (S.clearing) {
     if (!S.clearing.a || S.clearing.b) { S.clearing = {a: [X, Y], b: null}; $('#check').classList.add('hidden');
-      $('#placingHint').textContent = '— клікніть протилежний кут · Esc — скасувати'; redraw(); return; }
+      $('#placingHint').textContent = t('map.pickOppositeCorner'); redraw(); return; }
     S.clearing.b = [X, Y]; redraw(); return clearAsk(...clearRect(S.clearing.a, S.clearing.b));
   }
   if (S.moving) return moveCheckAt(...moveCorner(X, Y));
@@ -399,59 +447,35 @@ document.addEventListener('click', e => { if (e.target.matches('img[data-zoom]')
 // ------------------------------------------------------------------ object info
 async function showObject(X, Y) {
   tab('object');
-  $('#objectInfo').innerHTML = '<span class="spin"></span>Читаю…';
+  $('#objectInfo').innerHTML = t('common.reading');
   try {
     const r = await api(`at?x=${X}&y=${Y}` + modQ());
     S.selected = r; redraw();
     const b = r.lot, v = r.vector;
     if (!b && r.demolished !== null && r.demolished !== undefined) {
       const d = S.project.demolished[r.demolished];
-      $('#objectInfo').innerHTML = `<div class="kv"><b>Місце</b><span>${X}, ${Y} (клітинка ${r.cell})</span></div>
-        <p class="note">Тут був будинок (${esc((S.types[d.type] || {}).label || d.type)}, ${d.rooms} кімнат): його знесено модом
-        «${esc(S.project.mod_id)}» (знесено ${r.demolished + 1}). На карті місцевості він ще видний, бо вона малюється з файлів гри.</p>
-        <button id="undemolish">Повернути будинок</button>`;
+      $('#objectInfo').innerHTML = t('info.demolishedHere', X, Y, r.cell, esc((S.types[d.type] || {}).label || d.type), d.rooms, esc(S.project.mod_id), r.demolished + 1);
       $('#undemolish').onclick = () => restoreDemolished(r.demolished);
       return;
     }
     if (!b && !v && r.cleared !== null && r.cleared !== undefined) {
       const a = S.project.cleared[r.cleared];
-      $('#objectInfo').innerHTML = `<div class="kv"><b>Місце</b><span>${X}, ${Y} (клітинка ${r.cell})</span></div>
-        <p class="note">Ділянку ${a.rect[2]}×${a.rect[3]} вирубано модом «${esc(S.project.mod_id)}» (вирубано ${r.cleared + 1}:
-        ${a.what === 'trees' ? 'лише дерева' : 'дерева, кущі й підлісок'}). На карті місцевості дерев не видно й так.</p>
-        <button id="unclear">Повернути рослини</button>`;
+      $('#objectInfo').innerHTML = t('info.clearedHere', X, Y, r.cell, a.rect[2], a.rect[3], esc(S.project.mod_id), r.cleared + 1, a.what === 'trees' ? t('clear.treesOnly') : t('clear.everything'));
       $('#unclear').onclick = () => unclearArea(r.cleared);
       return;
     }
     if (!b && !v) {
-      $('#objectInfo').innerHTML = `<div class="kv"><b>Місце</b><span>${X}, ${Y} (клітинка ${r.cell})</span></div>
-        <p class="muted">Тут немає будівлі.</p>
-        <button id="closeup">Показати це місце зблизька</button>
-        <button id="clearArea">Вирубати ділянку (дерева, кущі)</button>`;
+      $('#objectInfo').innerHTML = t('info.emptyPlace', X, Y, r.cell);
       $('#closeup').onclick = () => closeup(X - 30, Y - 30, 60, 60);
       $('#clearArea').onclick = () => startClearing(X, Y);
       extrasHere(X, Y);
       return;
     }
-    const t = b ? b.type : v.t;
+    const ty = b ? b.type : v.t;
     const rooms = b ? Object.entries(b.rooms).filter(([n]) => n !== 'emptyoutside')
       .map(([n, c]) => `<div>${esc(n)}${c > 1 ? ' ×' + c : ''}</div>`).join('') : '';
-    $('#objectInfo').innerHTML = `
-      <div class="kv">
-        <b>Тип</b><span><i class="chip" style="background:${typeColor(t)}"></i>${esc(S.types[t].label)}</span>
-        ${v && v.tone ? `<b>Вид</b><span>${esc(v.tone)}</span>` : ''}
-        ${b ? `<b>Поверхів</b><span>${b.floors}${b.basement ? ' + підвал' : ''}</span>
-        <b>Кімната тут</b><span>${esc(b.room)} (рівень ${b.level})</span>
-        <b>Розмір</b><span>${b.bbox[2]} × ${b.bbox[3]}</span>` : ''}
-        <b>Місце</b><span>${X}, ${Y} · клітинка ${r.cell}</span>
-      </div>
-      ${rooms ? `<div><b class="muted">Кімнати</b><div class="rooms">${rooms}</div></div>` : ''}
-      ${r.moved !== null && r.moved !== undefined ? `<p class="note">Цей будинок перенесено сюди модом «${esc(S.project.mod_id)}» (будинок ${r.moved + 1}).
-        На карті місцевості його не видно, бо вона малюється з файлів гри: його обведено блакитним.</p>` : ''}
-      ${b && b.ground && b.ground.length ? '<button id="addBasement" class="primary">Додати підвал чи бункер</button>' : ''}
-      ${r.moved !== null && r.moved !== undefined ? '<button id="unmove">Прибрати перенесений будинок</button>'
-        : b && b.ground && b.ground.length ? '<button id="moveHouse">Перенести будинок в інше місце</button><button id="demolish">Знести будинок</button>' : ''}
-      ${r.moved !== null && r.moved !== undefined ? '' : '<button id="closeup">Показати зблизька, як у грі</button>'}
-      <div id="houseBasements"></div>`;
+    $('#objectInfo').innerHTML = t('info.building', typeColor(ty), esc(S.types[ty].label), v && v.tone ? t('info.kind', esc(v.tone)) : '', b ? t('info.floors', b.floors, b.basement ? t('info.plusBasement') : '', esc(b.room), b.level, b.bbox[2], b.bbox[3]) : '', X, Y, r.cell, rooms ? t('info.rooms', rooms) : '', r.moved !== null && r.moved !== undefined ? t('info.movedHere', esc(S.project.mod_id), r.moved + 1) : '', b && b.ground && b.ground.length ? t('info.btnAddBasement') : '', r.moved !== null && r.moved !== undefined ? t('info.btnUnmove')
+        : b && b.ground && b.ground.length ? t('info.btnMoveDemolish') : '', r.moved !== null && r.moved !== undefined ? '' : t('info.btnCloseup'));
     if ($('#closeup')) $('#closeup').onclick = () => b ? closeup(b.bbox[0] - 8, b.bbox[1] - 8, b.bbox[2] + 16, b.bbox[3] + 16)
       : closeup(X - 30, Y - 30, 60, 60);
     if ($('#addBasement')) $('#addBasement').onclick = () => houseBasements(X, Y);
@@ -465,17 +489,14 @@ async function showObject(X, Y) {
 // ---- house -> basement or bunker -> stair points inside the house
 async function houseBasements(X, Y) {
   const box = $('#houseBasements');
-  box.innerHTML = '<span class="spin"></span>Підбираю підвали…';
+  box.innerHTML = t('basement.picking');
   const r = await api(`house_basements?x=${X}&y=${Y}` + modQ());
   const sec = (title, note, list) => list.length ? `<h4>${title} <span class="muted">(${list.length})</span></h4>
-    <p class="note">${note}</p><div class="list hb">${list.map(i => `
-      <div class="item" data-name="${esc(i.name)}"><div class="t"><span>${esc(i.title)}</span>${(i.info || []).length ? '<button class="info">i</button>' : ''}</div>
-      <div class="s">${i.width}×${i.height} · ${i.levels} рівн. вглиб</div>
-      <ul class="infolist hidden">${(i.info || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul></div>`).join('')}</div>` : '';
-  box.innerHTML = `<p class="note">Будинок займає ${r.house_area} клітинок. Виберіть, що буде під ним, і програма покаже, де можна зробити вхід.</p>` +
-    sec('Пасують під будинок', 'Розміром не більші за сам будинок.', r.fits) +
-    sec('Бункери й спецоб\'єкти', 'Під землею можуть виходити за межі будинку, вхід усе одно в будинку.', r.bunkers) +
-    sec('Більші підвали', 'Ширші за будинок: під землею підуть під подвір\'я чи сусідів.', r.bigger);
+    <p class="note">${note}</p><div class="list hb">${list.map(i => t('basement.item', esc(i.name), esc(i.title), (i.info || []).length ? '<button class="info">i</button>' : '', i.width, i.height, i.levels, (i.info || []).map(l => `<li>${esc(l)}</li>`).join(''))).join('')}</div>` : '';
+  box.innerHTML = t('basement.intro', r.house_area) +
+    sec(t('basement.fit'), t('basement.fitNote'), r.fits) +
+    sec(t('basement.bunkers'), t('basement.bunkersNote'), r.bunkers) +
+    sec(t('basement.bigger'), t('basement.biggerNote'), r.bigger);
   $$('#houseBasements .info').forEach(b => b.onclick = ev => {
     ev.stopPropagation(); b.closest('.item').querySelector('.infolist').classList.toggle('hidden'); b.classList.toggle('on');
   });
@@ -486,7 +507,7 @@ async function houseBasements(X, Y) {
 }
 async function houseSpots(X, Y, name) {
   const it = S.catalog.find(c => c.name === name); if (!it) return;
-  $('#status').innerHTML = '<span class="spin"></span>Шукаю, де в будинку можна зробити вхід…';
+  $('#status').innerHTML = t('basement.searchingEntry');
   try {
     const r = await api(`house_spots?x=${X}&y=${Y}&name=${encodeURIComponent(name)}` + (S.project.mod_id ? `&mod_id=${encodeURIComponent(S.project.mod_id)}` : ''));
     S.houseSpots = {name, spots: r.spots, ground: r.building.ground, rejected: r.rejected, r, X, Y};
@@ -495,9 +516,9 @@ async function houseSpots(X, Y, name) {
     goTo(bx + bw / 2, by + bh / 2, Math.min(14, Math.max(4, Math.min((W - 80) / bw, (H - 80) / bh) * 0.6)));
     startPlacing(it);
     const why = Object.entries(r.rejected).map(([k, v]) => `${k}: ${v}`).join(', ');
-    $('#placingName').textContent = `${it.title} — ${r.spots.length ? 'клікніть зелену точку, де буде вхід' : 'у цьому будинку місця для входу немає'}`;
-    $('#status').innerHTML = r.spots.length ? `Можливих точок входу: ${r.spots.length}` + (why ? ` · відкинуто: ${esc(why)}` : '')
-      + ' <button id="planAgain">Схема будинку</button>' : `Немає місця: ${esc(why)}`;
+    $('#placingName').textContent = `${it.title} — ${r.spots.length ? t('basement.clickGreen') : t('basement.noRoom')}`;
+    $('#status').innerHTML = r.spots.length ? t('basement.points', r.spots.length) + (why ? t('basement.rejected', esc(why)) : '')
+      + t('basement.btnPlan') : t('basement.noPlace', esc(why));
     if ($('#planAgain')) $('#planAgain').onclick = () => housePlan(it, r);
     redraw();
     if (r.spots.length) housePlan(it, r);
@@ -508,7 +529,7 @@ S.hvCache = {}; S.hvTab = 'top';
 async function housePlan(it, r) {
   const key = r.building.bbox.join('_');
   if (!S.hvCache[key]) {
-    modal('<span class="spin"></span>Малюю будинок, як у грі (зверху й ізометрію)…');
+    modal(t('plan.drawing'));
     try { S.hvCache[key] = await api(`house_views?x=${S.houseSpots.X}&y=${S.houseSpots.Y}` + modQ()); }
     catch (e) { S.hvCache[key] = null; $('#modal .body').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
   }
@@ -519,7 +540,7 @@ async function housePlan(it, r) {
 // a view as the game draws it, the entrance points over it
 function houseView(it, r, views) {
   const v = views[S.hvTab], best = r.spots.find(s => s.best) || r.spots[0];
-  const roomName = n => (r.rooms_uk || {})[n] || n || '—';
+  const roomName = n => roomUk(r.rooms_uk, n);
   let proj, rad;
   if (v.kind === 'top') { proj = (X, Y) => [(X - v.x0) * v.P, (Y - v.y0) * v.P]; rad = v.P * 0.32; }
   else {
@@ -529,24 +550,9 @@ function houseView(it, r, views) {
   }
   const poly = (x, y, w, h) => [proj(x, y), proj(x + w, y), proj(x + w, y + h), proj(x, y + h)].map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
   const [W, H] = v.size;
-  modal(`<div id="hplan"><h3>Де буде вхід у «${esc(it.title)}»</h3>
-    <div class="tabs2"><button data-hv="top" class="${S.hvTab === 'top' ? 'primary' : ''}">Зверху</button>
-      <button data-hv="iso" class="${S.hvTab === 'iso' ? 'primary' : ''}">Ізометрія</button>
-      <button data-hv="plan">Схема кімнат</button>
-      <span class="muted" style="align-self:center">Перший поверх, як у грі. Точки — де можна поставити сходи вниз; жовта — найкраща.</span></div>
-    <div class="stage"><img src="/file?path=${encodeURIComponent(v.file)}">
-      <svg class="ov" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-        <g id="hpFoot"></g><g id="hpStairs"></g>
-        ${r.spots.map((s, i) => { const [cx, cy] = proj(s.x + .5, s.y + .5);
+  modal(t('plan.view', esc(it.title), S.hvTab === 'top' ? 'primary' : '', S.hvTab === 'iso' ? 'primary' : '', encodeURIComponent(v.file), W, H, r.spots.map((s, i) => { const [cx, cy] = proj(s.x + .5, s.y + .5);
           return `<g class="spot" data-i="${i}"><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(s.best ? rad * 1.4 : rad).toFixed(1)}"
-          fill="${s.best ? '#ffd23f' : s.status === 'ok' ? '#3fbf6a' : '#8fd16a'}" stroke="#0b2b14" stroke-width="${(rad / 4).toFixed(1)}"/></g>`; }).join('')}
-      </svg></div>
-    <div class="legend muted" style="margin:6px 0"><span><i class="dot" style="background:#ffd23f"></i>найкраща</span>
-      <span><i class="dot" style="background:#3fbf6a"></i>можна</span><span><i class="dot" style="background:#8fd16a"></i>можна, є зауваження</span>
-      <span><i class="dot" style="background:#e0a030;border-radius:0"></i>сходи</span><span>червоний пунктир — підвал під землею</span></div>
-    <div id="hpInfo"></div>
-    <div class="row"><button id="hpPut" class="primary">Поставити вхід тут</button><button id="hpBest">Найкраща точка</button>
-      <button id="hpMap">Вибрати на карті</button></div></div>`);
+          fill="${s.best ? '#ffd23f' : s.status === 'ok' ? '#3fbf6a' : '#8fd16a'}" stroke="#0b2b14" stroke-width="${(rad / 4).toFixed(1)}"/></g>`; }).join('')));
   let sel = S.hvSel && r.spots.includes(S.hvSel) ? S.hvSel : best;
   const sw = (rad / 3).toFixed(1);
   const show = (s, pick) => {
@@ -556,10 +562,8 @@ function houseView(it, r, views) {
     $('#hpStairs').innerHTML = s.stairs.map(q => `<polygon points="${poly(q[0], q[1], 1, 1)}" fill="#e0a030" opacity=".8"/>`).join('')
       + `<polygon points="${poly(s.entry[0], s.entry[1], 1, 1)}" fill="none" stroke="#e0a030" stroke-width="${sw}"/>`;
     if (pick) { sel = s; S.hvSel = s; }
-    const ws = s.warnings.filter(w => !w.startsWith('Вхід усередині будинку') && !w.startsWith('Над підземною'));
-    $('#hpInfo').innerHTML = `<b>${s === sel ? 'Вибрано' : 'Точка'}: ${s.x}, ${s.y}</b> · кімната: ${esc(roomName(s.room))}
-      ${s.rooms.length > 1 ? ` <span class="warn">(сходи зачіпають кілька кімнат: ${s.rooms.map(roomName).map(esc).join(', ')})</span>` : ''}
-      ${s.best ? ' · <b>найкраща</b>' : ''}${ws.length ? `<ul>${ws.map(w => `<li class="warn">${esc(w)}</li>`).join('')}</ul>` : ''}`;
+    const ws = s.warnings.filter(w => !w.startsWith(t('plan.entryInside')) && !w.startsWith(t('plan.overUnderground')));
+    $('#hpInfo').innerHTML = t('plan.pointInfo', s === sel ? t('plan.selected') : t('plan.point'), s.x, s.y, esc(roomName(s.room)), s.rooms.length > 1 ? t('plan.stairsRooms', s.rooms.map(roomName).map(esc).join(', ')) : '', s.best ? t('plan.best') : '', ws.length ? `<ul>${ws.map(w => `<li class="warn">${esc(w)}</li>`).join('')}</ul>` : '');
   };
   $$('#hplan .spot').forEach(g => {
     const s = r.spots[+g.dataset.i];
@@ -574,31 +578,15 @@ function houseView(it, r, views) {
 function houseSchema(it, r) {
   const [bx, by, bw, bh] = r.building.bbox, pad = 1.5;
   const best = r.spots.find(s => s.best) || r.spots[0];
-  const roomName = n => (r.rooms_uk || {})[n] || n || '—';
+  const roomName = n => roomUk(r.rooms_uk, n);
   // one label per room, on its biggest rectangle
   const big = {};
   r.building.ground.forEach(g => { if (!big[g[4]] || g[2] * g[3] > big[g[4]][2] * big[g[4]][3]) big[g[4]] = g; });
   const vb = `${bx - pad} ${by - pad} ${bw + 2 * pad} ${bh + 2 * pad}`;
   const scale = Math.min(620 / (bw + 2 * pad), 460 / (bh + 2 * pad));
-  modal(`<div id="hplan"><h3>Де буде вхід у «${esc(it.title)}»</h3>
-    <div class="tabs2"><button data-hv="top">Зверху</button><button data-hv="iso">Ізометрія</button>
-      <button data-hv="plan" class="primary">Схема кімнат</button></div>
-    <p class="note">Перший поверх будинку згори (як на карті). Точки — де можна поставити сходи вниз; жовта — найкраща
-      (за кімнатою: гараж, хол, комора…). Наведіть на точку, щоб побачити сходи, клікніть — щоб вибрати.</p>
-    <svg viewBox="${vb}" width="${Math.round((bw + 2 * pad) * scale)}" height="${Math.round((bh + 2 * pad) * scale)}">
-      ${r.building.ground.map(g => `<rect class="room ${esc(g[4])}" x="${g[0]}" y="${g[1]}" width="${g[2]}" height="${g[3]}"/>`).join('')}
-      ${Object.values(big).map(g => { const t = roomName(g[4]), fs = Math.max(.35, Math.min(.9, (g[2] - .2) / (t.length * .56), g[3] * .6));
-        return `<text class="lbl" style="font-size:${fs.toFixed(2)}px" x="${g[0] + g[2] / 2}" y="${g[1] + g[3] / 2 + fs * .35}">${esc(t)}</text>`; }).join('')}
-      <g id="hpFoot"></g><g id="hpStairs"></g>
-      ${r.spots.map((s, i) => `<g class="spot" data-i="${i}"><circle cx="${s.x + .5}" cy="${s.y + .5}" r="${s.best ? .45 : .3}"
-        fill="${s.best ? '#ffd23f' : s.status === 'ok' ? '#3fbf6a' : '#8fd16a'}" stroke="#0b2b14" stroke-width=".08"/></g>`).join('')}
-    </svg>
-    <div class="legend muted" style="margin:6px 0"><span><i class="dot" style="background:#ffd23f"></i>найкраща</span>
-      <span><i class="dot" style="background:#3fbf6a"></i>можна</span><span><i class="dot" style="background:#8fd16a"></i>можна, є зауваження</span>
-      <span><i class="dot" style="background:#e0a030;border-radius:0"></i>сходи</span><span>пунктир — підвал під землею</span></div>
-    <div id="hpInfo"></div>
-    <div class="row"><button id="hpPut" class="primary">Поставити вхід тут</button><button id="hpBest">Найкраща точка</button>
-      <button id="hpMap">Вибрати на карті</button></div></div>`);
+  modal(t('plan.rooms', esc(it.title), vb, Math.round((bw + 2 * pad) * scale), Math.round((bh + 2 * pad) * scale), r.building.ground.map(g => `<rect class="room ${esc(g[4])}" x="${g[0]}" y="${g[1]}" width="${g[2]}" height="${g[3]}"/>`).join(''), Object.values(big).map(g => { const t = roomName(g[4]), fs = Math.max(.35, Math.min(.9, (g[2] - .2) / (t.length * .56), g[3] * .6));
+        return `<text class="lbl" style="font-size:${fs.toFixed(2)}px" x="${g[0] + g[2] / 2}" y="${g[1] + g[3] / 2 + fs * .35}">${esc(t)}</text>`; }).join(''), r.spots.map((s, i) => `<g class="spot" data-i="${i}"><circle cx="${s.x + .5}" cy="${s.y + .5}" r="${s.best ? .45 : .3}"
+        fill="${s.best ? '#ffd23f' : s.status === 'ok' ? '#3fbf6a' : '#8fd16a'}" stroke="#0b2b14" stroke-width=".08"/></g>`).join('')));
   let sel = best;
   const show = (s, pick) => {
     if (!s) return;
@@ -608,10 +596,8 @@ function houseSchema(it, r) {
     $('#hpStairs').innerHTML = s.stairs.map(q => `<rect x="${q[0]}" y="${q[1]}" width="1" height="1" fill="#e0a030" opacity=".85"/>`).join('')
       + `<rect x="${s.entry[0]}" y="${s.entry[1]}" width="1" height="1" fill="none" stroke="#e0a030" stroke-width=".12"/>`;
     if (pick) sel = s;
-    const ws = s.warnings.filter(w => !w.startsWith('Вхід усередині будинку') && !w.startsWith('Над підземною'));
-    $('#hpInfo').innerHTML = `<b>${s === sel ? 'Вибрано' : 'Точка'}: ${s.x}, ${s.y}</b> · кімната: ${esc(roomName(s.room))}
-      ${s.rooms.length > 1 ? ` <span class="warn">(сходи зачіпають кілька кімнат: ${s.rooms.map(roomName).map(esc).join(', ')})</span>` : ''}
-      ${s.best ? ' · <b>найкраща</b>' : ''}${ws.length ? `<ul>${ws.map(w => `<li class="warn">${esc(w)}</li>`).join('')}</ul>` : ''}`;
+    const ws = s.warnings.filter(w => !w.startsWith(t('plan.entryInside')) && !w.startsWith(t('plan.overUnderground')));
+    $('#hpInfo').innerHTML = t('plan.pointInfo', s === sel ? t('plan.selected') : t('plan.point'), s.x, s.y, esc(roomName(s.room)), s.rooms.length > 1 ? t('plan.stairsRooms', s.rooms.map(roomName).map(esc).join(', ')) : '', s.best ? t('plan.best') : '', ws.length ? `<ul>${ws.map(w => `<li class="warn">${esc(w)}</li>`).join('')}</ul>` : '');
   };
   $$('#hplan .spot').forEach(g => {
     const s = r.spots[+g.dataset.i];
@@ -626,15 +612,15 @@ function houseSchema(it, r) {
   $('#hpPut').onclick = () => { $('#modal').classList.add('hidden'); goTo(sel.x, sel.y, Math.max(S.s, 6)); checkAt(sel.x, sel.y, it); };
 }
 async function closeup(x, y, w, h, marks) {
-  modal('<span class="spin"></span>Малюю, як у грі (кілька секунд)…');
+  modal(t('common.drawing'));
   try {
     const r = await api('closeup', {x, y, w: Math.min(140, w), h: Math.min(140, h), marks: marks || []});
-    modal(`<img src="/file?path=${encodeURIComponent(r.file)}&t=${Date.now()}">`);
+    modal(`<img src="file?path=${encodeURIComponent(r.file)}&t=${Date.now()}">`);
   } catch (e) { modal(`<p class="msg bad">${esc(e.message)}</p>`); }
 }
 
 // ------------------------------------------------------------------ catalog
-S.catKind = 'basements'; S.catGroup = 'Усі'; S.catSize = 0; S.houses = null;
+S.catKind = 'basements'; S.catGroup = ''; S.catSize = 0; S.houses = null;
 S.kits = {}; S.kitBunker = 'lot_basement_government_06_secret';
 async function loadCatalog() {
   const c = await api('catalog');
@@ -645,23 +631,25 @@ async function loadCatalog() {
 }
 async function loadHouses() {
   if (!S.houses) {
-    $('#catList').innerHTML = '<div class="empty"><span class="spin"></span>Читаю будинки карти…</div>';
+    $('#catList').innerHTML = t('cat.readingHouses');
     const c = await api('houses?limit=5000');
     S.houses = c.items.map(i => ({...i, name: i.id, width: i.w, height: i.h}));
   }
 }
 async function loadKits() {
   if (!S.kits[S.kitBunker]) {
-    $('#catList').innerHTML = '<div class="empty"><span class="spin"></span>Шукаю відокремлені будинки під цей бункер (перший раз — до хвилини)…</div>';
+    $('#catList').innerHTML = t('cat.findingKitHouses');
     const r = await api(`kits?basement=${encodeURIComponent(S.kitBunker)}&limit=200`);
     S.kits[S.kitBunker] = r.items.map(k => ({...k, name: `${k.x},${k.y}`, title: k.kit_title, group: '', width: k.w, height: k.h, area: k.w * k.h}));
   }
 }
-const kitBunkers = () => (S.catalog || []).filter(c => c.group === "Бункери й спецоб'єкти" && c.levels > 1);
+const BUNKER_GROUP = "Бункери й спецоб'єкти";  // a group id from the server (data, not a label)
+const ALL_LABEL = t('cat.all');
+const kitBunkers = () => (S.catalog || []).filter(c => c.group === BUNKER_GROUP && c.levels > 1);
 const SIZE_SETS = {
-  kits: [['Усі', 0, 1e9]],
-  basements: [['Усі розміри', 0, 1e9], ['Малі (до 150)', 0, 150], ['Середні (150–600)', 150, 600], ['Великі (понад 600)', 600, 1e9]],
-  houses: [['Усі розміри', 0, 1e9], ['Малі (до 120)', 0, 120], ['Середні (120–250)', 120, 250], ['Великі (понад 250)', 250, 1e9]],
+  kits: [[t('cat.all'), 0, 1e9]],
+  basements: [[t('cat.allSizes'), 0, 1e9], [t('cat.small150'), 0, 150], [t('cat.medium600'), 150, 600], [t('cat.large600'), 600, 1e9]],
+  houses: [[t('cat.allSizes'), 0, 1e9], [t('cat.small120'), 0, 120], [t('cat.medium250'), 120, 250], [t('cat.large250'), 250, 1e9]],
 };
 const curItems = () => S.catKind === 'houses' ? (S.houses || []) : S.catKind === 'kits' ? (S.kits[S.kitBunker] || []) : S.catalog;
 const itemArea = i => S.catKind !== 'basements' ? i.area : i.width * i.height;
@@ -675,13 +663,15 @@ function renderCatalogFilters() {
       $('#catDetail').classList.add('hidden'); await loadKits(); loadCatalogList();
     });
     $('#catSizes').innerHTML = '';
-    $('#catSearch').placeholder = 'Пошук: місто, гараж, 3 спальні…';
+    $('#catSearch').placeholder = t('cat.searchKits');
     return;
   }
-  const groups = ['Усі', ...new Set(curItems().map(i => i.group))];
-  if (!groups.includes(S.catGroup)) S.catGroup = 'Усі';
-  $('#catGroups').innerHTML = groups.map(g => `<button class="${g === S.catGroup ? 'on' : ''}">${esc(g)}</button>`).join('');
-  $$('#catGroups button').forEach(b => b.onclick = () => { S.catGroup = b.textContent; loadCatalogList(); $$('#catGroups button').forEach(x => x.classList.toggle('on', x === b)); });
+  const groups = ['', ...new Set(curItems().map(i => i.group))];  // group names come from the server (data)
+  if (!groups.includes(S.catGroup)) S.catGroup = '';
+  const glabel = {};
+  curItems().forEach(i => { glabel[i.group] = i.group_label || i.group; });
+  $('#catGroups').innerHTML = groups.map(g => `<button data-g="${esc(g)}" class="${g === S.catGroup ? 'on' : ''}">${esc(g ? glabel[g] : ALL_LABEL)}</button>`).join('');
+  $$('#catGroups button').forEach(b => b.onclick = () => { S.catGroup = b.dataset.g; loadCatalogList(); $$('#catGroups button').forEach(x => x.classList.toggle('on', x === b)); });
   const sizes = SIZE_SETS[S.catKind];
   $('#catSizes').innerHTML = sizes.map((s, k) => `<button data-k="${k}" class="${k === S.catSize ? 'on' : ''}">${s[0]}</button>`).join('');
   $$('#catSizes button').forEach(b => b.onclick = () => {
@@ -690,15 +680,15 @@ function renderCatalogFilters() {
   $('#catSort').querySelector('[value=depth]').hidden = S.catKind === 'houses';
   $('#catSort').querySelector('[value=common]').hidden = S.catKind !== 'houses';
   if ($('#catSort').selectedOptions[0].hidden) $('#catSort').value = 'size';
-  $('#catSearch').placeholder = S.catKind === 'houses' ? 'Пошук: будинок, гараж, 3 спальні, заправка…' : 'Пошук: бункер, школа, будинок…';
+  $('#catSearch').placeholder = S.catKind === 'houses' ? t('cat.searchHouses') : t('cat.searchBasements');
 }
 $$('#catKind button').forEach(b => b.onclick = async () => {
-  S.catKind = b.dataset.k; S.catSize = 0; S.catGroup = 'Усі'; S.catSel = null;
+  S.catKind = b.dataset.k; S.catSize = 0; S.catGroup = ''; S.catSel = null;
   $$('#catKind button').forEach(x => x.classList.toggle('on', x === b));
   $('#catDetail').classList.add('hidden');
   if (S.catKind === 'mods') {
     $('#catSort').hidden = true; $('#catSizes').innerHTML = ''; $('#catGroups').innerHTML = '';
-    $('#catSearch').placeholder = 'Пошук будівлі: магазин, бар, 2 пов., склад…';
+    $('#catSearch').placeholder = t('cat.searchMods');
     return renderMods();
   }
   if (S.catKind === 'houses') await loadHouses();
@@ -710,7 +700,7 @@ function loadCatalogList() {
   const houses = S.catKind === 'houses', kitsOn = S.catKind === 'kits';
   const q = $('#catSearch').value.trim().toLowerCase();
   const [, lo, hi] = SIZE_SETS[S.catKind][S.catSize];
-  const list = curItems().filter(i => (kitsOn || S.catGroup === 'Усі' || i.group === S.catGroup) &&
+  const list = curItems().filter(i => (kitsOn || !S.catGroup || i.group === S.catGroup) &&
     (!q || (i.title + ' ' + i.name + ' ' + (i.info || []).join(' ')).toLowerCase().includes(q)) && itemArea(i) > lo && itemArea(i) <= hi);
   const by = $('#catSort').value, area = itemArea;
   list.sort({
@@ -718,20 +708,20 @@ function loadCatalogList() {
     size_desc: (a, b) => area(b) - area(a) || (b.levels || b.floors) - (a.levels || a.floors),
     depth: (a, b) => a.levels - b.levels || area(a) - area(b),
     common: (a, b) => (b.count || 0) - (a.count || 0) || area(a) - area(b),
-    name: (a, b) => a.title.localeCompare(b.title, 'uk', {numeric: true}),
+    name: (a, b) => a.title.localeCompare(b.title, LANG, {numeric: true}),
   }[by]);
   if (kitsOn) list.sort((a, b) => b.gap - a.gap);
   const sub = i => kitsOn
-    ? `${i.town ? esc(i.town) + ' · ' : ''}до сусідів ${i.gap} кл. · гараж на ${i.cars} маш. · сходи: ${esc(i.room_uk || i.room)}`
+    ? t('cat.kitLine', i.town ? esc(i.town) + ' · ' : '', i.gap, i.cars, esc(LANG === 'en' ? i.room : (i.room_uk || i.room)))
     : houses
-    ? `${i.w}×${i.h} · ${i.area} кв. на землі · таких на карті: ${i.count}`
-    : `${i.width}×${i.height} · ${i.levels || '?'} рівн. вглиб · сходи ${i.stairDir === 'N' ? 'з півночі' : 'із заходу'}`;
-  $('#catList').innerHTML = `<div class="s muted">Знайдено: ${list.length}${list.length > 400 ? ' (показано 400, уточніть пошук)' : ''}</div>` + (list.slice(0, 400).map(i => `
+    ? t('cat.houseLine', i.w, i.h, i.area, i.count)
+    : t('cat.basementLine', i.width, i.height, i.levels || '?', i.stairDir === 'N' ? t('cat.fromNorth') : t('cat.fromWest'));
+  $('#catList').innerHTML = t('cat.found', list.length, list.length > 400 ? t('cat.shown400') : '') + (list.slice(0, 400).map(i => `
     <div class="item${S.catSel === i.name ? ' sel' : ''}" data-name="${esc(i.name)}">
-      <div class="t"><span>${esc(i.title)}</span>${(i.info || []).length ? `<button class="info" title="Опис">i</button>` : ''}</div>
+      <div class="t"><span>${esc(i.title)}</span>${(i.info || []).length ? t('cat.infoBtn') : ''}</div>
       <div class="s">${sub(i)}</div>
-      <ul class="infolist hidden">${(i.info || []).map(l => `<li>${esc(l)}</li>`).join('')}${houses ? '' : `<li class="muted">Файл гри: ${esc(i.name)}</li>`}</ul>
-    </div>`).join('') || '<div class="empty">Нічого не знайдено</div>');
+      <ul class="infolist hidden">${(i.info || []).map(l => `<li>${esc(l)}</li>`).join('')}${houses ? '' : t('cat.gameFile', esc(i.name))}</ul>
+    </div>`).join('') || t('cat.nothing'));
   $$('#catList .item').forEach(el => el.onclick = () => kitsOn ? kitDetail(el.dataset.name) : houses ? houseDetail(el.dataset.name) : catDetail(el.dataset.name));
   $$('#catList .info').forEach(b => b.onclick = ev => {
     ev.stopPropagation(); b.closest('.item').querySelector('.infolist').classList.toggle('hidden'); b.classList.toggle('on');
@@ -743,33 +733,21 @@ function catDetail(name) {
   const i = S.catalog.find(c => c.name === name); if (!i) return;
   S.catSel = name; loadCatalogList();
   const d = $('#catDetail'); d.classList.remove('hidden');
-  d.innerHTML = `<div class="t"><b>${esc(i.title)}</b></div>
-    ${i.preview ? `<img data-zoom src="/preview?name=${encodeURIComponent(i.name)}&level=0" alt="">` : ''}
-    ${(i.info || []).length ? `<ul class="infolist">${i.info.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
-    <div class="kv"><b>Місце під землею</b><span>${i.width} × ${i.height} клітинок</span>
-      <b>Глибина</b><span>${i.levels} рівн. (z −${i.levels}…−1)</span>
-      <b>Сходи</b><span>${i.stairDir === 'N' ? 'з півночі' : 'із заходу'}, верх сходів — точка кліку</span>
-      <b>Файл гри</b><span>${esc(i.name)}</span></div>
-    ${(i.in_map || []).length ? `<button id="inMapBtn">Показати, де він уже є в грі${i.in_map.length > 1 ? ` (${i.in_map.length})` : ''}</button>` : ''}
-    <button class="primary" id="placeBtn">Розмістити на карті</button>`;
+  d.innerHTML = t('cat.basementDetails', esc(i.title), i.preview ? `<img data-zoom src="preview?name=${encodeURIComponent(i.name)}&level=0" alt="">` : '', (i.info || []).length ? `<ul class="infolist">${i.info.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '', i.width, i.height, i.levels, i.levels, i.stairDir === 'N' ? t('cat.fromNorth') : t('cat.fromWest'), esc(i.name), (i.in_map || []).length ? t('cat.inMapBtn', i.in_map.length > 1 ? ` (${i.in_map.length})` : '') : '');
   $('#placeBtn').onclick = () => startPlacing(i);
   let k = 0;
   if ($('#inMapBtn')) $('#inMapBtn').onclick = () => {
     const p = i.in_map[k++ % i.in_map.length];
     if (S.view === '3d') setView('terrain');
     goTo(p.x + i.width / 2, p.y + i.height / 2, Math.max(2, Math.min(10, 500 / Math.max(i.width, i.height))));
-    $('#status').textContent = `${i.title}: ${p.x}, ${p.y}, найближче місто — ${p.town}, глибина ${p.depth} рівн.`;
+    $('#status').textContent = t('cat.inGameLine', i.title, p.x, p.y, p.town, p.depth);
   };
 }
 function houseDetail(id) {
   const i = (S.houses || []).find(c => c.id === id); if (!i) return;
   S.catSel = id; loadCatalogList();
   const d = $('#catDetail'); d.classList.remove('hidden');
-  d.innerHTML = `<div class="t"><b>${esc(i.title)}</b></div>
-    <img data-zoom src="/house_preview?id=${encodeURIComponent(id)}" alt="">
-    <ul class="infolist">${i.info.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
-    <div class="row"><button id="hShow">Показати на карті</button><button id="hNext" ${i.count > 1 ? '' : 'disabled'}>Інша копія (${i.count})</button></div>
-    <button class="primary" id="hBasement">Додати сюди підвал чи бункер</button>`;
+  d.innerHTML = t('cat.houseDetails', esc(i.title), encodeURIComponent(id), i.info.map(l => `<li>${esc(l)}</li>`).join(''), i.count > 1 ? '' : 'disabled', i.count);
   let k = 0, places = null;
   const show = async () => {
     if (!places) places = await api(`house_places?design_id=${encodeURIComponent(id)}`);
@@ -793,11 +771,7 @@ function kitDetail(name) {
   S.catSel = name; loadCatalogList();
   const bunker = S.catalog.find(c => c.name === i.basement);
   const d = $('#catDetail'); d.classList.remove('hidden');
-  d.innerHTML = `<div class="t"><b>${esc(i.title)}</b></div>
-    <img data-zoom src="/house_preview?id=${encodeURIComponent(i.design)}" alt="">
-    <ul class="infolist">${i.info.map(l => `<li>${esc(l)}</li>`).join('')}${bunker ? (bunker.info || []).map(l => `<li class="muted">${esc(l)}</li>`).join('') : ''}</ul>
-    <div class="row"><button id="kShow">Показати на карті</button><button id="kCheck">Перевірити місце сходів</button></div>
-    <button class="primary" id="kAdd">Додати комплект у проєкт</button>`;
+  d.innerHTML = t('cat.kitDetails', esc(i.title), encodeURIComponent(i.design), i.info.map(l => `<li>${esc(l)}</li>`).join(''), bunker ? (bunker.info || []).map(l => `<li class="muted">${esc(l)}</li>`).join('') : '');
   $('#kShow').onclick = () => { if (S.view === '3d') setView('terrain'); goTo(i.stairs.x, i.stairs.y, 8); };
   $('#kCheck').onclick = () => { $('#kShow').onclick(); if (bunker) checkAt(i.stairs.x, i.stairs.y, bunker); };
   $('#kAdd').onclick = () => addPlacement(i.basement, i.stairs.x, i.stairs.y);
@@ -805,7 +779,7 @@ function kitDetail(name) {
 function startPlacing(i) {
   S.placing = i; S.ghost = null; S.lastCheck = null;
   $('#placingName').textContent = i.title;
-  $('#placingHint').textContent = '— клікніть на карті туди, де будуть сходи вниз · Esc — скасувати';
+  $('#placingHint').textContent = t('place.clickStairs');
   $('#placing').classList.remove('hidden'); cv.classList.add('placing');
   if (S.s < 1) S.s = 1.5;
   redraw();
@@ -821,7 +795,7 @@ async function renderMods() {
   const list = $('#catList');
   if (S.modCat) return renderModBuildings();
   if (!S.mods) {
-    list.innerHTML = '<div class="empty"><span class="spin"></span>Шукаю моди з картами на цьому комп\'ютері…</div>';
+    list.innerHTML = t('mods.searching');
     try { S.mods = await api('mods_available', {}); } catch (e) { list.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; return; }
     if (S.modCat || S.modOpening) return S.modCat && renderModBuildings();
   }
@@ -830,15 +804,10 @@ async function renderMods() {
   const inLib = new Set(S.mods.opened.map(m => m.source));
   const avail = S.mods.available.filter(m => !inLib.has(m.path)).filter(m => !q || (m.name + ' ' + (m.id || '')).toLowerCase().includes(q));
   const row = (m, i, kind) => `<div class="item" data-${kind}="${i}"><div class="t">${esc(m.name)}</div>
-    <div class="s">${kind === 'o' ? `будівель ${m.counts.buildings}, нових ${m.counts.new} · ${esc(m.maps.join(', '))}`
-      : `${{workshop: 'Steam Workshop', downloaded: 'завантажено SteamCMD', local: 'mods'}[m.where] || m.where} · лоти ${FMT[m.format] || m.format}${m.id ? ' · ' + esc(m.id) : ''}`}</div></div>`;
-  list.innerHTML = `<div class="row"><button id="wsOpen" class="primary">Бібліотека Steam Workshop…${S.wsUpdates && S.wsUpdates.length
-      ? `<span class="badge" title="Є новіші версії">${S.wsUpdates.length}</span>` : ''}</button></div>
-    <p class="note">Відкрийте чужий мод карти (B41 чи B42): редактор знайде в ньому будівлі, і будь-яку можна поставити у свій мод.
-    Так можна зібрати будинки з кількох модів в один.</p>
-    <div class="row"><input id="modPath" placeholder="Шлях до .zip або теки мода" style="flex:2"><button id="modOpen" class="primary">Відкрити</button></div>
-    ${opened.length ? `<h4>Бібліотека: відкриті моди <span class="muted">(${opened.length})</span></h4>` + opened.map((m, i) => row(m, i, 'o')).join('') : ''}
-    <h4>Ще не відкриті моди з картами на цьому комп'ютері <span class="muted">(${avail.length})</span></h4>${avail.map((m, i) => row(m, i, 'a')).join('')}`;
+    <div class="s">${kind === 'o' ? t('mods.counts', m.counts.buildings, m.counts.new, esc(m.maps.join(', ')))
+      : t('mods.lots', {workshop: 'Steam Workshop', downloaded: t('mods.bySteamcmd'), local: 'mods'}[m.where] || m.where, FMT[m.format] || m.format, m.id ? ' · ' + esc(m.id) : '')}</div></div>`;
+  list.innerHTML = t('mods.page', S.wsUpdates && S.wsUpdates.length
+      ? t('mods.badge', S.wsUpdates.length) : '', opened.length ? t('mods.libHead', opened.length) + opened.map((m, i) => row(m, i, 'o')).join('') : '', avail.length, avail.map((m, i) => row(m, i, 'a')).join(''));
   $('#wsOpen').onclick = () => openWorkshop();
   $('#modOpen').onclick = () => { const p = $('#modPath').value.trim().replace(/^"|"$/g, ''); if (p) openMod(p); };
   $$('#catList .item[data-o]').forEach(el => el.onclick = () => openMod(opened[+el.dataset.o].source));
@@ -846,9 +815,9 @@ async function renderMods() {
 }
 async function openMod(path, refresh) {
   S.modOpening = true;
-  $('#catList').innerHTML = '<div class="empty"><span class="spin"></span>Відкриваю мод і читаю його будівлі (великі карти — до кількох хвилин)…</div>';
+  $('#catList').innerHTML = t('mods.opening');
   try { S.modCat = await api('mod_open', {path, refresh: !!refresh}); S.mods = null; S.modOpening = false; renderModBuildings(); }
-  catch (e) { S.modOpening = false; $('#catList').innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="S.modCat=null;renderMods()">Назад</button>`; }
+  catch (e) { S.modOpening = false; $('#catList').innerHTML = t('mods.errorBack', esc(e.message)); }
 }
 function modBuildingTitle(b) {
   return `${esc((S.types[b.type] || {}).label || b.type)} ${b.bbox[2]}×${b.bbox[3]}`;
@@ -857,20 +826,9 @@ function renderModBuildings() {
   const c = S.modCat, q = $('#catSearch').value.trim().toLowerCase();
   const all = c.buildings.filter(b => S.modVanilla || !b.vanilla);
   const list = all.filter(b => !q || (((S.types[b.type] || {}).label || '') + ' ' + b.type + ' ' + Object.keys(b.rooms).join(' ')
-    + ' ' + b.floors + ' пов').toLowerCase().includes(q)).slice(0, 400);
-  $('#catList').innerHTML = `<div class="row"><button id="modBack">← Інші моди</button><button id="modRe" title="Прочитати мод заново">Оновити</button></div>
-    <h4>${esc(c.name)} <span class="muted">${c.maps.map(m => esc(m.name) + ' ' + (FMT[m.format] || m.format)).join(', ')}</span></h4>
-    <div class="muted">будівель ${c.counts.buildings}, з них нових (яких немає в грі) ${c.counts.new}${c.problems.length ? ' · ' + esc(c.problems.join('; ')) : ''}</div>
-    ${c.maps.some(m => m.format === 'b41') ? `<div class="row" style="margin:6px 0"><button id="modConv"
-      title="Уся карта мода (лоти, кімнати, щільність зомбі, точки появи, Lua й текстури) стане новим модом під B42">Перевести карту в B42</button>
-      <span id="convMsg" class="muted">Карта зроблена під B41.</span></div>` : ''}
-    <label class="inline"><input type="checkbox" id="modVan" ${S.modVanilla ? 'checked' : ''}> показати й ті, що є в самій грі</label>
-    ${list.map((b, i) => `<div class="item" data-b="${i}"><div class="t">${modBuildingTitle(b)} · ${b.floors} пов.${b.basement ? ' + підвал' : ''}${b.vanilla ? ' <span class="muted">(є в грі)</span>' : ''}</div>
-      <div class="s">${b.n_rooms} кімнат: ${esc(Object.keys(b.rooms).slice(0, 6).join(', '))} · ${esc(b.map)} ${b.bbox[0]}, ${b.bbox[1]}</div>
-      ${b.missing_tilesets.length ? `<div class="s warn">Тайли мода, яких у грі немає: ${esc(b.missing_tilesets.slice(0, 4).join(', '))}</div>` : ''}
-      <div class="row" style="margin-top:6px"><button data-act="look">Подивитись</button>
-      <button data-act="put" class="primary" ${b.missing_tilesets.length ? 'disabled title="Спершу потрібні тайли мода"' : ''}>Поставити у свій мод</button></div></div>`).join('')
-      || '<div class="empty">Тут нових будівель немає.</div>'}`;
+    + ' ' + b.floors + t('common.floorsShort')).toLowerCase().includes(q)).slice(0, 400);
+  $('#catList').innerHTML = t('mods.modPage', esc(c.name), c.maps.map(m => esc(m.name) + ' ' + (FMT[m.format] || m.format)).join(', '), c.counts.buildings, c.counts.new, c.problems.length ? ' · ' + esc(c.problems.join('; ')) : '', c.maps.some(m => m.format === 'b41') ? t('mods.convertRow') : '', S.modVanilla ? 'checked' : '', list.map((b, i) => t('mods.building', i, modBuildingTitle(b), b.floors, b.basement ? t('info.plusBasement') : '', b.vanilla ? t('mods.inGame') : '', b.n_rooms, esc(Object.keys(b.rooms).slice(0, 6).join(', ')), esc(b.map), b.bbox[0], b.bbox[1], b.missing_tilesets.length ? t('mods.missingTiles', esc(b.missing_tilesets.slice(0, 4).join(', '))) : '', b.missing_tilesets.length ? t('mods.needTiles') : '')).join('')
+      || t('mods.noNew'));
   $('#modBack').onclick = () => { S.modCat = null; renderMods(); };
   $('#modRe').onclick = () => openMod(c.source, true);
   if ($('#modConv')) $('#modConv').onclick = () => convertMod(c.source, false);
@@ -878,10 +836,10 @@ function renderModBuildings() {
   $$('#catList .item[data-b]').forEach(el => el.querySelectorAll('button').forEach(btn => btn.onclick = async ev => {
     ev.stopPropagation(); const b = list[+el.dataset.b];
     if (btn.dataset.act === 'look') {
-      modal('<span class="spin"></span>Малюю будівлю…');
+      modal(t('mods.drawing'));
       try {
         const r = await api('mod_building_preview', {slug: c.slug, key: b.key});
-        modal(`<h3>${modBuildingTitle(b)} · ${b.floors} пов. · з мода «${esc(c.name)}»</h3><img style="max-width:100%" src="/file?path=${encodeURIComponent(r.file)}">`);
+        modal(t('mods.preview', modBuildingTitle(b), b.floors, esc(c.name), encodeURIComponent(r.file)));
       } catch (e) { modal(`<p class="msg bad">${esc(e.message)}</p>`); }
     }
     if (btn.dataset.act === 'put') startMovingSource(b, c);
@@ -894,34 +852,31 @@ async function convertMod(path, overwrite) {
   $('#modConv').disabled = true;
   const poll = async () => {
     const j = await api('mod_convert_status', {}); const m = $('#convMsg'); if (!m) return;
-    if (j.state === 'running') { m.innerHTML = `<span class="spin"></span>Перекладаю карту в B42 (${Math.round(Date.now() / 1000 - j.started)} с; велика карта — до 10 хв)…`; return setTimeout(poll, 3000); }
+    if (j.state === 'running') { m.innerHTML = t('mods.converting', Math.round(Date.now() / 1000 - j.started)); return setTimeout(poll, 3000); }
     $('#modConv').disabled = false;
     if (j.state === 'error') {
-      if (/уже є/.test(j.error) && confirm('Мод B42 уже є. Замінити його новою конвертацією?')) return convertMod(path, true);
+      if (/уже є/.test(j.error) && confirm(t('mods.replaceB42'))) return convertMod(path, true);
       m.innerHTML = `<span class="bad">${esc(j.error)}</span>`; return;
     }
     const r = j.result, mp = r.maps;
-    m.innerHTML = `${r.ok ? '<span class="ok">Готово</span>' : '<span class="bad">Не все зібралось</span>'}: мод <b>${esc(r.mod_id)}</b> —
-      ${mp.map(x => `${esc(x.name)}: клітинки B41 → B42: ${x.cells_b41} → ${x.cells_b42}, будівель ${x.buildings}${x.compiled ? '' : ' (не зібрано)'}`).join('; ')}.
-      ${r.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join('')}`;
+    m.innerHTML = t('mods.convDone', r.ok ? t('common.doneOk') : t('mods.notAllBuilt'), esc(r.mod_id), mp.map(x => t('mods.convCells', esc(x.name), x.cells_b41, x.cells_b42, x.buildings, x.compiled ? '' : t('mods.notBuilt'))).join('; '), r.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join(''));
   };
   poll();
 }
 function startMovingSource(b, c) {
   startMoving({bbox: b.bbox, type: b.type}, b.bbox[0], b.bbox[1]);
   S.moving.source = {import: c.slug, key: b.key};
-  S.moving.title = `${(S.types[b.type] || {}).label || 'Будівля'} ${b.bbox[2]}×${b.bbox[3]} з мода «${c.name}»`;
-  $('#placingName').textContent = 'поставити: ' + S.moving.title;
-  $('#status').textContent = 'Клікніть на карті, де стоятиме будівля (пунктир — двір). Найкраще — вільна чи вирубана ділянка.';
+  S.moving.title = t('mods.putTitle', (S.types[b.type] || {}).label || t('mods.buildingWord'), b.bbox[2], b.bbox[3], c.name);
+  $('#placingName').textContent = t('mods.putPrefix') + S.moving.title;
+  $('#status').textContent = t('mods.putHint');
   tab('object');
 }
 // ---- the building library from Steam Workshop: pick (top N, or one by one), see the size, download with SteamCMD
-const WS_ST = {new: 'нове', have: 'скачано', update: 'є оновлення', steam: 'підписка Steam', gone: 'видалено'};
+const WS_ST = {new: t('ws.stNew'), have: t('ws.stHave'), update: t('ws.stUpdate'), steam: t('ws.stSteam'), gone: t('ws.stGone')};
 S.ws = {limit: 50, sel: new Set(), data: null, q: ''};
-const mb = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' ГБ' : Math.max(1, Math.round(b / 2 ** 20)) + ' МБ';
+const mb = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + t('common.gb') : Math.max(1, Math.round(b / 2 ** 20)) + t('common.mb');
 async function openWorkshop(refresh) {
-  modal(`<div id="ws"><h3>Бібліотека зі Steam Workshop</h3><div class="empty"><span class="spin"></span>
-    Читаю список карт у Workshop${S.ws.limit ? '' : ' (усі — до кількох хвилин уперше)'}…</div></div>`);
+  modal(t('ws.loading', S.ws.limit ? '' : t('ws.allSlow')));
   try { S.ws.data = await api('workshop_list', {limit: S.ws.limit, refresh: !!refresh}); }
   catch (e) { $('#ws').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; return; }
   S.ws.sel = new Set([...S.ws.sel].filter(i => S.ws.data.items.some(x => x.id === i && wsCan(x))));
@@ -933,29 +888,7 @@ function renderWorkshop() {
   const d = S.ws.data, q = S.ws.q.toLowerCase();
   const items = d.items.filter(x => !q || (x.title || '').toLowerCase().includes(q) || x.id.includes(q));
   const tops = [20, 50, 100, 200, 500];
-  $('#ws').innerHTML = `<h3>Бібліотека зі Steam Workshop <span class="muted">карт у Workshop: ${d.total}</span></h3>
-    <div class="bar">Показати:
-      ${tops.map(n => `<button data-top="${n}" class="${S.ws.limit === n ? 'primary' : ''}">топ-${n}</button>`).join('')}
-      <button data-top="0" class="${!S.ws.limit ? 'primary' : ''}">усі</button>
-      <input id="wsQ" placeholder="Пошук за назвою" value="${esc(S.ws.q)}" style="flex:1;min-width:140px">
-      <button id="wsRe" title="Узяти свіжий список зі Steam">Оновити список</button></div>
-    <div class="bar" style="margin-top:6px">
-      <button id="wsAllNew">Позначити всі нові (${d.items.filter(x => x.state === 'new').length})</button>
-      <button id="wsAllUp">Позначити всі оновлення (${d.counts.update})</button>
-      <button id="wsNone">Зняти позначки</button>
-      <span class="muted">скачано ${d.counts.have} · підписок Steam ${d.counts.steam} · оновлень ${d.counts.update}</span></div>
-    <div class="list">${items.map(x => `<label class="wsrow">
-      <input type="checkbox" data-id="${x.id}" ${S.ws.sel.has(x.id) ? 'checked' : ''} ${wsCan(x) ? '' : 'disabled'}
-        title="${wsCan(x) ? '' : 'Уже є на комп\'ютері: двічі не качається'}">
-      <span class="muted">${x.rank}</span>
-      ${x.preview ? `<img loading="lazy" src="${esc(x.preview)}?imw=96&imh=96&impolicy=Letterbox">` : '<span></span>'}
-      <span><b>${esc(x.title || x.id)}</b><br><span class="muted">${esc((x.builds || []).join(', ') || 'збірка не вказана')}
-        ${x.in_library ? ' · у бібліотеці будинків' : ''}</span></span>
-      <span>${x.size ? mb(x.size) : ''}</span><span class="wst ${x.state}">${WS_ST[x.state] || x.state}</span>
-      <span class="acts"><button data-info="${x.id}" title="Опис, усі картинки, що в моді є">Інфо</button>
-        <button data-steam="${x.id}" title="Відкрити сторінку мода в Steam">Steam ↗</button></span></label>`).join('')}</div>
-    <div class="foot"><div class="bar"><b id="wsSum"></b><button id="wsGo" class="primary">Скачати</button></div>
-      <div id="wsJob"></div></div>`;
+  $('#ws').innerHTML = t('ws.page', d.total, tops.map(n => t('ws.top', n, S.ws.limit === n ? 'primary' : '', n)).join(''), !S.ws.limit ? 'primary' : '', esc(S.ws.q), d.items.filter(x => x.state === 'new').length, d.counts.update, d.counts.have, d.counts.steam, d.counts.update, items.map(x => t('ws.row', x.id, S.ws.sel.has(x.id) ? 'checked' : '', wsCan(x) ? '' : 'disabled', wsCan(x) ? '' : t('ws.alreadyHave'), x.rank, x.preview ? `<img loading="lazy" src="${esc(x.preview)}?imw=96&imh=96&impolicy=Letterbox">` : '<span></span>', esc(x.title || x.id), esc((x.builds || []).join(', ') || t('ws.noBuild')), x.in_library ? t('ws.inLib') : '', x.size ? mb(x.size) : '', x.state, WS_ST[x.state] || x.state, x.id, x.id)).join(''));
   $$('#ws [data-top]').forEach(b => b.onclick = () => { S.ws.limit = +b.dataset.top || null; openWorkshop(); });
   $('#wsQ').oninput = e => { S.ws.q = e.target.value; const p = e.target.selectionStart; renderWorkshop();
     const i = $('#wsQ'); i.focus(); i.setSelectionRange(p, p); };
@@ -980,25 +913,17 @@ function wsPeek(im, e) {
   const r = im.getBoundingClientRect(); p.style.left = (r.right + 10) + 'px'; p.style.top = Math.max(8, r.top - 120) + 'px';
   document.body.appendChild(p);
 }
-const wsDate = t => t ? new Date(t * 1000).toLocaleDateString('uk-UA') : '—';
+const wsDate = s => s ? new Date(s * 1000).toLocaleDateString(LOCALE) : '—';
 async function wsInfo(id) {
   let box = $('#wsInfo'); if (!box) { box = document.createElement('div'); box.id = 'wsInfo'; $('#ws').appendChild(box); }
   $('#ws').style.position = 'relative';
-  box.innerHTML = '<span class="spin"></span>Читаю сторінку мода…';
-  let c; try { c = await api('workshop_info', {item_id: id}); } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button id="wiBack">← Назад</button>`; $('#wiBack').onclick = () => box.remove(); return; }
+  box.innerHTML = t('ws.readingPage');
+  let c; try { c = await api('workshop_info', {item_id: id}); } catch (e) { box.innerHTML = t('ws.errorBack', esc(e.message)); $('#wiBack').onclick = () => box.remove(); return; }
   const it = (S.ws.data.items.find(x => x.id === id) || {}), lib = c.here && c.here.library;
-  box.innerHTML = `<div class="bar"><button id="wiBack">← До списку</button><b style="flex:1">${esc(c.title)}</b>
-      <button id="wiSteam">Сторінка в Steam ↗</button></div>
-    ${c.pictures.length ? `<img class="big" id="wiBig" src="${esc(c.pictures[0])}">
-      <div class="gal">${c.pictures.map((p, i) => `<img data-i="${i}" class="${i ? '' : 'on'}" loading="lazy" src="${esc(p)}?imw=200&imh=120&impolicy=Letterbox">`).join('')}</div>` : ''}
-    <div class="muted">${mb(c.size)} · підписників ${c.subs.toLocaleString('uk-UA')} · створено ${wsDate(c.created)} · оновлено ${wsDate(c.updated)}
-      · ${esc(c.tags.join(', '))}</div>
-    <p>${c.here ? (c.here.where === 'steam' ? 'Є на комп\'ютері як підписка Steam.' : 'Скачано.')
-        + (lib ? ` У бібліотеці будинків: будівель ${lib.counts.buildings}, нових ${lib.counts.new} (${esc(lib.maps.join(', '))}).` : ' Карт із будівлями в ньому немає або його ще не відкрито.')
-      : 'Ще не скачано.'}</p>
-    <div class="bar">${lib ? '<button id="wiLib" class="primary">Будівлі мода</button>' : ''}
-      ${it.state === 'new' || it.state === 'update' ? `<button id="wiPick">${S.ws.sel.has(id) ? 'Зняти з вибору' : 'Додати до вибору'}</button>` : ''}</div>
-    <h4>Опис</h4><div class="desc">${esc(c.description) || '—'}</div>`;
+  box.innerHTML = t('ws.info', esc(c.title), c.pictures.length ? `<img class="big" id="wiBig" src="${esc(c.pictures[0])}">
+      <div class="gal">${c.pictures.map((p, i) => `<img data-i="${i}" class="${i ? '' : 'on'}" loading="lazy" src="${esc(p)}?imw=200&imh=120&impolicy=Letterbox">`).join('')}</div>` : '', mb(c.size), c.subs.toLocaleString(LOCALE), wsDate(c.created), wsDate(c.updated), esc(c.tags.join(', ')), c.here ? (c.here.where === 'steam' ? t('ws.haveSteam') : t('ws.haveDl'))
+        + (lib ? t('ws.libCounts', lib.counts.buildings, lib.counts.new, esc(lib.maps.join(', '))) : t('ws.noMaps'))
+      : t('ws.notDl'), lib ? t('ws.btnLib') : '', it.state === 'new' || it.state === 'update' ? `<button id="wiPick">${S.ws.sel.has(id) ? t('ws.unselect') : t('ws.select')}</button>` : '', esc(c.description) || '—');
   $('#wiBack').onclick = () => box.remove();
   $('#wiSteam').onclick = () => window.open(c.url, '_blank');
   $$('#wsInfo .gal img').forEach(g => g.onclick = () => { $('#wiBig').src = c.pictures[+g.dataset.i];
@@ -1010,8 +935,8 @@ async function wsInfo(id) {
 function wsSum() {
   const d = S.ws.data, picked = d.items.filter(x => S.ws.sel.has(x.id));
   const bytes = picked.reduce((a, x) => a + (x.size || 0), 0), over = bytes > d.free_bytes - 2 ** 30;
-  $('#wsSum').innerHTML = `Вибрано ${picked.length}, ${mb(bytes)} · вільно на диску ${mb(d.free_bytes)}`
-    + (over ? ' <span class="bad">— не влізе</span>' : '');
+  $('#wsSum').innerHTML = t('ws.sum', picked.length, mb(bytes), mb(d.free_bytes))
+    + (over ? t('ws.noFit') : '');
   $('#wsGo').disabled = !picked.length || over || (d.job && d.job.state === 'running');
 }
 async function wsDownload() {
@@ -1031,13 +956,9 @@ async function pollWorkshop() {
 function wsJobHtml(j) {
   if (!j) return '';
   return j.state === 'running'
-    ? `<p><span class="spin"></span>SteamCMD качає ${j.done}/${j.total} (${mb(j.bytes || 0)}): ${esc((j.current || []).slice(0, 3).join(', '))}…</p>`
-    : j.state === 'done' ? `<p class="msg ok">Готово: скачано ${j.ok.length}, не вдалося ${j.failed.length}, пропущено ${j.skipped.length}.
-        У бібліотеку додано ${j.library.filter(x => !x.error).length} модів
-        (${j.library.reduce((a, x) => a + (x.buildings || 0), 0)} будівель).</p>
-        ${j.failed.map(f => `<div class="muted">✗ ${esc(f.id)}: ${esc(f.why)}</div>`).join('')}
-        ${j.library.filter(x => x.error).map(x => `<div class="muted">не карта: ${esc(x.name)}</div>`).join('')}`
-    : j.state === 'error' ? `<p class="msg bad">${esc(j.error || 'помилка')}</p>` : '';
+    ? t('ws.downloading', j.done, j.total, mb(j.bytes || 0), esc((j.current || []).slice(0, 3).join(', ')))
+    : j.state === 'done' ? t('ws.done', j.ok.length, j.failed.length, j.skipped.length, j.library.filter(x => !x.error).length, j.library.reduce((a, x) => a + (x.buildings || 0), 0), j.failed.map(f => `<div class="muted">✗ ${esc(f.id)}: ${esc(f.why)}</div>`).join(''), j.library.filter(x => x.error).map(x => t('ws.notMap', esc(x.name))).join(''))
+    : j.state === 'error' ? `<p class="msg bad">${esc(j.error || t('common.error'))}</p>` : '';
 }
 async function checkWorkshopUpdates() {   // when the editor starts: newer versions of downloaded maps
   try { S.wsUpdates = (await api('workshop_updates', {})).updates; if (S.catKind === 'mods' && !S.modCat) renderMods(); }
@@ -1047,73 +968,62 @@ async function checkWorkshopUpdates() {   // when the editor starts: newer versi
 function startMoving(b, X, Y) {
   stopPlacing();
   S.moving = {src: [X, Y], w: b.bbox[2], h: b.bbox[3], m: 6,
-    title: `${(S.types[b.type] || {}).label || 'Будинок'} ${b.bbox[2]}×${b.bbox[3]}`};
-  $('#placingName').textContent = 'перенесення: ' + S.moving.title;
-  $('#placingHint').textContent = '— клікніть туди, де буде будинок (курсор — його середина) · Esc — скасувати';
+    title: `${(S.types[b.type] || {}).label || t('move.houseWord')} ${b.bbox[2]}×${b.bbox[3]}`};
+  $('#placingName').textContent = t('move.prefix') + S.moving.title;
+  $('#placingHint').textContent = t('move.click');
   $('#placing').classList.remove('hidden'); cv.classList.add('placing');
   if (S.view === '3d') setView('terrain');
   if (S.s < 1) S.s = 1.5;
-  $('#status').textContent = 'Пунктир — двір, який переїде разом із будинком. Будинок не можна ставити на межі клітинок карти.';
+  $('#status').textContent = t('move.hint');
   redraw();
 }
 function moveCorner(X, Y) { return [X - (S.moving.w >> 1), Y - (S.moving.h >> 1)]; }
 async function moveCheckAt(x, y) {
   const mv = S.moving; if (!mv) return;
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Перевіряю нове місце…';
+  box.innerHTML = t('move.checking');
   S.ghost = [x, y]; redraw();
   try {
     const r = await api('house_move_check', {src_x: mv.src[0], src_y: mv.src[1], dst_x: x, dst_y: y,
       mod_id: S.project.mod_id || null, margin: mv.m, source: mv.source || null});
     S.lastMove = {x, y, r}; redraw();
-    const head = {ok: 'Місце вільне', warn: 'Можна, але зверніть увагу', block: 'Сюди не можна'}[r.status];
+    const head = {ok: t('check.free'), warn: t('check.warn'), block: t('check.no')}[r.status];
     const cell = r.dest_cell.join(',');
-    box.innerHTML = `<h3><span class="st ${r.status}"></span>${head}</h3>
-      <div class="muted">${esc(mv.title)} · новий кут ${x}, ${y} · клітинка карти ${cell}</div>
-      <ul>${r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join('')}${r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join('')}</ul>
-      <p class="note">Мод замінить клітинку карти ${cell} (256×256) своєю копією: будинок переїде разом із двором (${mv.m} клітинок довкола),
-      дерева поруч буде зрізано. Старий будинок лишиться на своєму місці: після перенесення його можна знести.</p>
-      <div class="row"><button class="primary" id="mvDo" ${r.status === 'block' ? 'disabled' : ''}>Перенести сюди</button>
-      <button id="mvLook">Як там зараз</button><button id="mvCancel">Скасувати</button></div>`;
+    box.innerHTML = t('move.check', r.status, head, esc(mv.title), x, y, cell, r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join(''), r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join(''), cell, mv.m, r.status === 'block' ? 'disabled' : '');
     $('#mvDo').onclick = () => doMove(x, y);
     $('#mvCancel').onclick = stopPlacing;
     $('#mvLook').onclick = () => closeup(x - mv.m - 4, y - mv.m - 4, mv.w + 2 * mv.m + 8, mv.h + 2 * mv.m + 8,
-      [{x, y, w: mv.w, h: mv.h, label: 'будинок', color: MOVE_COL},
-       {x: x - mv.m, y: y - mv.m, w: mv.w + 2 * mv.m, h: mv.h + 2 * mv.m, label: 'двір', color: '#ffa040'}]);
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+      [{x, y, w: mv.w, h: mv.h, label: t('move.lblHouse'), color: MOVE_COL},
+       {x: x - mv.m, y: y - mv.m, w: mv.w + 2 * mv.m, h: mv.h + 2 * mv.m, label: t('move.lblYard'), color: '#ffa040'}]);
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 async function doMove(x, y) {
   const mv = S.moving; if (!mv) return;
   if (!S.project.mod_id && !(await newProject())) return;
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Переношу будинок: збираю клітинку карти заново (5–30 с)…';
+  box.innerHTML = t('move.doing');
   try {
     const r = await api('house_move', {mod_id: S.project.mod_id, src_x: mv.src[0], src_y: mv.src[1], dst_x: x, dst_y: y, margin: mv.m,
       source: mv.source || null});
     const res = r.result;
-    if (!res.copied) throw new Error((res.problems || []).join(' ') || 'Не вдалося зібрати клітинку карти');
+    if (!res.copied) throw new Error((res.problems || []).join(' ') || t('common.cellFailed'));
     stopPlacing(); setProject(r.project); loadProjects(S.project.mod_id);
     const px = mv.source ? x + 1 : mv.src[0] + res.shift[0], py = mv.source ? y + 1 : mv.src[1] + res.shift[1];
     goTo(x + mv.w / 2, y + mv.h / 2, Math.max(S.s, 4));
     box.classList.remove('hidden');
-    box.innerHTML = `<h3><span class="st ok"></span>Будинок перенесено</h3>
-      <div class="muted">${res.rooms} кімнат · ${res.squares} клітинок · зрізано дерев: ${res.trees_cut} · мод ${esc(S.project.mod_id)}</div>
-      <p class="note">Будинок з'явиться в грі з цим модом (у новому світі). На карті його обведено блакитним.
-      Не забудьте «Зберегти мод» у вкладці «Проєкт».</p>
-      <div class="row"><button class="primary" id="mvBase">Додати під нього підвал чи бункер</button>
-      ${mv.source ? '' : '<button id="mvDemolish">Знести старий будинок</button>'}<button id="mvClose">Закрити</button></div>`;
+    box.innerHTML = t('move.done', res.rooms, res.squares, res.trees_cut, esc(S.project.mod_id), mv.source ? '' : t('move.btnDemolishOld'));
     $('#mvClose').onclick = () => box.classList.add('hidden');
     if ($('#mvDemolish')) $('#mvDemolish').onclick = () => demolishAsk(mv.src[0], mv.src[1]);
     $('#mvBase').onclick = async () => { box.classList.add('hidden'); await showObject(px, py); if ($('#addBasement')) houseBasements(px, py); };
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 async function removeMoved(i) {
-  if (!confirm(`Прибрати перенесений будинок ${i + 1}? Клітинку карти буде зібрано заново без нього (старі файли підуть у резервну копію).`)) return;
-  $('#status').innerHTML = '<span class="spin"></span>Прибираю будинок і збираю клітинку карти заново…';
+  if (!confirm(t('move.confirmRemove', i + 1))) return;
+  $('#status').innerHTML = t('move.removing');
   try {
     const r = await api('house_move_remove', {mod_id: S.project.mod_id, index: i});
-    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = '<div class="empty">Будинок прибрано.</div>';
-    $('#status').textContent = 'Перенесений будинок прибрано';
+    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('move.removed');
+    $('#status').textContent = t('move.removedStatus');
   } catch (e) { $('#status').textContent = e.message; }
 }
 // ---- clear an area of trees and bushes (a map mod, like moving and demolishing)
@@ -1124,8 +1034,8 @@ function clearRect(a, b) {
 function startClearing(X, Y) {
   stopPlacing();
   S.clearing = {a: null, b: null};
-  $('#placingName').textContent = 'вирубка ділянки';
-  $('#placingHint').textContent = '— клікніть один кут ділянки, потім протилежний (до 200×200) · Esc — скасувати';
+  $('#placingName').textContent = t('clear.title');
+  $('#placingHint').textContent = t('clear.click');
   $('#placing').classList.remove('hidden'); cv.classList.add('placing');
   if (S.s < 2) goTo(X, Y, 3);
   redraw();
@@ -1133,126 +1043,100 @@ function startClearing(X, Y) {
 async function clearAsk(x, y, w, h, what) {
   what = what || 'all';
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Рахую дерева й кущі…';
+  box.innerHTML = t('clear.counting');
   try {
     const r = await api('area_clear_check', {x, y, w, h, what, mod_id: S.project.mod_id || null});
     const c = r.counts;
-    box.innerHTML = `<h3><span class="st ${r.status === 'block' ? 'block' : 'ok'}"></span>${r.status === 'block' ? 'Цю ділянку не вирубати' : 'Вирубати ділянку?'}</h3>
-      <div class="muted">${w}×${h} клітинок, кут ${x}, ${y} · дерев ${c.trees} · кущів ${c.bushes} · підліску ${c.undergrowth}</div>
-      <div class="row" style="margin:6px 0"><label><input type="radio" name="clWhat" value="all" ${what === 'all' ? 'checked' : ''}> дерева, кущі й підлісок</label>
-      <label><input type="radio" name="clWhat" value="trees" ${what === 'trees' ? 'checked' : ''}> лише дерева</label></div>
-      <ul>${r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join('')}${r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join('')}</ul>
-      <p class="note">Трава, земля, дороги й будівлі лишаються. Мод замінить клітинку карти своєю копією; повернути рослини можна будь-коли.</p>
-      <div class="row"><button class="primary" id="clDo" ${r.status === 'block' ? 'disabled' : ''}>Вирубати</button>
-      <button id="clLook">Як там зараз</button><button id="clCancel">Скасувати</button></div>`;
+    box.innerHTML = t('clear.check', r.status === 'block' ? 'block' : 'ok', r.status === 'block' ? t('clear.cannot') : t('clear.ask'), w, h, x, y, c.trees, c.bushes, c.undergrowth, what === 'all' ? 'checked' : '', what === 'trees' ? 'checked' : '', r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join(''), r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join(''), r.status === 'block' ? 'disabled' : '');
     $$('input[name=clWhat]').forEach(el => el.onchange = () => clearAsk(x, y, w, h, el.value));
     $('#clDo').onclick = () => doClear(x, y, w, h, what);
     $('#clCancel').onclick = () => { box.classList.add('hidden'); stopPlacing(); };
-    $('#clLook').onclick = () => closeup(x - 6, y - 6, w + 12, h + 12, [{x, y, w, h, label: 'вирубаю', color: CLEAR_COL}]);
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+    $('#clLook').onclick = () => closeup(x - 6, y - 6, w + 12, h + 12, [{x, y, w, h, label: t('clear.lblClear'), color: CLEAR_COL}]);
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 async function doClear(x, y, w, h, what) {
   if (!S.project.mod_id && !(await newProject())) return;
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Вирубую: збираю клітинку карти заново (5–30 с)…';
+  box.innerHTML = t('clear.doing');
   try {
     const r = await api('area_clear', {mod_id: S.project.mod_id, x, y, w, h, what});
     const res = r.result;
-    if (!res.copied) throw new Error((res.problems || []).join(' ') || 'Не вдалося зібрати клітинку карти');
+    if (!res.copied) throw new Error((res.problems || []).join(' ') || t('common.cellFailed'));
     S.clearing = null; $('#placing').classList.add('hidden'); cv.classList.remove('placing');
     setProject(r.project); loadProjects(S.project.mod_id);
-    box.innerHTML = `<h3><span class="st ok"></span>Ділянку вирубано</h3>
-      <div class="muted">прибрано рослин: ${res.removed} · мод ${esc(S.project.mod_id)}</div>
-      <p class="note">У грі з цим модом (у новому світі) тут буде галявина. На карті ділянку обведено зеленим пунктиром.
-      Не забудьте «Зберегти мод» у вкладці «Проєкт».</p>
-      <div class="row"><button id="clLook2">Показати зблизька</button><button id="clClose">Закрити</button></div>`;
+    box.innerHTML = t('clear.done', res.removed, esc(S.project.mod_id));
     $('#clClose').onclick = () => box.classList.add('hidden');
-    $('#clLook2').onclick = () => closeup(x - 6, y - 6, w + 12, h + 12, [{x, y, w, h, label: 'вирубано', color: CLEAR_COL}]);
+    $('#clLook2').onclick = () => closeup(x - 6, y - 6, w + 12, h + 12, [{x, y, w, h, label: t('clear.lblCleared'), color: CLEAR_COL}]);
     redraw();
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 async function unclearArea(i) {
-  if (!confirm(`Повернути рослини на вирубану ділянку ${i + 1}? Клітинку карти буде зібрано заново (старі файли підуть у резервну копію).`)) return;
-  $('#status').innerHTML = '<span class="spin"></span>Повертаю рослини і збираю клітинку карти заново…';
+  if (!confirm(t('clear.confirmBack', i + 1))) return;
+  $('#status').innerHTML = t('clear.backDoing');
   try {
     const r = await api('area_clear_remove', {mod_id: S.project.mod_id, index: i});
-    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = '<div class="empty">Рослини повернуто.</div>';
-    $('#status').textContent = 'Вирубану ділянку повернуто';
+    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('clear.backDone');
+    $('#status').textContent = t('clear.backStatus');
   } catch (e) { $('#status').textContent = e.message; }
 }
 // ---- take a game house off the map (also a map mod: its cell is built again without the house)
 async function demolishAsk(X, Y) {
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Дивлюся, що знесу…';
+  box.innerHTML = t('dem.checking');
   try {
     const r = await api('house_demolish_check', {x: X, y: Y, mod_id: S.project.mod_id || null});
     const b = r.building, [ax, ay, aw, ah] = r.area;
-    const head = r.status === 'block' ? 'Цей будинок не знести' : 'Знести будинок?';
+    const head = r.status === 'block' ? t('dem.cannot') : t('dem.ask');
     const nrooms = Object.entries(b.rooms).filter(([n]) => n !== 'emptyoutside').reduce((a, [, c]) => a + c, 0);
-    box.innerHTML = `<h3><span class="st ${r.status === 'block' ? 'block' : 'warn'}"></span>${head}</h3>
-      <div class="muted">${esc((S.types[b.type] || {}).label || b.type)} ${b.bbox[2]}×${b.bbox[3]} · ${b.floors} пов. ·
-        ${nrooms} кімнат · клітинка карти ${b.cell.join(',')}</div>
-      <ul>${r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join('')}${r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join('')}</ul>
-      <p class="note">Зникнуть кімнати, поверхи, дах і підвал будинку; на його місці буде трава з двору, а в дворі (2 клітинки довкола)
-      лишиться лише земля, рослини й доріжки. Сусідні будівлі не зачіпаю. Мод замінить клітинку карти своєю копією; повернути будинок можна будь-коли.</p>
-      <div class="row"><button class="primary" id="dmDo" ${r.status === 'block' ? 'disabled' : ''}>Знести</button>
-      <button id="dmLook">Як там зараз</button><button id="dmCancel">Скасувати</button></div>`;
+    box.innerHTML = t('dem.check', r.status === 'block' ? 'block' : 'warn', head, esc((S.types[b.type] || {}).label || b.type), b.bbox[2], b.bbox[3], b.floors, nrooms, b.cell.join(','), r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join(''), r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join(''), r.status === 'block' ? 'disabled' : '');
     $('#dmDo').onclick = () => doDemolish(X, Y);
     $('#dmCancel').onclick = () => box.classList.add('hidden');
     $('#dmLook').onclick = () => closeup(ax - 6, ay - 6, aw + 12, ah + 12,
-      [{x: ax, y: ay, w: aw, h: ah, label: 'знесу', color: GONE_COL}]);
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+      [{x: ax, y: ay, w: aw, h: ah, label: t('dem.lbl'), color: GONE_COL}]);
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 async function doDemolish(X, Y) {
   if (!S.project.mod_id && !(await newProject())) return;
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Зношу будинок: збираю клітинку карти заново (5–30 с)…';
+  box.innerHTML = t('dem.doing');
   try {
     const r = await api('house_demolish', {mod_id: S.project.mod_id, x: X, y: Y});
     const res = r.result;
-    if (!res.copied) throw new Error((res.problems || []).join(' ') || 'Не вдалося зібрати клітинку карти');
+    if (!res.copied) throw new Error((res.problems || []).join(' ') || t('common.cellFailed'));
     setProject(r.project); loadProjects(S.project.mod_id); S.selected = null;
-    $('#objectInfo').innerHTML = '<div class="empty">Будинок знесено.</div>';
-    box.innerHTML = `<h3><span class="st ok"></span>Будинок знесено</h3>
-      <div class="muted">${res.rooms} кімнат · змінено клітинок: ${res.squares_cleared} · мод ${esc(S.project.mod_id)}</div>
-      <p class="note">У грі з цим модом (у новому світі) тут буде порожня ділянка. На карті місце обведено червоним пунктиром.
-      Не забудьте «Зберегти мод» у вкладці «Проєкт».</p>
-      <div class="row"><button id="dmClose">Закрити</button></div>`;
+    $('#objectInfo').innerHTML = t('dem.doneEmpty');
+    box.innerHTML = t('dem.done', res.rooms, res.squares_cleared, esc(S.project.mod_id));
     $('#dmClose').onclick = () => box.classList.add('hidden');
     redraw();
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 async function restoreDemolished(i) {
-  if (!confirm(`Повернути знесений будинок ${i + 1}? Клітинку карти буде зібрано заново (старі файли підуть у резервну копію).`)) return;
-  $('#status').innerHTML = '<span class="spin"></span>Повертаю будинок і збираю клітинку карти заново…';
+  if (!confirm(t('dem.confirmBack', i + 1))) return;
+  $('#status').innerHTML = t('dem.backDoing');
   try {
     const r = await api('house_demolish_remove', {mod_id: S.project.mod_id, index: i});
-    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = '<div class="empty">Будинок повернуто.</div>';
-    $('#status').textContent = 'Знесений будинок повернуто';
+    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('dem.backDone');
+    $('#status').textContent = t('dem.backStatus');
   } catch (e) { $('#status').textContent = e.message; }
 }
 async function checkAt(X, Y, it) {
   it = it || S.placing;
   const box = $('#check'); box.classList.remove('hidden');
-  box.innerHTML = '<span class="spin"></span>Перевіряю місце…';
+  box.innerHTML = t('check.checking');
   try {
     const r = await api('check', {name: it.name, x: X, y: Y, mod_id: S.project.mod_id || null});
     S.lastCheck = {x: X, y: Y, r}; S.ghost = [X, Y]; redraw();
-    const head = {ok: 'Місце вільне', warn: 'Можна, але зверніть увагу', block: 'Сюди не можна'}[r.status];
-    box.innerHTML = `<h3><span class="st ${r.status}"></span>${head}</h3>
-      <div class="muted">${esc(it.title)} · сходи на ${X}, ${Y} · рівні ${r.z_range ? r.z_range.join('…') : '?'}</div>
-      <ul>${r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join('')}${r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join('')}</ul>
-      <div class="row"><button class="primary" id="chkAdd" ${r.status === 'block' ? 'disabled' : ''}>Додати в проєкт</button>
-      <button id="chkLook">Зблизька</button><button id="chkCancel">Скасувати</button></div>`;
+    const head = {ok: t('check.free'), warn: t('check.warn'), block: t('check.no')}[r.status];
+    box.innerHTML = t('check.result', r.status, head, esc(it.title), X, Y, r.z_range ? r.z_range.join('…') : '?', r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join(''), r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join(''), r.status === 'block' ? 'disabled' : '');
     $('#chkAdd').onclick = () => { addPlacement(it.name, X, Y); stopPlacing(); };
     $('#chkCancel').onclick = stopPlacing;
     $('#chkLook').onclick = () => {
       const f = r.footprint;
       closeup(f.x - 6, f.y - 6, f.w + 12, f.h + 12, [{x: f.x, y: f.y, w: f.w, h: f.h, label: it.title, color: '#ff4040'},
-        {x: X - 1, y: Y - 1, w: 3, h: 3, label: 'вхід', color: '#ffa040'}]);
+        {x: X - 1, y: Y - 1, w: 3, h: 3, label: t('check.lblEntry'), color: '#ffa040'}]);
     };
     return r;
-  } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
+  } catch (e) { box.innerHTML = t('common.errorClose', esc(e.message)); }
 }
 
 // ------------------------------------------------------------------ stashes, cars, safe zones, start point
@@ -1261,9 +1145,7 @@ function hasExtras(p) { return !!((p.stashes || []).length || (p.vehicles || [])
 async function extrasCat() { return S.extrasCat || (S.extrasCat = await api('extras')); }
 function extrasHere(X, Y) {
   const box = document.createElement('div'); box.className = 'addhere';
-  box.innerHTML = `<b class="muted">Додати сюди у свій мод</b>
-    <div class="row"><button data-x="stash">Схованка з припасами</button><button data-x="vehicle">Машина</button></div>
-    <div class="row"><button data-x="zone">Без зомбі навколо</button><button data-x="spawn">Почати гру тут</button></div>`;
+  box.innerHTML = t('extras.menu');
   $('#objectInfo').appendChild(box);
   box.querySelectorAll('button').forEach(b => b.onclick = () => extraDialog(b.dataset.x, X, Y, 0));
 }
@@ -1271,23 +1153,16 @@ async function ensureProject() { return S.project.mod_id || await newProject(); 
 async function extraDialog(kind, X, Y, z) {
   if (!(await ensureProject())) return;
   const c = await extrasCat();
-  const where = `${X}, ${Y}${z ? ` (рівень ${z})` : ''}`;
+  const where = `${X}, ${Y}${z ? t('extras.level', z) : ''}`;
   const kitsHtml = c.kits.map(k => `<label><input type="checkbox" value="${k.id}" ${c.default_kits.includes(k.id) ? 'checked' : ''}>
-    <span>${esc(k.uk)}<small>${k.items.slice(0, 4).map(i => i[0].replace('Base.', '')).join(', ')}${k.items.length > 4 ? '…' : ''}</small></span></label>`).join('');
+    <span>${esc(nm(k))}<small>${k.items.slice(0, 4).map(i => i[0].replace('Base.', '')).join(', ')}${k.items.length > 4 ? '…' : ''}</small></span></label>`).join('');
   const body = {
-    stash: `<h3>Схованка з припасами</h3><p class="muted">На ${where} з'явиться дерев'яний ящик з вибраним (один раз у кожному новому світі).
-      Генератор і каністри з бензином лягають на підлогу поруч.</p><div class="kits">${kitsHtml}</div>`,
-    vehicle: `<h3>Машина</h3><p class="muted">На ${where} стоятиме машина: повний бак, ключ у бардачку.</p>
-      <select id="exCar">${c.vehicles.map(v => `<option value="${v.script}">${esc(v.uk)}</option>`).join('')}</select>
-      <select id="exDir"><option value="N">Передом на північ (вгору)</option><option value="E">Передом на схід (праворуч)</option>
-      <option value="S" selected>Передом на південь (вниз)</option><option value="W">Передом на захід (ліворуч)</option></select>`,
-    zone: `<h3>Без зомбі навколо</h3><p class="muted">Зомбі, що зайдуть у квадрат навколо ${where}, зникатимуть.</p>
-      <label>Радіус: <b id="exRv">20</b> клітинок</label><input id="exR" type="range" min="${c.zone_r[0]}" max="${c.zone_r[1]}" value="20">`,
-    spawn: `<h3>Почати гру тут</h3><p class="muted">Нова одиночна гра з цим модом почнеться на ${where}, хоч би яке місто ви вибрали.
-      На сервері місце появи задає конфігуратор сервера.</p>`,
+    stash: t('extras.stashDlg', where, kitsHtml),
+    vehicle: t('extras.carDlg', where, c.vehicles.map(v => `<option value="${v.script}">${esc(nm(v))}</option>`).join('')),
+    zone: t('extras.zoneDlg', where, c.zone_r[0], c.zone_r[1]),
+    spawn: t('extras.spawnDlg', where),
   }[kind];
-  modal(`<div class="dlg">${body}<div class="row" style="margin-top:12px"><button class="primary" id="exOk">Додати</button>
-    <button data-close="1">Скасувати</button></div><div id="exMsg" class="msg"></div></div>`);
+  modal(t('extras.dlg', body));
   if ($('#exR')) $('#exR').oninput = e => { $('#exRv').textContent = e.target.value; };
   $('#exOk').onclick = async () => {
     const a = {mod_id: S.project.mod_id, kind, x: X, y: Y, z};
@@ -1297,7 +1172,7 @@ async function extraDialog(kind, X, Y, z) {
     try {
       const r = await api('extra_add', a);
       setProject(r); $('#modal').classList.add('hidden'); tab('project');
-      msg(esc('Додано. ' + (r.check_warnings || []).join(' ')) + '\nЩоб це потрапило в гру, натисніть «Зберегти мод» або «Встановити в гру».',
+      msg(esc(t('extras.added') + (r.check_warnings || []).join(' ')) + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'),
         (r.check_warnings || []).length ? 'bad' : 'ok');
     } catch (e) { $('#exMsg').className = 'msg bad'; $('#exMsg').textContent = e.message; }
   };
@@ -1305,13 +1180,7 @@ async function extraDialog(kind, X, Y, z) {
 async function furnishDialog(i) {
   const c = await extrasCat(), q = S.project.placements[i];
   const it = S.catalog.find(x => x.name === q.basement) || {title: q.basement};
-  modal(`<div class="dlg"><h3>Облаштувати: ${esc(it.title)}</h3>
-    <p class="muted">Нова гра почнеться всередині бункера, у найбільшій кімнаті першого справжнього поверху. Там же стоятиме ящик з припасами.</p>
-    <div class="kits">${c.kits.map(k => `<label><input type="checkbox" value="${k.id}" ${c.default_kits.includes(k.id) ? 'checked' : ''}><span>${esc(k.uk)}</span></label>`).join('')}</div>
-    <label><input type="checkbox" id="fuSpawn" checked> Починати гру в бункері</label><br>
-    <label>Без зомбі біля входу, радіус: <b id="exRv">20</b> (0 — не треба)</label><input id="exR" type="range" min="0" max="${c.zone_r[1]}" value="20">
-    <div class="row" style="margin-top:12px"><button class="primary" id="exOk">Облаштувати</button><button data-close="1">Скасувати</button></div>
-    <div id="exMsg" class="msg"></div></div>`);
+  modal(t('extras.furnishDlg', esc(it.title), c.kits.map(k => `<label><input type="checkbox" value="${k.id}" ${c.default_kits.includes(k.id) ? 'checked' : ''}><span>${esc(nm(k))}</span></label>`).join(''), c.zone_r[1]));
   $('#exR').oninput = e => { $('#exRv').textContent = e.target.value; };
   $('#exOk').onclick = async () => {
     let r = +$('#exR').value; if (r && r < c.zone_r[0]) r = c.zone_r[0];
@@ -1320,25 +1189,23 @@ async function furnishDialog(i) {
         kits: [...document.querySelectorAll('.kits input:checked')].map(x => x.value)});
       setProject(p); $('#modal').classList.add('hidden');
       const f = p.furnished;
-      msg(esc(`Облаштовано: рівень ${f.z}, кімната «${f.room}».`) + '\n' + p.extras.map(esc).join('\n')
-        + '\nЩоб це потрапило в гру, натисніть «Зберегти мод» або «Встановити в гру».', 'ok');
+      msg(esc(t('extras.furnished', f.z, f.room)) + '\n' + p.extras.map(esc).join('\n')
+        + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'), 'ok');
     } catch (e) { $('#exMsg').className = 'msg bad'; $('#exMsg').textContent = e.message; }
   };
 }
 function renderExtras() {
   const p = S.project, c = S.extrasCat;
-  const kitName = id => c ? (c.kits.find(k => k.id === id) || {uk: id}).uk.toLowerCase() : id;
-  const carName = s => c ? (c.vehicles.find(v => v.script === s) || {uk: s}).uk : s.replace('Base.', '');
-  const lvl = z => z ? ` · рівень ${z}` : '';
+  const kitName = id => c ? nm(c.kits.find(k => k.id === id) || {uk: id}).toLowerCase() : id;
+  const carName = s => c ? nm(c.vehicles.find(v => v.script === s) || {uk: s}) : s.replace('Base.', '');
+  const lvl = z => z ? t('extras.dotLevel', z) : '';
   const rows = [
-    ...(p.stashes || []).map((e, i) => ({k: 'stash', i, x: e.x, y: e.y, col: STASH_COL, t: `Схованка ${i + 1}`, s: `${e.x}, ${e.y}${lvl(e.z)} · ${e.kits.map(kitName).join(', ')}`})),
-    ...(p.vehicles || []).map((e, i) => ({k: 'vehicle', i, x: e.x, y: e.y, col: CAR_COL, t: carName(e.script), s: `${e.x}, ${e.y} · ключ у бардачку, повний бак`})),
-    ...(p.safe_zones || []).map((e, i) => ({k: 'zone', i, x: e.x, y: e.y, col: SAFE_COL, t: `Без зомбі ${i + 1}`, s: `радіус ${e.r} навколо ${e.x}, ${e.y}`})),
-    ...(p.spawn ? [{k: 'spawn', i: 0, x: p.spawn.x, y: p.spawn.y, col: '#fff', t: 'Старт гри', s: `${p.spawn.x}, ${p.spawn.y}${lvl(p.spawn.z)} · лише одиночна гра`}] : []),
+    ...(p.stashes || []).map((e, i) => ({k: 'stash', i, x: e.x, y: e.y, col: STASH_COL, t: t('extras.stashN', i + 1), s: `${e.x}, ${e.y}${lvl(e.z)} · ${e.kits.map(kitName).join(', ')}`})),
+    ...(p.vehicles || []).map((e, i) => ({k: 'vehicle', i, x: e.x, y: e.y, col: CAR_COL, t: carName(e.script), s: t('extras.carLine', e.x, e.y)})),
+    ...(p.safe_zones || []).map((e, i) => ({k: 'zone', i, x: e.x, y: e.y, col: SAFE_COL, t: t('extras.zoneN', i + 1), s: t('extras.zoneLine', e.r, e.x, e.y)})),
+    ...(p.spawn ? [{k: 'spawn', i: 0, x: p.spawn.x, y: p.spawn.y, col: '#fff', t: t('extras.spawnTitle'), s: t('extras.spawnLine', p.spawn.x, p.spawn.y, lvl(p.spawn.z))}] : []),
   ];
-  $('#projExtras').innerHTML = rows.length ? `<h4>Припаси, машини, зони <span class="muted">(${rows.length})</span></h4><div class="list">${rows.map(r => `
-    <div class="item" data-k="${r.k}" data-i="${r.i}"><div class="t"><i class="chip" style="background:${r.col}"></i>${esc(r.t)}</div>
-    <div class="s">${esc(r.s)}</div><div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="del">Прибрати</button></div></div>`).join('')}</div>` : '';
+  $('#projExtras').innerHTML = rows.length ? t('extras.head', rows.length, rows.map(r => t('extras.item', r.k, r.i, r.col, esc(r.t), esc(r.s))).join('')) : '';
   $$('#projExtras .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async ev => {
     ev.stopPropagation(); const r = rows.find(x => x.k === el.dataset.k && x.i === +el.dataset.i);
     if (b.dataset.act === 'go') { if (S.view === '3d') setView('terrain'); goTo(r.x, r.y, Math.max(S.s, 4)); }
@@ -1356,28 +1223,28 @@ function drawExtras() {
   (p.safe_zones || []).forEach(z => {
     rectPath(z.x - z.r, z.y - z.r, 2 * z.r + 1, 2 * z.r + 1); ctx.fillStyle = 'rgba(63,191,106,.10)'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = SAFE_COL; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]);
-    label(z.x + z.r + 1, z.y - z.r, 'Без зомбі', SAFE_COL);
+    label(z.x + z.r + 1, z.y - z.r, t('map.lblZone'), SAFE_COL);
   });
   (p.vehicles || []).forEach(v => {
     const ns = v.dir === 'N' || v.dir === 'S';
     rectPath(ns ? v.x - 1 : v.x - 2, ns ? v.y - 2 : v.y - 1, ns ? 3 : 5, ns ? 5 : 3);
     ctx.fillStyle = 'rgba(95,179,255,.35)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = CAR_COL; ctx.stroke();
-    label(v.x + 3, v.y, 'Машина', CAR_COL);
+    label(v.x + 3, v.y, t('map.lblCar'), CAR_COL);
   });
   const dot = (x, y, col, sq) => {
     const [sx, sy] = toScreen(x + 0.5, y + 0.5), r = Math.max(5, Math.min(10, S.s * 2.5));
     ctx.beginPath(); if (sq) ctx.rect(sx - r, sy - r, 2 * r, 2 * r); else ctx.arc(sx, sy, r, 0, 7);
     ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
   };
-  (p.stashes || []).forEach(e => { dot(e.x, e.y, STASH_COL, true); label(e.x + 1, e.y, 'Схованка' + (e.z ? ` (${e.z})` : ''), STASH_COL); });
-  if (p.spawn) { dot(p.spawn.x, p.spawn.y, '#fff'); label(p.spawn.x + 1, p.spawn.y + 1, 'Старт' + (p.spawn.z ? ` (${p.spawn.z})` : ''), '#fff'); }
+  (p.stashes || []).forEach(e => { dot(e.x, e.y, STASH_COL, true); label(e.x + 1, e.y, t('map.lblStash') + (e.z ? ` (${e.z})` : ''), STASH_COL); });
+  if (p.spawn) { dot(p.spawn.x, p.spawn.y, '#fff'); label(p.spawn.x + 1, p.spawn.y + 1, t('map.lblStart') + (p.spawn.z ? ` (${p.spawn.z})` : ''), '#fff'); }
 }
 
 // ------------------------------------------------------------------ project (file on disk = shared with Claude via MCP)
 const EMPTY = () => ({mod_id: '', name: '', map: 'Muldraugh, KY', placements: [], mtime: 0});
 function setProject(p) { S.project = p || EMPTY(); refreshProject(); }
 async function newProject() {
-  const id = prompt('Новий мод для розміщень. Назва папки (латиницею, без пробілів):', 'MyBunkers');
+  const id = prompt(t('proj.newPrompt'), 'MyBunkers');
   if (!id) return false;
   try { setProject(await api('project_new', {mod_id: id.trim(), name: id.trim()})); await loadProjects(id.trim()); return true; }
   catch (e) { alert(e.message); return false; }
@@ -1400,23 +1267,11 @@ async function refreshProject() {
     const it = S.catalog.find(c => c.name === q.basement) || {title: q.basement};
     const c = S.projChecks[i] || {}, st = c.status || 'unk';
     const why = [...(c.problems || []), ...(c.warnings || [])].map(esc).join('<br>');
-    return `<div class="item" data-i="${i}"><div class="t"><span class="st ${st}"></span>${i + 1}. ${esc(it.title)}</div>
-      <div class="s">сходи на ${q.x}, ${q.y} · ${esc(q.basement)}</div>${why ? `<div class="s">${why}</div>` : ''}
-      <div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="del">Видалити</button></div>
-      <button data-act="furnish" style="width:100%;margin-top:6px" title="Старт гри всередині, ящик з припасами, без зомбі біля входу">Облаштувати бункер</button></div>`;
-  }).join('') || (moved.length || gone.length || cut.length || hasExtras(p) ? '' : '<div class="empty">Порожньо. Відкрийте «Каталог», виберіть бункер і натисніть «Розмістити».</div>');
-  $('#projMoved').innerHTML = moved.length ? `<h4>Перенесені будинки <span class="muted">(${moved.length})</span></h4><div class="list">${moved.map((m, i) => `
-    <div class="item" data-m="${i}"><div class="t"><i class="chip" style="background:${MOVE_COL}"></i>Будинок ${i + 1}: ${esc((S.types[m.type] || {}).label || m.type)}</div>
-    <div class="s">${m.floors} пов. · ${m.rooms} кімнат · ${m.bbox[2]}×${m.bbox[3]} · кут ${m.to[0]}, ${m.to[1]} · ${m.source ? 'з мода «' + esc(m.source.mod) + '»' : 'узято з ' + m.src[0] + ', ' + m.src[1]}</div>
-    <div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="del">Прибрати</button></div></div>`).join('')}</div>` : '';
-  $('#projMoved').innerHTML += gone.length ? `<h4>Знесені будинки <span class="muted">(${gone.length})</span></h4><div class="list">${gone.map((d, i) => `
-    <div class="item" data-d="${i}"><div class="t"><i class="chip" style="background:${GONE_COL}"></i>Знесено ${i + 1}: ${esc((S.types[d.type] || {}).label || d.type)}</div>
-    <div class="s">${d.floors} пов. · ${d.rooms} кімнат · ${d.bbox[2]}×${d.bbox[3]} · кут ${d.bbox[0]}, ${d.bbox[1]}</div>
-    <div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="back">Повернути</button></div></div>`).join('')}</div>` : '';
-  $('#projMoved').innerHTML += cut.length ? `<h4>Вирубані ділянки <span class="muted">(${cut.length})</span></h4><div class="list">${cut.map((a, i) => `
-    <div class="item" data-c="${i}"><div class="t"><i class="chip" style="background:${CLEAR_COL}"></i>Вирубано ${i + 1}: ${a.rect[2]}×${a.rect[3]}</div>
-    <div class="s">${a.what === 'trees' ? 'лише дерева' : 'дерева, кущі й підлісок'} · дерев ${a.counts.trees} · кут ${a.rect[0]}, ${a.rect[1]}</div>
-    <div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="back">Повернути рослини</button></div></div>`).join('')}</div>` : '';
+    return t('proj.placement', i, st, i + 1, esc(it.title), q.x, q.y, esc(q.basement), why ? `<div class="s">${why}</div>` : '');
+  }).join('') || (moved.length || gone.length || cut.length || hasExtras(p) ? '' : t('proj.empty'));
+  $('#projMoved').innerHTML = moved.length ? t('proj.movedHead', moved.length, moved.map((m, i) => t('proj.movedItem', i, MOVE_COL, i + 1, esc((S.types[m.type] || {}).label || m.type), m.floors, m.rooms, m.bbox[2], m.bbox[3], m.to[0], m.to[1], m.source ? t('proj.fromMod', esc(m.source.mod)) : t('proj.takenFrom', m.src[0], m.src[1]))).join('')) : '';
+  $('#projMoved').innerHTML += gone.length ? t('proj.demHead', gone.length, gone.map((d, i) => t('proj.demItem', i, GONE_COL, i + 1, esc((S.types[d.type] || {}).label || d.type), d.floors, d.rooms, d.bbox[2], d.bbox[3], d.bbox[0], d.bbox[1])).join('')) : '';
+  $('#projMoved').innerHTML += cut.length ? t('proj.clearHead', cut.length, cut.map((a, i) => t('proj.clearItem', i, CLEAR_COL, i + 1, a.rect[2], a.rect[3], a.what === 'trees' ? t('clear.treesOnly') : t('clear.everything'), a.counts.trees, a.rect[0], a.rect[1])).join('')) : '';
   $$('#projMoved .item[data-c]').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = ev => {
     ev.stopPropagation(); const i = +el.dataset.c, a = cut[i];
     if (b.dataset.act === 'go') { if (S.view === '3d') setView('terrain'); goTo(a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2, Math.max(S.s, 3)); }
@@ -1443,12 +1298,13 @@ async function refreshProject() {
 }
 async function loadProjects(select) {
   const r = await api('projects');
-  $('#projSelect').innerHTML = '<option value="">— відкрити мод —</option>' +
+  $('#projSelect').innerHTML = t('proj.openOption') +
     r.projects.map(p => `<option value="${esc(p.mod_id)}">${esc(p.name)} (${p.placements})</option>`).join('');
   if (select) $('#projSelect').value = select;
 }
 async function openProject(id, go) {
   setProject(await api('project?mod_id=' + encodeURIComponent(id)));
+  HOST.send('project', {mod_id: id, name: S.project.name || id});
   $('#projSelect').value = id;
   const q = S.project.placements[0]; if (go && q) goTo(q.x + 20, q.y, Math.max(S.s, 1.5));
 }
@@ -1459,49 +1315,50 @@ $('#projName').onchange = async e => {
 };
 function msg(t, cls) { const m = $('#projMsg'); m.className = 'msg ' + (cls || ''); m.innerHTML = t; }
 $('#projSave').onclick = async () => {
-  if (!S.project.mod_id) return msg('Спершу створіть або відкрийте мод.', 'bad');
-  msg('<span class="spin"></span>Збираю мод…');
+  if (!S.project.mod_id) return msg(t('proj.needMod'), 'bad');
+  msg(t('proj.building'));
   try {
     const r = await api('build', {mod_id: S.project.mod_id});
-    msg(`Мод зібрано: ${esc(r.mod)}${r.warnings.length ? '\n' + r.warnings.map(esc).join('\n') : ''}`, 'ok');
+    msg(t('proj.built', esc(r.mod), r.warnings.length ? '\n' + r.warnings.map(esc).join('\n') : ''), 'ok');
     loadProjects(S.project.mod_id);
   } catch (e) { msg(esc(e.message), 'bad'); }
 };
 $('#projGame').onclick = async () => {
-  if (!S.project.mod_id) return msg('Спершу створіть або відкрийте мод.', 'bad');
-  msg('<span class="spin"></span>Зберігаю мод і кладу в гру…');
+  if (!S.project.mod_id) return msg(t('proj.needMod'), 'bad');
+  if (EMBEDDED) return sendToHost();
+  msg(t('proj.installing'));
   try {
     const r = await api('install_game', {mod_id: S.project.mod_id});
-    msg(`Мод «${esc(r.name)}» у грі.\n` + r.steps.map(t => '• ' + esc(t)).join('\n'), 'ok');
+    msg(t('proj.installed', esc(r.name)) + r.steps.map(t => '• ' + esc(t)).join('\n'), 'ok');
     loadProjects(S.project.mod_id);
   } catch (e) { msg(esc(e.message), 'bad'); }
 };
 $('#projTest').onclick = async () => {
   const pp = S.project, mapEdits = (pp.cleared || []).length + (pp.demolished || []).length + (pp.moved || []).length;
   if (!pp.mod_id || (!pp.placements.length && !mapEdits && !hasExtras(pp)))
-    return msg('Спершу додайте підвал чи бункер або змініть карту: перевірка в грі ставить гравця туди.', 'bad');
-  msg('<span class="spin"></span>Збираю мод і запускаю гру з тимчасовим профілем (2–4 хв). Вікно гри з\'явиться і закриється саме.');
+    return msg(t('test.needContent'), 'bad');
+  msg(t('test.starting'));
   try {
-    const t = await api('test', {mod_id: S.project.mod_id});
+    const job = await api('test', {mod_id: S.project.mod_id});
     const poll = async () => {
-      const s = await api('test?id=' + encodeURIComponent(t.id));
+      const s = await api('test?id=' + encodeURIComponent(job.id));
       if (s.state === 'running') return setTimeout(poll, 3000);
       if (s.state === 'error') return msg(esc(s.error), 'bad');
       const v = s.result || {};
       if (s.kind) {
-        const txt = {cleared: s.ok ? `Ділянка в грі чиста: дерев довкола гравця (${2 * s.radius + 1}×${2 * s.radius + 1}) немає.` : `У грі на ділянці ще є дерева: ${s.trees}.`,
-          demolished: s.ok ? 'Будинку в грі немає: довкола жодної кімнати.' : `На місці знесеного будинку гра ще бачить кімнати: ${esc(s.rooms.join(', '))}.`,
-          moved: s.ok ? `Перенесений будинок у грі на місці: кімнати ${esc(s.rooms.join(', '))}.` : 'На новому місці будинку в грі не видно.',
+        const txt = {cleared: s.ok ? t('test.clearOk', 2 * s.radius + 1, 2 * s.radius + 1) : t('test.clearBad', s.trees),
+          demolished: s.ok ? t('test.demOk') : t('test.demBad', esc(s.rooms.join(', '))),
+          moved: s.ok ? t('test.moveOk', esc(s.rooms.join(', '))) : t('test.moveBad'),
           extras: (s.extras.lines || []).map(esc).join('\n')}[s.kind];
         msg(txt, s.ok ? 'ok' : 'bad');
-        if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="/file?path=${encodeURIComponent(s.screenshot)}">`);
+        if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);
         return;
       }
-      msg((s.bunker_found ? `У грі все на місці: кімнати ${esc(s.rooms.join(', '))}.` : 'Під землею біля входу кімнат не знайдено — треба дивитися.') +
-        `\nПідлога по рівнях: ${esc(v.floor_squares_by_level || '?')}` +
+      msg((s.bunker_found ? t('test.ok', esc(s.rooms.join(', '))) : t('test.bad')) +
+        t('test.floors', esc(v.floor_squares_by_level || '?')) +
         (s.extras && s.extras.lines.length ? '\n' + s.extras.lines.map(esc).join('\n') : ''),
         s.bunker_found && (!s.extras || s.extras.ok) ? 'ok' : 'bad');
-      if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="/file?path=${encodeURIComponent(s.screenshot)}">`);
+      if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);
     };
     poll();
   } catch (e) { msg(esc(e.message), 'bad'); }
@@ -1523,7 +1380,7 @@ async function syncLoop() {
       const r = await api('project_mtime?mod_id=' + encodeURIComponent(S.project.mod_id));
       if (r.mtime && r.mtime !== S.project.mtime) {
         await openProject(S.project.mod_id, false);
-        $('#status').textContent = 'Проєкт змінено ззовні — оновлено'; setTimeout(status, 4000);
+        $('#status').textContent = t('proj.changedOutside'); setTimeout(status, 4000);
       }
     }
   } catch (e) { /* server busy */ }
@@ -1531,7 +1388,7 @@ async function syncLoop() {
 }
 
 // ------------------------------------------------------------------ first run: game, PZ Mapping Tools, tiles
-const SETUP_NAMES = {game: 'Project Zomboid', tools: 'PZ Mapping Tools', tiles: 'Тайли (з файлів гри)', ini: 'Налаштування PZTools.ini'};
+const SETUP_NAMES = {game: 'Project Zomboid', tools: 'PZ Mapping Tools', tiles: t('setup.tiles'), ini: t('setup.ini')};
 async function ensureSetup() {
   let st;
   try { st = await api('setup'); } catch (e) { return; }
@@ -1545,7 +1402,7 @@ async function ensureSetup() {
       st.running ? `${esc(st.step)} ${esc(st.progress)}` : '';
     $('#setupLog').textContent = (st.log || []).join('\n');
     $('#setupGo').disabled = !!st.running || !st.checks.game.ok;
-    if (!st.checks.game.ok) $('#setupStep').innerHTML = '<span style="color:var(--bad)">Гру не знайдено в бібліотеках Steam. Задайте змінну середовища PZWE_GAME_DIR і перезапустіть.</span>';
+    if (!st.checks.game.ok) $('#setupStep').innerHTML = t('setup.noGame');
   };
   draw(st);
   await new Promise(done => {
@@ -1562,15 +1419,7 @@ async function ensureSetup() {
 
 // ------------------------------------------------------------------ first run: how to start; is there a newer version
 function tour() {
-  modal(`<div class="dlg tour"><h3>Як почати: свій бункер за 3 кроки</h3><ol>
-    <li><b>Виберіть бункер.</b> Вкладка «Каталог» → бункер чи підвал → «Розмістити» → клікніть на карті, де будуть сходи вниз.
-      Зелене — можна, жовте — можна з увагою, червоне — не можна.</li>
-    <li><b>Облаштуйте його</b> (за бажанням). Вкладка «Проєкт» → «Облаштувати бункер»: гра почнеться всередині, з ящиком припасів,
-      а біля входу не буде зомбі. Клік на будь-яке місце карти дає ще «Схованку», «Машину», «Без зомбі навколо», «Почати гру тут».</li>
-    <li><b>Покладіть у гру.</b> «Встановити в гру» → у грі «Моди» → увімкніть свій мод → створіть <b>новий</b> світ.</li>
-  </ol><p class="muted">Ще можна переносити й зносити будинки, вирубувати ліс і брати будівлі з чужих модів-карт: клікніть на будинок.
-    Ця підказка — кнопка «?» угорі.</p>
-  <div class="row"><button class="primary" data-close="1">Зрозуміло</button></div></div>`);
+  modal(t('tour.body'));
   localStorage.setItem('pzwe_tour', '1');
 }
 $('#helpBtn').onclick = tour;
@@ -1578,29 +1427,88 @@ async function checkUpdate() {
   try {
     const u = await api('update');
     if (u.newer && u.url) {
-      const a = $('#updateLink'); a.href = u.url; a.textContent = `Вийшла версія ${u.latest}`;
-      a.title = `У вас ${u.current}. Відкриється сторінка завантаження на GitHub.`; a.classList.remove('hidden');
+      const a = $('#updateLink'); a.href = u.url; a.textContent = t('update.available', u.latest);
+      a.title = t('update.title', u.current); a.classList.remove('hidden');
     }
   } catch (e) { /* offline */ }
 }
 
+// ------------------------------------------------------------------ the host program (docs/INTEGRATION.md)
+// Messages are plain objects. Editor → host: {source: 'pzwe', api: 1, type, ...}; host → editor: {target: 'pzwe', type, ...}.
+// Two ways to host the page: an <iframe> on the same origin (the host proxies /worlded/ to the editor), or a
+// separate WebView2 (chrome.webview). Messages from anywhere else are ignored.
+const HOST = {
+  frame: window.parent !== window,
+  view: !!(window.chrome && window.chrome.webview),
+  send(type, data = {}) {
+    if (!EMBEDDED) return;
+    const m = {source: 'pzwe', api: 1, type, ...data};
+    if (this.frame) window.parent.postMessage(m, location.origin);
+    else if (this.view) window.chrome.webview.postMessage(m);
+  },
+};
+async function hostMessage(d) {
+  if (!d || d.target !== 'pzwe') return;
+  if (d.type === 'goto') {
+    if (d.mod) { await loadProjects(d.mod); await openProject(d.mod, d.x == null); tab('project'); }
+    if (d.x != null && d.y != null) goTo(+d.x, +d.y, Math.max(S.s, 2));
+  } else if (d.type === 'installed') {   // the host's answer to 'install'
+    msg(esc(d.message || ''), d.ok ? 'ok' : 'bad');
+  } else if (d.type === 'reload') {
+    loadProjects(S.project.mod_id); if (S.project.mod_id) openProject(S.project.mod_id, false);
+  }
+}
+if (EMBEDDED) {
+  addEventListener('message', e => { if (e.source === window.parent && e.origin === location.origin) hostMessage(e.data); });
+  if (HOST.view) window.chrome.webview.addEventListener('message', e => hostMessage(e.data));
+}
+// «Поставити на сервер»: save the mod here, then the host puts the folder on its server (WorldMods in the configurator)
+async function sendToHost() {
+  msg(t('host.sending'));
+  try {
+    const r = await api('build', {mod_id: S.project.mod_id});
+    HOST.send('install', {mod_id: S.project.mod_id, name: S.project.name || S.project.mod_id, dir: r.mod,
+      warnings: r.warnings || []});
+    msg(t('host.sent', esc(S.project.name || S.project.mod_id)) + (r.warnings.length ? '\n' + r.warnings.map(esc).join('\n') : ''), 'ok');
+    loadProjects(S.project.mod_id);
+  } catch (e) { msg(esc(e.message), 'bad'); }
+}
+function langButton() {
+  if (EMBEDDED) return;
+  const b = document.createElement('button');
+  b.id = 'langBtn'; b.textContent = t('lang.switch'); b.title = t('lang.switchTitle');
+  b.onclick = () => {
+    const to = LANG === 'en' ? 'uk' : 'en', q = new URLSearchParams(location.search);
+    localStorage.setItem('pzwe_lang', to); q.set('lang', to); location.search = '?' + q;
+  };
+  $('#helpBtn').before(b);
+}
+
 // ------------------------------------------------------------------ start
 (async function init() {
+  translatePage(); langButton();
+  if (EMBEDDED) {
+    $('#projGame').textContent = t('host.projGame'); $('#projGame').title = t('host.projGameTitle');
+  }
   addEventListener('resize', resize); resize();
   await ensureSetup();
   S.info = await api('info'); S.types = S.info.types;
   $('#legend').innerHTML = Object.entries(S.types).map(([k, t]) => `<div><i style="background:${t.color}"></i>${esc(t.label)}</div>`).join('');
-  const t = await api('towns');
-  $('#towns').innerHTML += t.towns.map(x => `<option data-x="${x.x}" data-y="${x.y}">${esc(x.name)}</option>`).join('');
+  const tw = await api('towns');
+  $('#towns').innerHTML += tw.towns.map(x => `<option data-x="${x.x}" data-y="${x.y}">${esc(x.name)}</option>`).join('');
   const b = await api('buildings'); S.buildings = b.buildings; buildBuckets();
   const W0 = S.info.size[0], H0 = S.info.size[1];
   goTo(W0 / 2, H0 / 2, Math.min(W / W0, H / H0) * 0.95);
   loop();
   await loadCatalog(); await loadProjects();
-  checkWorkshopUpdates(); checkUpdate();
-  if (!localStorage.getItem('pzwe_tour')) tour();
+  checkWorkshopUpdates();
+  if (!EMBEDDED) {  // the host program shows its own first-run help and checks for updates itself
+    checkUpdate();
+    if (!localStorage.getItem('pzwe_tour')) tour();
+  }
   const u = new URLSearchParams(location.search);
   if (u.get('mod')) { await openProject(u.get('mod'), !u.get('x')); tab('project'); }
   if (u.get('x')) goTo(+u.get('x'), +u.get('y'), 2);
+  HOST.send('ready', {version: S.info.version, lang: LANG, project: S.project.mod_id || null});
   syncLoop();
 })();

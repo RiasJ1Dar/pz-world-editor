@@ -1,0 +1,63 @@
+"""The window's two languages: the same keys and placeholders in uk.json and en.json, English for server messages."""
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from pzwe import i18n_en  # noqa: E402
+from pzwe.houses_en import title_en  # noqa: E402
+
+
+def texts(lang):
+    return json.loads((ROOT / "app" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))["worldEditor"]
+
+
+class Files(unittest.TestCase):
+    def test_same_keys_and_placeholders(self):
+        uk, en = texts("uk"), texts("en")
+        self.assertEqual(set(uk), set(en))
+        for k in uk:
+            self.assertEqual(sorted(set(re.findall(r"\{\d+\}", uk[k]))), sorted(set(re.findall(r"\{\d+\}", en[k]))), k)
+
+    def test_english_has_no_cyrillic(self):
+        bad = {k: v for k, v in texts("en").items() if i18n_en.CYR.search(v) and not k.startswith("lang.")}  # language names stay in their own language
+        self.assertEqual(bad, {})
+
+    def test_js_keys_exist(self):
+        js = (ROOT / "app" / "app.js").read_text(encoding="utf-8")
+        html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
+        used = set(re.findall(r"\bt\('([\w.]+)'", js)) | set(re.findall(r'data-i18n(?:-\w+)?="([\w.]+)"', html))
+        self.assertEqual(used - set(texts("en")), set())
+
+
+class Messages(unittest.TestCase):
+    def test_templates(self):
+        tr = i18n_en.tr
+        self.assertEqual(tr("Сюди не можна: Вода на вході (5,6). На вході (5,6) стоїть: wall."),
+                         "Not possible here: Water at the entrance (5,6). At the entrance (5,6) there is: wall.")
+        self.assertEqual(tr("У грі: «Моди» → увімкніть «MyMod» і «Bunker Lift»."),
+                         "In the game: “Mods” → enable “MyMod” and “Bunker Lift”.")
+        self.assertEqual(tr("5575, 9363 (найближче місто — Фаллас-Лейк); 100, 200 (найближче місто — Малдро)"),
+                         "5575, 9363 (nearest town: Fallas Lake); 100, 200 (nearest town: Muldraugh)")
+        self.assertIn("food, water", tr("Що ще є в моді: Схованка на 1,2: їжа, вода; Пікап на 3,4 (ключ у бардачку, повний бак)."))
+
+    def test_ids_and_unknown_text_stay(self):
+        r = i18n_en.translate({"error": "Тут немає будинку", "group": "Інше", "name": "Малдро", "x_en": "keep",
+                               "problems": ["Тут вода.", "щось нове"]})
+        self.assertEqual(r, {"error": "There is no house here", "group": "Інше", "name": "Малдро", "x_en": "keep",
+                             "problems": ["Water here.", "щось нове"]})
+        self.assertIn("щось нове", i18n_en.missing())
+
+    def test_house_title(self):
+        d = {"kind": "Будинок", "rooms": {"bedroom": 2, "kitchen": 1, "bathroom": 1}, "type": "home", "floors": 2,
+             "area": 100, "w": 10, "h": 10, "basement": True, "variant": 3}
+        self.assertEqual(title_en(d, 1), "House · 2 floors · small · square · 2 bedrooms · 4 rooms · "
+                                         "with a garage for 1 car · with a basement · type 3")
+
+
+if __name__ == "__main__":
+    unittest.main()
