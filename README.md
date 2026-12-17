@@ -2,7 +2,7 @@
 
 **Українська** · [English](#english)
 
-> **Редактор світу тепер живе в конфігураторі сервера** [PZ Server Studio](https://github.com/RiasJ1Dar/pz-server-studio): там він відкривається у вкладці «Світ» і оновлюється разом із конфігуратором. Випуски тут, починаючи з 0.5.1, — це «двигун», який конфігуратор вшиває в себе. Окремий `PzWorldEditor.exe` і далі працює сам, але нових можливостей для окремого вікна вже не буде.
+> **Редактор світу тепер живе в конфігураторі сервера** [PZ Server Studio](https://github.com/RiasJ1Dar/pz-server-studio): там він відкривається у вкладці «Світ» і оновлюється разом із конфігуратором. Тут лежить його код. Починаючи з 0.5.2, готовий exe виходить лише в релізах PZ Server Studio, а останній окремий `PzWorldEditor.exe` — [0.5.1](https://github.com/RiasJ1Dar/pz-world-editor/releases/tag/v0.5.1).
 
 Редактор світу для **Project Zomboid (Build 42)** у Windows. У ньому можна ставити на карту підвали й бункери, переносити, зносити й розчищати будинки, брати будівлі з чужих карт-модів, а результат зберігати звичайним модом. Він працює двома способами:
 
@@ -151,7 +151,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ## English
 
-> **The world editor now lives inside the server configurator** [PZ Server Studio](https://github.com/RiasJ1Dar/pz-server-studio): it opens in the "World" tab and is updated with the configurator. From 0.5.1 on, the releases here are the "engine" the configurator embeds. The standalone `PzWorldEditor.exe` keeps working on its own, but the standalone window gets no new features.
+> **The world editor now lives inside the server configurator** [PZ Server Studio](https://github.com/RiasJ1Dar/pz-server-studio): it opens in the "World" tab and is updated with the configurator. This repository holds its code. From 0.5.2 on, the built exe ships only in PZ Server Studio releases; the last standalone `PzWorldEditor.exe` is [0.5.1](https://github.com/RiasJ1Dar/pz-world-editor/releases/tag/v0.5.1).
 
 **World editor for Project Zomboid (Build 42)** on Windows. It places basements and bunkers, moves, demolishes and clears houses, takes buildings from other map mods, and saves the result as an ordinary mod. Two ways to use it:
 
