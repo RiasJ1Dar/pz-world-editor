@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Редактор світу — Project Zomboid</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">Редактор світу <span>Project Zomboid · Build 42</span></div>
+  <div class="seg" id="views">
+    <button data-view="terrain" class="on" title="Клавіша 1">Місцевість</button>
+    <button data-view="types" title="Клавіша 2">Типи будівель</button>
+    <button data-view="3d" title="Клавіша 3">3D</button>
+  </div>
+  <select id="towns" title="Перейти до міста"><option value="">Місто…</option></select>
+  <form id="goto"><input id="gotoXY" placeholder="x, y" title="Перейти до координат"><button>Перейти</button></form>
+  <div id="coords">—</div>
+</header>
+
+<main>
+  <section id="mapwrap">
+    <canvas id="map"></canvas>
+    <div id="status"></div>
+    <div id="placing" class="hidden">
+      <b>Розміщення:</b> <span id="placingName"></span>
+      <span class="muted" id="placingHint">— клікніть на карті туди, де будуть сходи вниз · Esc — скасувати</span>
+    </div>
+    <div id="legend" class="hidden"></div>
+    <div id="hint3d" class="hidden">Наблизьте карту, щоб побачити будинки з точною висотою з файлів гри</div>
+  </section>
+
+  <aside id="side">
+    <nav class="tabs">
+      <button data-tab="object" class="on">Об'єкт</button>
+      <button data-tab="catalog">Каталог</button>
+      <button data-tab="project">Проєкт <span id="projCount" class="badge">0</span></button>
+    </nav>
+
+    <div class="tab on" id="tab-object">
+      <div id="objectInfo" class="empty">Клікніть на будинок на карті, щоб дізнатися, що це.</div>
+    </div>
+
+    <div class="tab" id="tab-catalog">
+      <div id="catKind" class="seg"><button data-k="basements" class="on">Підвали й бункери</button><button data-k="houses">Будинки гри</button><button data-k="kits">Комплекти: хата + бункер</button><button data-k="mods">З модів</button></div>
+      <div class="row">
+        <input id="catSearch" placeholder="Пошук: бункер, школа, будинок…" style="flex:2">
+        <select id="catSort" title="Сортування">
+          <option value="size">Спершу менші</option>
+          <option value="size_desc">Спершу більші</option>
+          <option value="depth">За глибиною</option>
+          <option value="common">Спершу поширені</option>
+          <option value="name">За назвою</option>
+        </select>
+      </div>
+      <div id="catSizes" class="chips"></div>
+      <div id="catGroups" class="chips"></div>
+      <div id="catList" class="list"></div>
+      <div id="catDetail" class="hidden"></div>
+    </div>
+
+    <div class="tab" id="tab-project">
+      <div class="row">
+        <select id="projSelect"></select>
+        <button id="projNew" title="Новий мод">Новий</button>
+      </div>
+      <label>Назва мода (папка, латиницею)<input id="projId"></label>
+      <label>Назва для гри<input id="projName"></label>
+      <div id="projList" class="list"></div>
+      <div id="projMoved"></div>
+      <div class="row">
+        <button id="projSave" class="primary">Зберегти мод</button>
+        <button id="projTest">Перевірити в грі</button>
+      </div>
+      <div id="projMsg" class="msg"></div>
+      <p class="note">Мод кладе підвали через вбудований механізм гри (Basements API) і не змінює клітинки карти.
+      Підвали з'являються лише в <b>новому світі</b>: гра розставляє їх, коли створює світ.
+      Перенесений будинок — інша справа: мод замінює всю клітинку карти (256×256), куди його поставлено.</p>
+    </div>
+  </aside>
+</main>
+
+<div id="check" class="hidden"></div>
+<div id="modal" class="hidden"><div class="box"><button class="close">×</button><div class="body"></div></div></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

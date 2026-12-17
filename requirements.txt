@@ -1,0 +1,4 @@
+mcp>=1.30,<2
+pillow>=11
+pywinauto>=0.6.9
+pywin32>=306

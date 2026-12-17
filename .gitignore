@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.archify/**/*.finalize-summary.json
+.archify/**/review-*/
+.archify/**/visual-check/
+
+# local notes and helpers that are not part of the app
+PROMPT.md
+RECON.md
+MERGE.md
+merge/
+spzm_proxy.py
+spzm_tools_cache.json
+process_whitelist.json
+UnrealEngineMCP_IPC/

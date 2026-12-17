@@ -1,0 +1,383 @@
+"""One game launch, many checks.
+
+`start()` launches the real game once (throw-away profile in temp\\runs, like `pzmod run --world`), with
+the given mods and the player at x,y,z in a new debug-scenario world. The game then polls a command
+file a few times a second; `cmd()` writes a command and waits for the game's answer, `shot()` takes
+a picture of the game window, `stop()` closes the game. So teleporting, looking at squares, walking
+down stairs and screenshots all happen in one running game instead of a new launch for each.
+
+Basements are placed when a world is created, so a changed basement mod still needs a new session.
+
+Commands (one line each; the answer is one line of text):
+  tp X Y Z              move the player there
+  pos                   where the player is (x,y,z, room)
+  sq X Y Z              objects on a square, its room, whether it has a floor
+  rooms X Y R Z1 Z2     rooms within R squares of X,Y on levels Z1..Z2 (name@z) and floor counts
+  walk X Y Z            start walking there (path-finding, stairs included); check later with pos
+  hour H                set the time of day
+  ui off | ui on        hide / show the game's panels (clean screenshots)
+  doors open [R]        unlock and open every door within R squares on all levels, and doors that load later
+                        ("doors unlock" only unlocks, "doors off" stops treating new ones)
+  lights on [R]         switch on every light within R squares and the ones that load later ("lights off" stops)
+  lua CODE            run Lua; the value of `return ...` is the answer
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from .config import RUNS_DIR, ZOMBOID_ROOT
+
+PZMOD_DIR = ZOMBOID_ROOT / "tools" / "pzmod"
+
+SESSION_LUA = r"""
+local X, Y, Z = %(x)d, %(y)d, %(z)d
+local HOUR = %(hour)d
+local WORLD = %(world)s
+local function clean(v) return (tostring(v):gsub("[\t\r\n]", " ")) end
+local function sprites(sq)
+    local out = {}
+    local objs = sq:getObjects()
+    for i = 0, objs:size() - 1 do
+        local s = objs:get(i):getSprite()
+        out[#out + 1] = s and s:getName() or "?"
+    end
+    return table.concat(out, ",")
+end
+local function square(x, y, z) return getCell():getGridSquare(x, y, z) end
+local C = {}
+function C.tp(a)
+    local p = getPlayer(); local x, y, z = tonumber(a[1]), tonumber(a[2]), tonumber(a[3] or 0)
+    p:teleportTo(x, y, z); p:setX(x + 0.5); p:setY(y + 0.5)
+    return "moved to " .. x .. "," .. y .. "," .. z
+end
+function C.pos()
+    local p = getPlayer(); local sq = p:getCurrentSquare(); local r = sq and sq:getRoom()
+    return math.floor(p:getX()) .. "," .. math.floor(p:getY()) .. "," .. math.floor(p:getZ()) ..
+        " room=" .. (r and r:getName() or "outside")
+end
+function C.sq(a)
+    local s = square(tonumber(a[1]), tonumber(a[2]), tonumber(a[3] or 0))
+    if not s then return "not loaded" end
+    local r = s:getRoom()
+    return "floor=" .. tostring(s:getFloor() ~= nil) .. " room=" .. (r and r:getName() or "-") .. " objects=" .. sprites(s)
+end
+function C.rooms(a)
+    local x, y, R = tonumber(a[1]), tonumber(a[2]), tonumber(a[3] or 16)
+    local z1, z2 = tonumber(a[4] or -1), tonumber(a[5] or 0)
+    local rooms, seen, floors = {}, {}, {}
+    for z = z1, z2 do
+        local n = 0
+        for dx = -R, R do for dy = -R, R do
+            local s = square(x + dx, y + dy, z)
+            if s and s:getFloor() then n = n + 1 end
+            local r = s and s:getRoom()
+            if r and not seen[r:getName() .. "@" .. z] then
+                seen[r:getName() .. "@" .. z] = true; rooms[#rooms + 1] = r:getName() .. "@" .. z
+            end
+        end end
+        floors[#floors + 1] = z .. ":" .. n
+    end
+    return "rooms=" .. table.concat(rooms, " ") .. " floors=" .. table.concat(floors, " ")
+end
+function C.walk(a)
+    local s = square(tonumber(a[1]), tonumber(a[2]), tonumber(a[3] or 0))
+    if not s then return "target not loaded" end
+    local p = getPlayer()
+    ISTimedActionQueue.clear(p)
+    ISTimedActionQueue.add(ISWalkToTimedAction:new(p, s))
+    return "walking"
+end
+function C.hour(a) getGameTime():setTimeOfDay(tonumber(a[1])); return "hour " .. a[1] end
+local autoDoors = nil  -- "open" / "unlock": also treat doors on squares that load later
+local function freeDoors(sq, open)
+    local n = 0
+    local objs = sq:getObjects()
+    for i = 0, objs:size() - 1 do
+        local o = objs:get(i)
+        if instanceof(o, "IsoDoor") or (instanceof(o, "IsoThumpable") and o:isDoor()) then
+            pcall(function() o:setLockedByKey(false) end)
+            pcall(function() o:setIsLocked(false) end)
+            if instanceof(o, "IsoDoor") then pcall(function() o:setLocked(false) end) end
+            if open and not o:IsOpen() then pcall(function() o:ToggleDoorSilent() end) end
+            n = n + 1
+        end
+    end
+    return n
+end
+Events.LoadGridsquare.Add(function(sq) if autoDoors then freeDoors(sq, autoDoors == "open") end end)
+function C.doors(a)  -- "doors open [R]" / "doors unlock [R]": all doors within R squares (default 100), all levels; "doors off"
+    if a[1] == "off" then autoDoors = nil; return "doors: auto off" end
+    local open = a[1] ~= "unlock"
+    autoDoors = open and "open" or "unlock"
+    local p = getPlayer(); local px, py = math.floor(p:getX()), math.floor(p:getY())
+    local R, n = tonumber(a[2] or 100), 0
+    for z = -32, 7 do
+        for dx = -R, R do for dy = -R, R do
+            local s = square(px + dx, py + dy, z)
+            if s then n = n + freeDoors(s, open) end
+        end end
+    end
+    return "doors " .. autoDoors .. ": " .. n .. " now, the rest as they load"
+end
+local autoLights = false
+local function lightsOn(sq)
+    local n = 0
+    local objs = sq:getObjects()
+    for i = 0, objs:size() - 1 do
+        local o = objs:get(i)
+        if instanceof(o, "IsoLightSwitch") then
+            if not o:hasLightBulb() then pcall(function() o:setBulbItemRaw("Base.LightBulb") end) end
+            local ok, on = pcall(function() return o:setActive(true) end)
+            if ok and on then n = n + 1 end
+        end
+    end
+    return n
+end
+Events.LoadGridsquare.Add(function(sq) if autoLights then lightsOn(sq) end end)
+function C.lights(a)  -- "lights on [R]": switch on every light within R squares (default 100), all levels, and later ones; "lights off" stops
+    if a[1] == "off" then autoLights = false; return "lights: auto off" end
+    autoLights = true
+    local p = getPlayer(); local px, py = math.floor(p:getX()), math.floor(p:getY())
+    local R, n = tonumber(a[2] or 100), 0
+    for z = -32, 7 do
+        for dx = -R, R do for dy = -R, R do
+            local s = square(px + dx, py + dy, z)
+            if s then n = n + lightsOn(s) end
+        end end
+    end
+    return "lights on: " .. n .. " now, the rest as they load"
+end
+function C.ui(a)  -- "ui off": hide the HUD, debug log and other panels for clean screenshots; "ui on" shows them
+    local show = a[1] == "on"
+    local ui = UIManager.getUI()
+    for i = ui:size() - 1, 0, -1 do ui:get(i):setVisible(show) end
+    return "ui " .. (show and "on" or "off")
+end
+local function run(line)
+    local name, rest = line:match("^(%%S+)%%s*(.*)$")
+    if name == "lua" then
+        local f, err = loadstring(rest)
+        if not f then error(err) end
+        return tostring(f())
+    end
+    local fn = C[name or ""]
+    if not fn then error("unknown command: " .. tostring(name)) end
+    local a = {}
+    for w in rest:gmatch("%%S+") do a[#a + 1] = w end
+    return fn(a)
+end
+local last, ticks = 0, 0
+local function poll()
+    ticks = ticks + 1
+    if ticks %% 10 ~= 0 then return end
+    local r = getFileReader("worlded_in.txt", false)
+    if not r then return end
+    local line = r:readLine(); r:close()
+    if not line then return end
+    local id, cmd = line:match("^(%%d+)\t(.*)$")
+    id = tonumber(id)
+    if not id or id <= last then return end
+    last = id
+    local ok, out = pcall(run, cmd)
+    local w = getFileWriter("worlded_out.txt", true, false)
+    w:write(id .. "\t" .. (ok and "ok" or "error") .. "\t" .. clean(out) .. "\n"); w:close()
+end
+-- mod maps go in front of the vanilla map (a new game does this through its map groups)
+if WORLD then
+    Events.OnMainMenuEnter.Add(function()
+        if DebugScenarios and not DebugScenarios.worldedPatched then
+            DebugScenarios.worldedPatched = true
+            local orig = DebugScenarios.launchScenario
+            DebugScenarios.launchScenario = function(self, sc) sc.world = WORLD; return orig(self, sc) end
+        end
+    end)
+end
+PZMOD.world({ x = X, y = Y, z = Z }, function(player)
+    -- -debug stops the whole game in the Lua debugger on any error; a session must keep answering
+    if UIManager.setShowLuaDebuggerOnError then UIManager.setShowLuaDebuggerOnError(false) end
+    PZMOD.report("player", C.pos())
+    Events.OnTick.Add(poll)
+end, { waitTicks = 120, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
+"""
+
+_sessions: dict[str, dict] = {}
+_lock = threading.Lock()
+
+
+def _pz():
+    if str(PZMOD_DIR) not in sys.path:
+        sys.path.insert(0, str(PZMOD_DIR))
+    import run as pzrun  # tools\pzmod\run.py: profile, launch command, window helpers (used as is)
+    return pzrun
+
+
+def _storage(profile: Path) -> list[Path]:
+    """getFileReader/getFileWriter use mod_storage/<mod id> in 42.23+, Lua/ in older builds."""
+    return [profile / "mod_storage" / "pzmodprobe", profile / "Lua"]
+
+
+def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: int = 420, lang: str = "EN",
+          wait: bool = True) -> dict:
+    """Launch the game once with these mod folders. wait=True: return when the world is running (or on
+    failure); wait=False: return at once with state "starting" (poll info())."""
+    pz = _pz()
+    from .basements import with_lift_mod
+    mods = with_lift_mod(mods)
+    found = pz.find_mods(mods)
+    profile = (RUNS_DIR / f"worlded-session-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
+    probe = RUNS_DIR / f"_session_{x}_{y}_{z}.lua"
+    maps = [d.name for m in mods for d in sorted((Path(m) / "42" / "media" / "maps").glob("*")) if (d / "map.info").exists()]
+    world = '"' + ";".join(maps + ["Muldraugh, KY"]) + '"' if maps else "nil"
+    probe.write_text(SESSION_LUA % {"x": x, "y": y, "z": z, "hour": hour, "world": world}, encoding="utf-8")
+    ids = pz.prepare(profile, found, str(probe), lang)
+    for d in _storage(profile):
+        d.mkdir(parents=True, exist_ok=True)
+    log = open(profile / "launcher.log", "wb")
+    proc = subprocess.Popen(pz.command(profile, lang, True), cwd=pz.GAME.resolve(), stdout=log, stderr=subprocess.STDOUT,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    sid = profile.name
+    (profile / "worlded_session.json").write_text(json.dumps({"pid": proc.pid, "mods": ids, "at": [x, y, z]}), encoding="utf-8")
+    s = {"id": sid, "proc": proc, "pid": proc.pid, "profile": profile, "log": log, "seq": 0, "mods": ids,
+         "at": [x, y, z], "state": "starting"}
+    with _lock:
+        _sessions[sid] = s
+    if not wait:
+        threading.Thread(target=_wait_ready, args=(s, pz, ids, timeout), daemon=True).start()
+        return info(sid)
+    _wait_ready(s, pz, ids, timeout)
+    return info(sid)
+
+
+def _wait_ready(s: dict, pz, ids: list[str], timeout: int) -> None:
+    profile, proc = s["profile"], s["proc"]
+    deadline = time.monotonic() + timeout
+    next_click = 0.0
+    console = profile / "console.txt"
+    while True:
+        rf = pz.result_file(profile, ids)
+        text = rf.read_text(encoding="utf-8") if rf else ""
+        if "done\tPASS" in text:
+            s["state"] = "running"
+            s["player"] = next((l.split("\t", 1)[1] for l in text.splitlines() if l.startswith("player\t")), None)
+            break
+        if "error\t" in text:
+            s["state"] = "error: " + text.strip().splitlines()[-1]
+            break
+        if proc.poll() is not None:
+            s["state"] = "game exited while loading (see console.txt)"
+            break
+        if time.monotonic() > deadline:
+            s["state"] = "timeout while loading"
+            break
+        if time.monotonic() > next_click and console.exists() and \
+                "game loading took" in console.read_text(encoding="utf-8", errors="replace") and "world\tstarted" not in text:
+            time.sleep(2)
+            pz.click_start(profile)
+            next_click = time.monotonic() + 6
+        time.sleep(0.5)
+
+
+def _alive(s: dict) -> bool:
+    if s.get("proc") is not None:
+        return s["proc"].poll() is None
+    import ctypes
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(s["pid"]))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return code.value == 259  # STILL_ACTIVE
+
+
+def _get(sid: str) -> dict | None:
+    """A session of this process, or one started earlier (another process) whose game is still open."""
+    if sid in _sessions:
+        return _sessions[sid]
+    f = RUNS_DIR / sid / "worlded_session.json"
+    if not f.exists():
+        return None
+    d = json.loads(f.read_text(encoding="utf-8"))
+    seq = 0
+    for st in _storage(RUNS_DIR / sid):
+        o = st / "worlded_out.txt"
+        if o.exists():
+            head = o.read_text(encoding="utf-8", errors="replace").split("\t", 1)[0]
+            seq = max(seq, int(head) if head.isdigit() else 0)
+    s = {"id": sid, "proc": None, "pid": d["pid"], "profile": RUNS_DIR / sid, "log": None, "seq": seq + 1000,
+         "mods": d.get("mods"), "at": d.get("at"), "state": "running"}
+    _sessions[sid] = s
+    return s
+
+
+def info(sid: str) -> dict:
+    s = _get(sid)
+    if not s:
+        return {"id": sid, "state": "unknown"}
+    if s["state"] == "running" and not _alive(s):
+        s["state"] = "game closed"
+    return {k: (str(v) if isinstance(v, Path) else v) for k, v in s.items() if k not in ("proc", "log")}
+
+
+def sessions() -> list[dict]:
+    """Sessions of this process and earlier ones whose game is still open."""
+    for f in RUNS_DIR.glob("worlded-session-*/worlded_session.json"):
+        _get(f.parent.name)
+    return [i for i in (info(k) for k in list(_sessions)) if i["state"] not in ("game closed", "stopped")]
+
+
+def cmd(sid: str, command: str, timeout: float = 30) -> dict:
+    """Send one command to the running game and wait for its answer."""
+    s = _get(sid)
+    if not s or info(sid)["state"] != "running":
+        return {"ok": False, "answer": f"session {sid} is not running", "state": info(sid).get("state")}
+    with _lock:
+        s["seq"] += 1
+        n = s["seq"]
+    line = f"{n}\t{command.strip()}\n"
+    for d in _storage(s["profile"]):
+        (d / "worlded_in.txt").write_text(line, encoding="utf-8")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for d in _storage(s["profile"]):
+            f = d / "worlded_out.txt"
+            if f.exists():
+                parts = f.read_text(encoding="utf-8", errors="replace").strip().split("\t", 2)
+                if len(parts) == 3 and parts[0] == str(n):
+                    return {"ok": parts[1] == "ok", "answer": parts[2]}
+        if not _alive(s):
+            return {"ok": False, "answer": "the game closed", "state": "game closed"}
+        time.sleep(0.2)
+    return {"ok": False, "answer": f"no answer in {timeout:.0f} s"}
+
+
+def cmds(sid: str, commands: list[str], timeout: float = 30) -> list[dict]:
+    return [{"command": c, **cmd(sid, c, timeout)} for c in commands]
+
+
+def shot(sid: str, name: str | None = None) -> dict:
+    s = _get(sid)
+    if not s:
+        return {"ok": False, "error": "no such session"}
+    out = s["profile"] / (name or f"shot_{int(time.time())}.png")
+    err = _pz().capture(s["pid"], out)
+    return {"ok": err is None, "file": str(out) if err is None else None, "error": err}
+
+
+def stop(sid: str) -> dict:
+    s = _get(sid)
+    if not s:
+        return {"id": sid, "state": "unknown"}
+    if s.get("proc") is not None:
+        _pz().stop(s["proc"])
+        s["log"].close()
+    elif _alive(s):  # started by another process: close its window like pzmod does
+        subprocess.run(["pwsh", "-NoProfile", "-Command", f"(Get-Process -Id {int(s['pid'])}).CloseMainWindow()"],
+                       capture_output=True, timeout=10)
+    s["state"] = "stopped"
+    return info(sid)
