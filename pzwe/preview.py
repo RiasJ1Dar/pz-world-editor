@@ -72,7 +72,19 @@ PZMOD.world({ x = X, y = Y, z = Z }, function(player)
     PZMOD.report("floor_squares_by_level", table.concat(squares, " "))
     for _, c in ipairs({ %(probes)s }) do
         local s = getCell():getGridSquare(c[1], c[2], c[3])
-        PZMOD.report("sq " .. c[1] .. "," .. c[2] .. "," .. c[3], s and sprites(s) or "nil")
+        local key = c[1] .. "," .. c[2] .. "," .. c[3]
+        PZMOD.report("sq " .. key, s and sprites(s) or "nil")
+        if s then
+            local n, box = 0, false
+            local objs = s:getObjects()
+            for i = 0, objs:size() - 1 do
+                local ct = objs:get(i):getContainer()
+                if ct then box = true; n = n + ct:getItems():size() end
+            end
+            if box then PZMOD.report("items " .. key, n) end
+            local v = s:getVehicleContainer()
+            if v then PZMOD.report("vehicle " .. key, v:getScriptName()) end
+        end
     end
 end, { waitTicks = %(wait)d, onStart = function()
     if %(hour)d >= 0 then getGameTime():setTimeOfDay(%(hour)d) end

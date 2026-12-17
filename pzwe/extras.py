@@ -1,0 +1,339 @@
+"""What a world mod can carry besides basements and map edits: supply stashes, cars, zombie-free zones and the
+start point of a new game.
+
+All of it is one generated Lua file in the mod, 42/media/lua/shared/<mod id>/WorldEdExtras.lua. A stash or a car
+is made once per save, the first time its square is loaded (a crate, carpentry_01_16, as the game's own debug
+scenario does; a car with addVehicleDebug and its key in the glove box). Zones remove the zombies that walk in.
+The start point moves the player on a new game, single player only: a server sets its own spawn points
+(PZ Server Config). Project fields: stashes [{x, y, z, kits}], vehicles [{x, y, z, script, dir}],
+safe_zones [{x, y, r}], spawn {x, y, z}.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import basements
+from .config import GAME_DIR
+
+LUA_NAME = "WorldEdExtras.lua"
+
+# (full type, count[, "petrol"]): every type checked against media/scripts of 42.23
+KITS = {
+    "food": {"uk": "Їжа", "en": "Food", "items": [
+        ("Base.TinnedBeans", 6), ("Base.TinnedSoup", 6), ("Base.CannedCorn", 4), ("Base.CannedChili", 4),
+        ("Base.CannedPeas", 4), ("Base.Crisps", 4), ("Base.TinOpener", 1)]},
+    "water": {"uk": "Вода", "en": "Water", "items": [
+        ("Base.WaterRationCan_Box", 2), ("Base.WaterRationCan", 6), ("Base.WaterPurificationTablets", 2)]},
+    "medical": {"uk": "Ліки", "en": "Medicine", "items": [
+        ("Base.Bandage", 10), ("Base.Disinfectant", 2), ("Base.Pills", 2), ("Base.Antibiotics", 2),
+        ("Base.Splint", 2), ("Base.SutureNeedle", 4)]},
+    "weapons": {"uk": "Зброя", "en": "Weapons", "items": [
+        ("Base.Axe", 1), ("Base.BaseballBat", 1), ("Base.Machete", 1), ("Base.Shotgun", 1),
+        ("Base.ShotgunShellsBox", 3), ("Base.Pistol", 1), ("Base.Bullets9mmBox", 3)]},
+    "tools": {"uk": "Інструменти", "en": "Tools", "items": [
+        ("Base.Hammer", 1), ("Base.NailsBox", 3), ("Base.Saw", 1), ("Base.Screwdriver", 1), ("Base.Shovel", 1),
+        ("Base.Sledgehammer", 1), ("Base.DuctTape", 2), ("Base.Woodglue", 2), ("Base.Rope", 2), ("Base.Sheet", 4)]},
+    "light": {"uk": "Світло й вогонь", "en": "Light and fire", "items": [
+        ("Base.Torch", 2), ("Base.Battery", 6), ("Base.Matches", 2), ("Base.Lighter", 1)]},
+    "bags": {"uk": "Рюкзаки", "en": "Bags", "items": [("Base.Bag_ALICEpack", 1), ("Base.Bag_BigHikingBag", 1)]},
+    "generator": {"uk": "Генератор і бензин", "en": "Generator and petrol", "floor": True, "items": [
+        ("Base.Generator", 1), ("Base.PetrolCan", 2, "petrol")]},
+}
+DEFAULT_KITS = ["food", "water", "medical", "weapons", "tools", "light"]
+
+VEHICLES = [  # vanilla scripts of 42.23
+    ("Base.SmallCar", "Мала легковичка", "Small car"), ("Base.CarNormal", "Легковик", "Sedan"),
+    ("Base.CarStationWagon", "Універсал", "Station wagon"), ("Base.ModernCar", "Сучасне авто", "Modern car"),
+    ("Base.CarLuxury", "Розкішне авто", "Luxury car"), ("Base.SportsCar", "Спорткар", "Sports car"),
+    ("Base.SUV", "Позашляховик SUV", "SUV"), ("Base.OffRoad", "Позашляховик", "Off-road"),
+    ("Base.PickUpTruck", "Пікап", "Pickup truck"), ("Base.PickUpVan", "Фургон-пікап", "Pickup van"),
+    ("Base.Van", "Фургон", "Van"), ("Base.StepVan", "Вантажний фургон", "Step van"),
+]
+DIRS = ("N", "E", "S", "W")
+ZONE_R = (5, 100)
+
+
+def catalog() -> dict:
+    """For the window: stash kits and cars to choose from."""
+    return {"kits": [{"id": k, "uk": v["uk"], "en": v["en"], "items": [list(i[:2]) for i in v["items"]]}
+                     for k, v in KITS.items()],
+            "default_kits": DEFAULT_KITS,
+            "vehicles": [{"script": s, "uk": uk, "en": en} for s, uk, en in VEHICLES],
+            "dirs": list(DIRS), "zone_r": list(ZONE_R)}
+
+
+def has_any(p: dict) -> bool:
+    return bool(p.get("stashes") or p.get("vehicles") or p.get("safe_zones") or p.get("spawn"))
+
+
+# ------------------------------------------------------------------ editing the project
+
+def _xyz(x, y, z=0) -> dict:
+    x, y, z = int(x), int(y), int(z)
+    if not (0 <= x < 30000 and 0 <= y < 30000 and -32 <= z <= 31):
+        raise ValueError(f"координати поза картою: {x},{y},{z}")
+    return {"x": x, "y": y, "z": z}
+
+
+def add(p: dict, kind: str, x: int, y: int, z: int = 0, kits: list[str] | None = None, script: str | None = None,
+        dir: str = "S", r: int = 20) -> dict:
+    """Add one extra to the project dict (in place). kind: stash | vehicle | zone | spawn (spawn replaces)."""
+    at = _xyz(x, y, z)
+    if kind == "stash":
+        kits = [k for k in (kits or DEFAULT_KITS) if k in KITS]
+        if not kits:
+            raise ValueError("виберіть хоч один набір для схованки")
+        p.setdefault("stashes", []).append({**at, "kits": kits})
+    elif kind == "vehicle":
+        script = script or VEHICLES[0][0]
+        if script not in {v[0] for v in VEHICLES}:
+            raise ValueError(f"невідома машина {script}")
+        if dir not in DIRS:
+            raise ValueError("напрям: N, E, S або W")
+        if at["z"] != 0:
+            raise ValueError("машину можна поставити лише на землю (рівень 0)")
+        p.setdefault("vehicles", []).append({**at, "script": script, "dir": dir})
+    elif kind == "zone":
+        r = int(r)
+        if not ZONE_R[0] <= r <= ZONE_R[1]:
+            raise ValueError(f"радіус зони від {ZONE_R[0]} до {ZONE_R[1]} клітинок")
+        p.setdefault("safe_zones", []).append({"x": at["x"], "y": at["y"], "r": r})
+    elif kind == "spawn":
+        p["spawn"] = at
+    else:
+        raise ValueError(f"невідомий вид: {kind}")
+    return p
+
+
+def remove(p: dict, kind: str, index: int = 0) -> dict:
+    key = {"stash": "stashes", "vehicle": "vehicles", "zone": "safe_zones"}.get(kind)
+    if kind == "spawn":
+        p.pop("spawn", None)
+    elif key:
+        p.get(key, []).pop(int(index))
+        if not p[key]:
+            p.pop(key)
+    else:
+        raise ValueError(f"невідомий вид: {kind}")
+    return p
+
+
+def bunker_rooms(name: str, x: int, y: int, z: int = 0) -> list[dict]:
+    """Rooms of a placed basement in world squares: [{name, z, rects: [[x, y, w, h]], area}], top level first."""
+    d = basements._parse_vanilla()["basements"].get(name)
+    if not d:
+        return []
+    h = basements.pzby_header(d.get("pzby") or GAME_DIR / "media" / "binmap" / f"{name}.pzby")
+    if not h:
+        return []
+    ox, oy, zb = x - d["stairx"], y - d["stairy"], z - h["levels"]
+    out = []
+    for room in h["rooms"]:
+        if room["name"] == "emptyoutside":
+            continue
+        rects = [[ox + a, oy + b, w, hh] for (a, b, w, hh) in room["rects"]]
+        out.append({"name": room["name"], "z": zb + room["level"], "rects": rects,
+                    "area": sum(w * hh for (_, _, w, hh) in rects)})
+    return sorted(out, key=lambda r: (-r["z"], -r["area"]))
+
+
+def furnish(p: dict, index: int, kits: list[str] | None = None, zone_r: int = 20, spawn: bool = True) -> dict:
+    """«Облаштувати бункер»: the start point in the biggest room of the first real level, a stash in that room's
+    corner away from the stairs and a zombie-free zone around the entrance. Returns what was added."""
+    q = p["placements"][index]
+    rooms = bunker_rooms(q["basement"], q["x"], q["y"], q.get("z", 0))
+    if not rooms:
+        raise ValueError("не вдалося прочитати кімнати цього підвалу")
+    levels: dict[int, list] = {}
+    for r in rooms:
+        levels.setdefault(r["z"], []).append(r)
+    big = max(sum(r["area"] for r in rs) for rs in levels.values())
+    lv = next(z for z in sorted(levels, reverse=True)                      # skip a level that is just the stairwell
+              if sum(r["area"] for r in levels[z]) >= min(big, max(12, big // 5)))
+    room = max(levels[lv], key=lambda r: r["area"])
+    rx, ry, w, h = max(room["rects"], key=lambda t: t[2] * t[3])
+    corners = [(rx, ry), (rx + w - 1, ry), (rx, ry + h - 1), (rx + w - 1, ry + h - 1)]
+    stash = max(corners, key=lambda c: abs(c[0] - q["x"]) + abs(c[1] - q["y"]))
+    start = (rx + w // 2, ry + h // 2)
+    if start == stash:
+        start = min(corners, key=lambda c: abs(c[0] - q["x"]) + abs(c[1] - q["y"]))
+    added = {"room": room["name"], "z": lv}
+    add(p, "stash", stash[0], stash[1], lv, kits=kits)
+    added["stash"] = {"x": stash[0], "y": stash[1], "z": lv}
+    if spawn:
+        add(p, "spawn", start[0], start[1], lv)
+        added["spawn"] = p["spawn"]
+    if zone_r:
+        add(p, "zone", q["x"], q["y"], 0, r=zone_r)
+        added["zone"] = {"x": q["x"], "y": q["y"], "r": zone_r}
+    return added
+
+
+# ------------------------------------------------------------------ the Lua file
+
+def _lstr(s: str) -> str:
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def lua(p: dict, mod_id: str) -> str:
+    st, fl = [], []
+    for s in p.get("stashes", []):
+        inside, floor = [], []
+        for k in s["kits"]:
+            for it in KITS[k]["items"]:
+                (floor if KITS[k].get("floor") else inside).append(it)
+        row = lambda t: "{" + ", ".join([_lstr(t[0]), str(t[1])] + ([_lstr(t[2])] if len(t) > 2 else [])) + "}"
+        st.append(f'    {{ id = "s{s["x"]}_{s["y"]}_{s["z"]}", x = {s["x"]}, y = {s["y"]}, z = {s["z"]},\n'
+                  f'      items = {{ {", ".join(row(t) for t in inside)} }},\n'
+                  f'      floor = {{ {", ".join(row(t) for t in floor)} }} }},')
+    for v in p.get("vehicles", []):
+        fl.append(f'    {{ id = "v{v["x"]}_{v["y"]}_{v["z"]}", x = {v["x"]}, y = {v["y"]}, z = {v["z"]}, '
+                  f'script = {_lstr(v["script"])}, dir = {_lstr(v["dir"])} }},')
+    zones = [f'    {{ x1 = {zn["x"] - zn["r"]}, y1 = {zn["y"] - zn["r"]}, x2 = {zn["x"] + zn["r"] + 1}, '
+             f'y2 = {zn["y"] + zn["r"] + 1} }},' for zn in p.get("safe_zones", [])]
+    sp = p.get("spawn")
+    spawn = f'{{ x = {sp["x"]}, y = {sp["y"]}, z = {sp["z"]} }}' if sp else "nil"
+    return LUA_TEMPLATE.replace("%MOD%", _lstr(mod_id)).replace("%STASHES%", "\n".join(st)) \
+        .replace("%VEHICLES%", "\n".join(fl)).replace("%ZONES%", "\n".join(zones)).replace("%SPAWN%", spawn)
+
+
+LUA_TEMPLATE = r'''-- World Editor: stashes, cars, zombie-free zones and the start point of this mod.
+-- Generated by the editor (Редактор світу): change them there, not here.
+local MOD = %MOD%
+local STASHES = {
+%STASHES%
+}
+local VEHICLES = {
+%VEHICLES%
+}
+local ZONES = {
+%ZONES%
+}
+local SPAWN = %SPAWN%
+
+-- a new game in single player starts at SPAWN (a server sets its own spawn points)
+if SPAWN and not isClient() and not isServer() then
+    Events.OnNewGame.Add(function(player)
+        player = player or getPlayer()
+        if not player then return end
+        player:teleportTo(SPAWN.x + 0.5, SPAWN.y + 0.5, SPAWN.z)
+        if SPAWN.z < 0 then  -- underground there is no light: a lit torch in hand, as the game's own bunker start
+            local torch = player:getInventory():AddItem("Base.Torch")
+            if torch then
+                player:setSecondaryHandItem(torch)
+                if torch.setActivated then torch:setActivated(true) end
+            end
+        end
+    end)
+end
+
+if isClient() then return end  -- the rest runs in single player and on the server
+
+local function state()
+    return ModData.getOrCreate("WorldEd_" .. MOD)  -- per save: what is made already
+end
+
+local function petrol(item)
+    if not (item and item.getFluidContainer and FluidType and FluidType.Petrol) then return end
+    local fc = item:getFluidContainer()
+    if fc then fc:addFluid(FluidType.Petrol, fc:getCapacity()) end
+end
+
+local function makeStash(s, sq)
+    local crate = sq:addTileObject("carpentry_01_16")
+    local c = crate and crate:getContainer()
+    if not c then return false end
+    c:clear()
+    c:setExplored(true)
+    for _, e in ipairs(s.items) do
+        for _ = 1, e[2] do
+            local it = c:AddItem(e[1])
+            if e[3] == "petrol" then petrol(it) end
+        end
+    end
+    for _, e in ipairs(s.floor) do
+        for _ = 1, e[2] do
+            local it = sq:AddWorldInventoryItem(e[1], ZombRandFloat(0.2, 0.8), ZombRandFloat(0.2, 0.8), 0)
+            if e[3] == "petrol" then petrol(it) end
+        end
+    end
+    if isServer() then crate:transmitCompleteItemToClients() end
+    return true
+end
+
+local function makeVehicle(v, sq)
+    local car = addVehicleDebug(v.script, IsoDirections[v.dir] or IsoDirections.S, nil, sq)
+    if not car then return false end
+    local tank = car:getPartById("GasTank")
+    if tank then tank:setContainerContentAmount(tank:getContainerCapacity()) end
+    car:addKeyToGloveBox()
+    return true
+end
+
+local function pending(list, make, done)
+    for _, e in ipairs(list) do
+        if not done[e.id] then
+            local sq = getCell():getGridSquare(e.x, e.y, e.z)
+            if sq and sq:getFloor() then
+                local ok, res = pcall(make, e, sq)
+                done[e.id] = true  -- once, even if it failed: no crate or car pile-up
+                if not ok or not res then print("WorldEd " .. MOD .. ": could not make " .. e.id .. " " .. tostring(res)) end
+            end
+        end
+    end
+end
+
+local ticks = 0
+local function tick()
+    ticks = ticks + 1
+    if ticks % 30 ~= 0 or not getCell() then return end
+    if #ZONES > 0 then
+        local list = getCell():getZombieList()
+        for i = list:size() - 1, 0, -1 do
+            local z = list:get(i)
+            local x, y = z:getX(), z:getY()
+            for _, r in ipairs(ZONES) do
+                if x >= r.x1 and x < r.x2 and y >= r.y1 and y < r.y2 then
+                    z:removeFromWorld()
+                    z:removeFromSquare()
+                    break
+                end
+            end
+        end
+    end
+    if ticks % 60 == 0 and (#STASHES > 0 or #VEHICLES > 0) then
+        local done = state()
+        pending(STASHES, makeStash, done)
+        pending(VEHICLES, makeVehicle, done)
+    end
+end
+Events.OnTick.Add(tick)
+'''
+
+
+def write(root: Path, mod_id: str, p: dict) -> str | None:
+    """Write (or remove when the project has none) the extras Lua of a mod folder."""
+    f = Path(root) / "42" / "media" / "lua" / "shared" / mod_id / LUA_NAME
+    if not has_any(p):
+        f.unlink(missing_ok=True)
+        return None
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(lua(p, mod_id), encoding="utf-8", newline="\n")
+    return str(f)
+
+
+def summary(p: dict) -> list[str]:
+    """Plain words for the window and the in-game steps."""
+    out = []
+    for s in p.get("stashes", []):
+        out.append(f"Схованка на {s['x']},{s['y']}" + (f" (рівень {s['z']})" if s["z"] else "") + ": "
+                   + ", ".join(KITS[k]["uk"].lower() for k in s["kits"]))
+    names = {v[0]: v[1] for v in VEHICLES}
+    for v in p.get("vehicles", []):
+        out.append(f"{names.get(v['script'], v['script'])} на {v['x']},{v['y']} (ключ у бардачку, повний бак)")
+    for z in p.get("safe_zones", []):
+        out.append(f"Без зомбі в радіусі {z['r']} клітинок від {z['x']},{z['y']}")
+    if p.get("spawn"):
+        s = p["spawn"]
+        out.append(f"Старт нової одиночної гри на {s['x']},{s['y']}" + (f" (рівень {s['z']}, з увімкненим ліхтариком)" if s["z"] else ""))
+    return out

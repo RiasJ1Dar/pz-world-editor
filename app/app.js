@@ -277,6 +277,7 @@ function drawOverlays() {
     drawFootprint({x: x - mv.m, y: y - mv.m, w: mv.w + 2 * mv.m, h: mv.h + 2 * mv.m}, st, '', true);
     drawFootprint({x, y, w: mv.w, h: mv.h}, st, mv.title, false);
   }
+  drawExtras();
   if (S.selected && S.selected.lot) {
     const [x, y, w, h] = S.selected.lot.bbox;
     rectPath(x, y, w, h); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
@@ -392,7 +393,7 @@ $('#towns').onchange = e => {
   e.target.value = '';
 };
 function modal(html) { $('#modal .body').innerHTML = html; $('#modal').classList.remove('hidden'); }
-$('#modal').onclick = e => { if (e.target.id === 'modal' || e.target.classList.contains('close')) $('#modal').classList.add('hidden'); };
+$('#modal').onclick = e => { if (e.target.id === 'modal' || e.target.classList.contains('close') || e.target.dataset.close) $('#modal').classList.add('hidden'); };
 document.addEventListener('click', e => { if (e.target.matches('img[data-zoom]')) modal(`<img src="${e.target.src}">`); });
 
 // ------------------------------------------------------------------ object info
@@ -428,6 +429,7 @@ async function showObject(X, Y) {
         <button id="clearArea">Вирубати ділянку (дерева, кущі)</button>`;
       $('#closeup').onclick = () => closeup(X - 30, Y - 30, 60, 60);
       $('#clearArea').onclick = () => startClearing(X, Y);
+      extrasHere(X, Y);
       return;
     }
     const t = b ? b.type : v.t;
@@ -456,6 +458,7 @@ async function showObject(X, Y) {
     if ($('#moveHouse')) $('#moveHouse').onclick = () => startMoving(b, X, Y);
     if ($('#demolish')) $('#demolish').onclick = () => demolishAsk(X, Y);
     if ($('#unmove')) $('#unmove').onclick = () => removeMoved(r.moved);
+    extrasHere(X, Y);
   } catch (e) { $('#objectInfo').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
 }
 
@@ -1252,6 +1255,124 @@ async function checkAt(X, Y, it) {
   } catch (e) { box.innerHTML = `<p class="msg bad">${esc(e.message)}</p><button onclick="this.parentNode.classList.add('hidden')">Закрити</button>`; }
 }
 
+// ------------------------------------------------------------------ stashes, cars, safe zones, start point
+const STASH_COL = '#f2c14e', CAR_COL = '#5fb3ff', SAFE_COL = '#3fbf6a';
+function hasExtras(p) { return !!((p.stashes || []).length || (p.vehicles || []).length || (p.safe_zones || []).length || p.spawn); }
+async function extrasCat() { return S.extrasCat || (S.extrasCat = await api('extras')); }
+function extrasHere(X, Y) {
+  const box = document.createElement('div'); box.className = 'addhere';
+  box.innerHTML = `<b class="muted">Додати сюди у свій мод</b>
+    <div class="row"><button data-x="stash">Схованка з припасами</button><button data-x="vehicle">Машина</button></div>
+    <div class="row"><button data-x="zone">Без зомбі навколо</button><button data-x="spawn">Почати гру тут</button></div>`;
+  $('#objectInfo').appendChild(box);
+  box.querySelectorAll('button').forEach(b => b.onclick = () => extraDialog(b.dataset.x, X, Y, 0));
+}
+async function ensureProject() { return S.project.mod_id || await newProject(); }
+async function extraDialog(kind, X, Y, z) {
+  if (!(await ensureProject())) return;
+  const c = await extrasCat();
+  const where = `${X}, ${Y}${z ? ` (рівень ${z})` : ''}`;
+  const kitsHtml = c.kits.map(k => `<label><input type="checkbox" value="${k.id}" ${c.default_kits.includes(k.id) ? 'checked' : ''}>
+    <span>${esc(k.uk)}<small>${k.items.slice(0, 4).map(i => i[0].replace('Base.', '')).join(', ')}${k.items.length > 4 ? '…' : ''}</small></span></label>`).join('');
+  const body = {
+    stash: `<h3>Схованка з припасами</h3><p class="muted">На ${where} з'явиться дерев'яний ящик з вибраним (один раз у кожному новому світі).
+      Генератор і каністри з бензином лягають на підлогу поруч.</p><div class="kits">${kitsHtml}</div>`,
+    vehicle: `<h3>Машина</h3><p class="muted">На ${where} стоятиме машина: повний бак, ключ у бардачку.</p>
+      <select id="exCar">${c.vehicles.map(v => `<option value="${v.script}">${esc(v.uk)}</option>`).join('')}</select>
+      <select id="exDir"><option value="N">Передом на північ (вгору)</option><option value="E">Передом на схід (праворуч)</option>
+      <option value="S" selected>Передом на південь (вниз)</option><option value="W">Передом на захід (ліворуч)</option></select>`,
+    zone: `<h3>Без зомбі навколо</h3><p class="muted">Зомбі, що зайдуть у квадрат навколо ${where}, зникатимуть.</p>
+      <label>Радіус: <b id="exRv">20</b> клітинок</label><input id="exR" type="range" min="${c.zone_r[0]}" max="${c.zone_r[1]}" value="20">`,
+    spawn: `<h3>Почати гру тут</h3><p class="muted">Нова одиночна гра з цим модом почнеться на ${where}, хоч би яке місто ви вибрали.
+      На сервері місце появи задає конфігуратор сервера.</p>`,
+  }[kind];
+  modal(`<div class="dlg">${body}<div class="row" style="margin-top:12px"><button class="primary" id="exOk">Додати</button>
+    <button data-close="1">Скасувати</button></div><div id="exMsg" class="msg"></div></div>`);
+  if ($('#exR')) $('#exR').oninput = e => { $('#exRv').textContent = e.target.value; };
+  $('#exOk').onclick = async () => {
+    const a = {mod_id: S.project.mod_id, kind, x: X, y: Y, z};
+    if (kind === 'stash') a.kits = [...document.querySelectorAll('.kits input:checked')].map(i => i.value);
+    if (kind === 'vehicle') { a.script = $('#exCar').value; a.dir = $('#exDir').value; }
+    if (kind === 'zone') a.r = +$('#exR').value;
+    try {
+      const r = await api('extra_add', a);
+      setProject(r); $('#modal').classList.add('hidden'); tab('project');
+      msg(esc('Додано. ' + (r.check_warnings || []).join(' ')) + '\nЩоб це потрапило в гру, натисніть «Зберегти мод» або «Встановити в гру».',
+        (r.check_warnings || []).length ? 'bad' : 'ok');
+    } catch (e) { $('#exMsg').className = 'msg bad'; $('#exMsg').textContent = e.message; }
+  };
+}
+async function furnishDialog(i) {
+  const c = await extrasCat(), q = S.project.placements[i];
+  const it = S.catalog.find(x => x.name === q.basement) || {title: q.basement};
+  modal(`<div class="dlg"><h3>Облаштувати: ${esc(it.title)}</h3>
+    <p class="muted">Нова гра почнеться всередині бункера, у найбільшій кімнаті першого справжнього поверху. Там же стоятиме ящик з припасами.</p>
+    <div class="kits">${c.kits.map(k => `<label><input type="checkbox" value="${k.id}" ${c.default_kits.includes(k.id) ? 'checked' : ''}><span>${esc(k.uk)}</span></label>`).join('')}</div>
+    <label><input type="checkbox" id="fuSpawn" checked> Починати гру в бункері</label><br>
+    <label>Без зомбі біля входу, радіус: <b id="exRv">20</b> (0 — не треба)</label><input id="exR" type="range" min="0" max="${c.zone_r[1]}" value="20">
+    <div class="row" style="margin-top:12px"><button class="primary" id="exOk">Облаштувати</button><button data-close="1">Скасувати</button></div>
+    <div id="exMsg" class="msg"></div></div>`);
+  $('#exR').oninput = e => { $('#exRv').textContent = e.target.value; };
+  $('#exOk').onclick = async () => {
+    let r = +$('#exR').value; if (r && r < c.zone_r[0]) r = c.zone_r[0];
+    try {
+      const p = await api('bunker_furnish', {mod_id: S.project.mod_id, index: i, zone_r: r, spawn: $('#fuSpawn').checked,
+        kits: [...document.querySelectorAll('.kits input:checked')].map(x => x.value)});
+      setProject(p); $('#modal').classList.add('hidden');
+      const f = p.furnished;
+      msg(esc(`Облаштовано: рівень ${f.z}, кімната «${f.room}».`) + '\n' + p.extras.map(esc).join('\n')
+        + '\nЩоб це потрапило в гру, натисніть «Зберегти мод» або «Встановити в гру».', 'ok');
+    } catch (e) { $('#exMsg').className = 'msg bad'; $('#exMsg').textContent = e.message; }
+  };
+}
+function renderExtras() {
+  const p = S.project, c = S.extrasCat;
+  const kitName = id => c ? (c.kits.find(k => k.id === id) || {uk: id}).uk.toLowerCase() : id;
+  const carName = s => c ? (c.vehicles.find(v => v.script === s) || {uk: s}).uk : s.replace('Base.', '');
+  const lvl = z => z ? ` · рівень ${z}` : '';
+  const rows = [
+    ...(p.stashes || []).map((e, i) => ({k: 'stash', i, x: e.x, y: e.y, col: STASH_COL, t: `Схованка ${i + 1}`, s: `${e.x}, ${e.y}${lvl(e.z)} · ${e.kits.map(kitName).join(', ')}`})),
+    ...(p.vehicles || []).map((e, i) => ({k: 'vehicle', i, x: e.x, y: e.y, col: CAR_COL, t: carName(e.script), s: `${e.x}, ${e.y} · ключ у бардачку, повний бак`})),
+    ...(p.safe_zones || []).map((e, i) => ({k: 'zone', i, x: e.x, y: e.y, col: SAFE_COL, t: `Без зомбі ${i + 1}`, s: `радіус ${e.r} навколо ${e.x}, ${e.y}`})),
+    ...(p.spawn ? [{k: 'spawn', i: 0, x: p.spawn.x, y: p.spawn.y, col: '#fff', t: 'Старт гри', s: `${p.spawn.x}, ${p.spawn.y}${lvl(p.spawn.z)} · лише одиночна гра`}] : []),
+  ];
+  $('#projExtras').innerHTML = rows.length ? `<h4>Припаси, машини, зони <span class="muted">(${rows.length})</span></h4><div class="list">${rows.map(r => `
+    <div class="item" data-k="${r.k}" data-i="${r.i}"><div class="t"><i class="chip" style="background:${r.col}"></i>${esc(r.t)}</div>
+    <div class="s">${esc(r.s)}</div><div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="del">Прибрати</button></div></div>`).join('')}</div>` : '';
+  $$('#projExtras .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async ev => {
+    ev.stopPropagation(); const r = rows.find(x => x.k === el.dataset.k && x.i === +el.dataset.i);
+    if (b.dataset.act === 'go') { if (S.view === '3d') setView('terrain'); goTo(r.x, r.y, Math.max(S.s, 4)); }
+    if (b.dataset.act === 'del') setProject(await api('extra_remove', {mod_id: p.mod_id, kind: r.k, index: r.i}));
+  }));
+  if (!c && rows.length) extrasCat().then(renderExtras);
+}
+function drawExtras() {
+  const p = S.project;
+  const label = (x, y, t, col) => {
+    const [lx, ly] = toScreen(x, y);
+    ctx.font = '600 12px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+    ctx.strokeText(t, lx + 8, ly + 4); ctx.fillStyle = col; ctx.fillText(t, lx + 8, ly + 4);
+  };
+  (p.safe_zones || []).forEach(z => {
+    rectPath(z.x - z.r, z.y - z.r, 2 * z.r + 1, 2 * z.r + 1); ctx.fillStyle = 'rgba(63,191,106,.10)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = SAFE_COL; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]);
+    label(z.x + z.r + 1, z.y - z.r, 'Без зомбі', SAFE_COL);
+  });
+  (p.vehicles || []).forEach(v => {
+    const ns = v.dir === 'N' || v.dir === 'S';
+    rectPath(ns ? v.x - 1 : v.x - 2, ns ? v.y - 2 : v.y - 1, ns ? 3 : 5, ns ? 5 : 3);
+    ctx.fillStyle = 'rgba(95,179,255,.35)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = CAR_COL; ctx.stroke();
+    label(v.x + 3, v.y, 'Машина', CAR_COL);
+  });
+  const dot = (x, y, col, sq) => {
+    const [sx, sy] = toScreen(x + 0.5, y + 0.5), r = Math.max(5, Math.min(10, S.s * 2.5));
+    ctx.beginPath(); if (sq) ctx.rect(sx - r, sy - r, 2 * r, 2 * r); else ctx.arc(sx, sy, r, 0, 7);
+    ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+  };
+  (p.stashes || []).forEach(e => { dot(e.x, e.y, STASH_COL, true); label(e.x + 1, e.y, 'Схованка' + (e.z ? ` (${e.z})` : ''), STASH_COL); });
+  if (p.spawn) { dot(p.spawn.x, p.spawn.y, '#fff'); label(p.spawn.x + 1, p.spawn.y + 1, 'Старт' + (p.spawn.z ? ` (${p.spawn.z})` : ''), '#fff'); }
+}
+
 // ------------------------------------------------------------------ project (file on disk = shared with Claude via MCP)
 const EMPTY = () => ({mod_id: '', name: '', map: 'Muldraugh, KY', placements: [], mtime: 0});
 function setProject(p) { S.project = p || EMPTY(); refreshProject(); }
@@ -1271,7 +1392,8 @@ async function refreshProject() {
   $('#projId').value = p.mod_id || ''; $('#projName').value = p.name || '';
   $('#projId').disabled = true;
   const moved = p.moved || [], gone = p.demolished || [], cut = p.cleared || [];
-  $('#projCount').textContent = p.placements.length + moved.length + gone.length + cut.length;
+  $('#projCount').textContent = p.placements.length + moved.length + gone.length + cut.length
+    + (p.stashes || []).length + (p.vehicles || []).length + (p.safe_zones || []).length + (p.spawn ? 1 : 0);
   S.projChecks = p.placements.length && p.mod_id
     ? (await api('project_checks?mod_id=' + encodeURIComponent(p.mod_id)).catch(() => ({checks: []}))).checks : [];
   $('#projList').innerHTML = p.placements.map((q, i) => {
@@ -1280,8 +1402,9 @@ async function refreshProject() {
     const why = [...(c.problems || []), ...(c.warnings || [])].map(esc).join('<br>');
     return `<div class="item" data-i="${i}"><div class="t"><span class="st ${st}"></span>${i + 1}. ${esc(it.title)}</div>
       <div class="s">сходи на ${q.x}, ${q.y} · ${esc(q.basement)}</div>${why ? `<div class="s">${why}</div>` : ''}
-      <div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="del">Видалити</button></div></div>`;
-  }).join('') || (moved.length || gone.length || cut.length ? '' : '<div class="empty">Порожньо. Відкрийте «Каталог», виберіть бункер і натисніть «Розмістити».</div>');
+      <div class="row" style="margin-top:6px"><button data-act="go">Показати</button><button data-act="del">Видалити</button></div>
+      <button data-act="furnish" style="width:100%;margin-top:6px" title="Старт гри всередині, ящик з припасами, без зомбі біля входу">Облаштувати бункер</button></div>`;
+  }).join('') || (moved.length || gone.length || cut.length || hasExtras(p) ? '' : '<div class="empty">Порожньо. Відкрийте «Каталог», виберіть бункер і натисніть «Розмістити».</div>');
   $('#projMoved').innerHTML = moved.length ? `<h4>Перенесені будинки <span class="muted">(${moved.length})</span></h4><div class="list">${moved.map((m, i) => `
     <div class="item" data-m="${i}"><div class="t"><i class="chip" style="background:${MOVE_COL}"></i>Будинок ${i + 1}: ${esc((S.types[m.type] || {}).label || m.type)}</div>
     <div class="s">${m.floors} пов. · ${m.rooms} кімнат · ${m.bbox[2]}×${m.bbox[3]} · кут ${m.to[0]}, ${m.to[1]} · ${m.source ? 'з мода «' + esc(m.source.mod) + '»' : 'узято з ' + m.src[0] + ', ' + m.src[1]}</div>
@@ -1313,7 +1436,9 @@ async function refreshProject() {
     ev.stopPropagation(); const i = +el.dataset.i, q = p.placements[i];
     if (b.dataset.act === 'go') goTo(q.x + 20, q.y, Math.max(S.s, 2));
     if (b.dataset.act === 'del') setProject(await api('project_remove', {mod_id: p.mod_id, index: i}));
+    if (b.dataset.act === 'furnish') furnishDialog(i);
   }));
+  renderExtras();
   redraw();
 }
 async function loadProjects(select) {
@@ -1353,7 +1478,7 @@ $('#projGame').onclick = async () => {
 };
 $('#projTest').onclick = async () => {
   const pp = S.project, mapEdits = (pp.cleared || []).length + (pp.demolished || []).length + (pp.moved || []).length;
-  if (!pp.mod_id || (!pp.placements.length && !mapEdits))
+  if (!pp.mod_id || (!pp.placements.length && !mapEdits && !hasExtras(pp)))
     return msg('Спершу додайте підвал чи бункер або змініть карту: перевірка в грі ставить гравця туди.', 'bad');
   msg('<span class="spin"></span>Збираю мод і запускаю гру з тимчасовим профілем (2–4 хв). Вікно гри з\'явиться і закриється саме.');
   try {
@@ -1366,13 +1491,16 @@ $('#projTest').onclick = async () => {
       if (s.kind) {
         const txt = {cleared: s.ok ? `Ділянка в грі чиста: дерев довкола гравця (${2 * s.radius + 1}×${2 * s.radius + 1}) немає.` : `У грі на ділянці ще є дерева: ${s.trees}.`,
           demolished: s.ok ? 'Будинку в грі немає: довкола жодної кімнати.' : `На місці знесеного будинку гра ще бачить кімнати: ${esc(s.rooms.join(', '))}.`,
-          moved: s.ok ? `Перенесений будинок у грі на місці: кімнати ${esc(s.rooms.join(', '))}.` : 'На новому місці будинку в грі не видно.'}[s.kind];
+          moved: s.ok ? `Перенесений будинок у грі на місці: кімнати ${esc(s.rooms.join(', '))}.` : 'На новому місці будинку в грі не видно.',
+          extras: (s.extras.lines || []).map(esc).join('\n')}[s.kind];
         msg(txt, s.ok ? 'ok' : 'bad');
         if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="/file?path=${encodeURIComponent(s.screenshot)}">`);
         return;
       }
       msg((s.bunker_found ? `У грі все на місці: кімнати ${esc(s.rooms.join(', '))}.` : 'Під землею біля входу кімнат не знайдено — треба дивитися.') +
-        `\nПідлога по рівнях: ${esc(v.floor_squares_by_level || '?')}`, s.bunker_found ? 'ok' : 'bad');
+        `\nПідлога по рівнях: ${esc(v.floor_squares_by_level || '?')}` +
+        (s.extras && s.extras.lines.length ? '\n' + s.extras.lines.map(esc).join('\n') : ''),
+        s.bunker_found && (!s.extras || s.extras.ok) ? 'ok' : 'bad');
       if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="/file?path=${encodeURIComponent(s.screenshot)}">`);
     };
     poll();
@@ -1432,6 +1560,30 @@ async function ensureSetup() {
   box.classList.add('hidden');
 }
 
+// ------------------------------------------------------------------ first run: how to start; is there a newer version
+function tour() {
+  modal(`<div class="dlg tour"><h3>Як почати: свій бункер за 3 кроки</h3><ol>
+    <li><b>Виберіть бункер.</b> Вкладка «Каталог» → бункер чи підвал → «Розмістити» → клікніть на карті, де будуть сходи вниз.
+      Зелене — можна, жовте — можна з увагою, червоне — не можна.</li>
+    <li><b>Облаштуйте його</b> (за бажанням). Вкладка «Проєкт» → «Облаштувати бункер»: гра почнеться всередині, з ящиком припасів,
+      а біля входу не буде зомбі. Клік на будь-яке місце карти дає ще «Схованку», «Машину», «Без зомбі навколо», «Почати гру тут».</li>
+    <li><b>Покладіть у гру.</b> «Встановити в гру» → у грі «Моди» → увімкніть свій мод → створіть <b>новий</b> світ.</li>
+  </ol><p class="muted">Ще можна переносити й зносити будинки, вирубувати ліс і брати будівлі з чужих модів-карт: клікніть на будинок.
+    Ця підказка — кнопка «?» угорі.</p>
+  <div class="row"><button class="primary" data-close="1">Зрозуміло</button></div></div>`);
+  localStorage.setItem('pzwe_tour', '1');
+}
+$('#helpBtn').onclick = tour;
+async function checkUpdate() {
+  try {
+    const u = await api('update');
+    if (u.newer && u.url) {
+      const a = $('#updateLink'); a.href = u.url; a.textContent = `Вийшла версія ${u.latest}`;
+      a.title = `У вас ${u.current}. Відкриється сторінка завантаження на GitHub.`; a.classList.remove('hidden');
+    }
+  } catch (e) { /* offline */ }
+}
+
 // ------------------------------------------------------------------ start
 (async function init() {
   addEventListener('resize', resize); resize();
@@ -1445,7 +1597,8 @@ async function ensureSetup() {
   goTo(W0 / 2, H0 / 2, Math.min(W / W0, H / H0) * 0.95);
   loop();
   await loadCatalog(); await loadProjects();
-  checkWorkshopUpdates();
+  checkWorkshopUpdates(); checkUpdate();
+  if (!localStorage.getItem('pzwe_tour')) tour();
   const u = new URLSearchParams(location.search);
   if (u.get('mod')) { await openProject(u.get('mod'), !u.get('x')); tab('project'); }
   if (u.get('x')) goTo(+u.get('x'), +u.get('y'), 2);

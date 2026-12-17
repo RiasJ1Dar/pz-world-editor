@@ -25,8 +25,9 @@
 - **Бібліотека Steam Workshop**: топ-20/50/100/200/500 або всі карти Workshop з розмірами, прев'ю й описом. Їх можна позначити галочками й завантажити через SteamCMD (анонімно). Повторно вже скачане не завантажується, а нові версії позначаються «є оновлення».
 - **Конвертер карт B41 → B42**: увесь мод карти переводиться в новий мод з клітинками 256×256 і тими самими координатами.
 - **Перевірка в грі** (необов'язково): тимчасовий світ із модом, гравець біля сходів.
+- **Схованки, машини, зони без зомбі, старт гри**: ящик з припасами (їжа, вода, ліки, зброя, інструменти, генератор), машина з ключем і повним баком, місце без зомбі, нова гра у своєму бункері. «Облаштувати бункер» робить усе одразу.
 - **«Встановити в гру»**: одна кнопка зберігає мод і кладе його в гру (`%USERPROFILE%\Zomboid\mods`), разом з Bunker Lift, якщо бункер глибокий. Стару копію в грі програма зберігає в резерв, а потім показує, що увімкнути в меню «Моди».
-- **88 MCP-інструментів**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+- **92 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
 | Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
@@ -88,6 +89,7 @@ Python **3.11+** (перевірено на 3.14).
 | `PZWE_ZOMBOID_ROOT` — робоча тека | тека встановленого `PzWorldEditor.exe`; з вихідного коду — тека над `apps\`, інакше `%USERPROFILE%\PZWorldEditor` |
 | `PZWE_GAME_DIR` — гра | знаходиться в бібліотеках Steam |
 | `PZWE_TILES` — тайли | `<робоча тека>\tools\PZ_Tiles` (або `TilesDirectory` з `PZTools.ini`) |
+| `PZWE_NO_UPDATE_CHECK=1` | не питати GitHub про нову версію (типово раз на запуск питає й лише показує посилання, нічого не завантажує) |
 | `PZWE_EDITOR_ROOT` — PZ Mapping Tools | `<робоча тека>\tools\PZ_Mapping_Tools` |
 | `PZWE_PLAYER_PROFILE` — профіль гравця (лише читання) | `%USERPROFILE%\Zomboid` |
 | `PZWE_STEAMCMD` — SteamCMD | `<робоча тека>\tools\steamcmd\steamcmd.exe` або `steamcmd` з PATH |
@@ -165,8 +167,9 @@ The game's files are only read. Writes go only to the work folder, and every cha
 - **Steam Workshop library**: top 20/50/100/200/500 or all map mods with size, previews and description; downloads through SteamCMD (anonymous), duplicate protection and update detection.
 - **B41 → B42 map converter**.
 - **In-game check** (optional): a throw-away game profile, your own profile is not touched.
+- **Stashes, cars, zombie-free zones, start point**: a crate of supplies, a car with its key and a full tank, a zone without zombies, a new game that starts in your bunker; «Облаштувати бункер» (furnish) does all at once.
 - **«Встановити в гру» (install into the game)**: saves the mod and copies it into `%USERPROFILE%\Zomboid\mods` (with Bunker Lift for deep bunkers), backing up an older copy, then says what to enable.
-- **88 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+- **92 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
 ### Install (for players)
 
@@ -180,7 +183,7 @@ No admin rights. Default folder: `%USERPROFILE%\PZWorldEditor`.
 
 **From source:** Python 3.11+; clone into `<work>\apps\pz-world-editor`, run `setup.cmd`, then `WorldEditor.cmd` (the window offers the same one-click preparation). Build the exe with `build_exe\build.cmd`.
 
-Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_TILES`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above). MCP: `claude mcp add worlded -s user -- "<folder>\PzWorldEditor.exe" --mcp`.
+Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_TILES`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above); `PZWE_NO_UPDATE_CHECK=1` turns off the once-per-run question to GitHub about a newer version (it only shows a link). MCP: `claude mcp add worlded -s user -- "<folder>\PzWorldEditor.exe" --mcp`.
 
 ### Limits
 

@@ -61,6 +61,17 @@ These changes are a map mod that overrides the changed 256×256 cell. The game s
 - **Demolish**: house card → «Знести будинок» → «Знести». Rooms, roof and basement go, and grass takes their place.
 - **Clear**: click empty ground → «Вирубати ділянку» → two corners (up to 200×200) → trees only, or trees, bushes and undergrowth → «Вирубати».
 
+## Stashes, cars, zombie-free zones, start point
+
+Click any place on the map: the card has «Додати сюди у свій мод» (add here to your mod).
+
+- **Stash** — a wooden crate with the chosen kits (food, water, medicine, weapons, tools, light and fire, bags). «Генератор і бензин» puts a generator and two full petrol cans on the floor next to it.
+- **Car** — a vanilla car of your choice, facing N/E/S/W, full tank, key in the glove box.
+- **No zombies around** — a square of radius 5–100: zombies that walk in disappear.
+- **Start the game here** — a new single-player game with the mod starts here (a server uses its own spawn points).
+
+**Облаштувати бункер** (furnish the bunker; Project tab) does all at once: the start in the biggest room of the first real level (stairwells and elevator shafts are skipped), a stash in that room's corner and a zombie-free zone around the door. Underground the player gets a lit torch. Crates and cars are made once per world, the first time the place is loaded. The in-game check reports the crate and its item count, the car and the start point. All of it is `WorldEdExtras.lua` in the mod.
+
 ## Buildings from other mods
 
 «Каталог» → «З модів»:

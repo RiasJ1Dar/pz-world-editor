@@ -538,6 +538,75 @@ def project_build(mod_id: str) -> dict:
     return placement.save_project(p)
 
 
+# ------------------------------------------------------------------ stashes, cars, safe zones, start point
+
+def extras_catalog() -> dict:
+    from . import extras
+    return extras.catalog()
+
+
+def _extras_done(mod_id: str, p: dict, **more) -> dict:
+    from . import extras
+    p.pop("mtime", None)
+    placement.save_draft(p)
+    out = project_open(mod_id)
+    out["extras"] = extras.summary(out)
+    out.update(more)
+    return out
+
+
+def extra_add(mod_id: str, kind: str, x: int, y: int, z: int = 0, kits: list[str] | None = None,
+              script: str | None = None, dir: str = "S", r: int = 20) -> dict:
+    """Add a stash (kits), a car (script, dir), a zombie-free zone (radius r) or the start point to the project."""
+    from . import extras
+    p = project_open(mod_id)
+    extras.add(p, kind, x, y, z, kits=kits, script=script, dir=dir, r=r)
+    warn = extra_check(kind, x, y, z) if z == 0 and kind in ("stash", "vehicle", "spawn") else []
+    return _extras_done(mod_id, p, check_warnings=warn)
+
+
+def extra_remove(mod_id: str, kind: str, index: int = 0) -> dict:
+    from . import extras
+    p = project_open(mod_id)
+    extras.remove(p, kind, index)
+    return _extras_done(mod_id, p)
+
+
+def bunker_furnish(mod_id: str, index: int, kits: list[str] | None = None, zone_r: int = 20,
+                   spawn: bool = True) -> dict:
+    """«Облаштувати бункер»: start inside placement #index, a stash in its biggest room, no zombies around the door."""
+    from . import extras
+    p = project_open(mod_id)
+    added = extras.furnish(p, int(index), kits=kits, zone_r=zone_r, spawn=spawn)
+    return _extras_done(mod_id, p, furnished=added)
+
+
+def extra_check(kind: str, x: int, y: int, z: int = 0) -> list[str]:
+    """Warnings for a stash, car or start point on the surface: walls, trees, furniture or water in the way."""
+    from . import lotsrc
+    C = lotsrc.CELL
+    sq = [(x, y)] if kind != "vehicle" else [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-2, -1, 0, 1, 2)]
+    cells = {}
+    for (a, b) in sq:
+        k = (a // C, b // C)
+        if k not in cells:
+            cells[k] = placement._cell(k[0], k[1], "Muldraugh, KY")
+    bad, water = set(), False
+    for (a, b) in sq:
+        for t in placement._square_tiles(cells, a, b, z):
+            if t.startswith("blends_natural_02"):
+                water = True
+            elif not t.startswith(placement._FREE_PREFIXES + ("floors_",)):
+                bad.add(t)
+    out = []
+    if water:
+        out.append("Тут вода.")
+    if bad:
+        what = "машини (3×5 клітинок)" if kind == "vehicle" else "цієї клітинки"
+        out.append(f"На місці {what} стоїть: {', '.join(sorted(bad)[:3])}. Виберіть вільніше місце.")
+    return out
+
+
 # ------------------------------------------------------------------ into the player's game
 
 def _copy_into_game(src: Path, name: str) -> dict:
@@ -590,6 +659,10 @@ def install_to_game(mod_id: str) -> dict:
         steps.append(f"Для ліфта в бункері підпишіться в Steam Workshop на Bunker Lift ({basements.LIFT_WORKSHOP_ID}).")
     if maps:
         steps.append(f"Під час створення світу виберіть карту «{maps[0]}» над «Muldraugh, KY» (перенесені й знесені будинки).")
+    from . import extras
+    proj = project_open(mod_id)
+    if extras.has_any(proj):
+        steps.append("Що ще є в моді: " + "; ".join(extras.summary(proj)) + ".")
     steps.append("Створіть новий світ: у вже почату гру підвали й зміни карти не потраплять.")
     return {"installed": done, "name": name, "lift": lift, "maps": maps, "steps": steps}
 
@@ -609,23 +682,41 @@ def test_start(mod_id: str) -> dict:
 
     def run():
         try:
+            ex_sq = [[e["x"], e["y"], e.get("z", 0)] for e in p.get("stashes", []) + p.get("vehicles", [])]
             if not p.get("placements"):
+                if p.get("spawn") or ex_sq:
+                    return run_extras(ex_sq)
                 return run_map_edit()
             q = p["placements"][0]
             f = placement.footprint(q["basement"], q["x"], q["y"])
             sx, sy = q["x"], q["y"]
-            r = preview.game_preview(sx + (1 if f["stairDir"] == "N" else -2), sy - (2 if f["stairDir"] == "N" else 0),
-                                     0, [built["mod"]], radius=16, levels=list(range(-f["levels"], 1)),
-                                     squares=[[sx, sy, 0], [sx, sy, -1]], timeout=420)
+            at = (sx + (1 if f["stairDir"] == "N" else -2), sy - (2 if f["stairDir"] == "N" else 0), 0)
+            if p.get("spawn"):  # the mod moves the player there anyway
+                at = (p["spawn"]["x"], p["spawn"]["y"], p["spawn"]["z"])
+            r = preview.game_preview(*at, [built["mod"]], radius=16, levels=list(range(-f["levels"], 1)),
+                                     squares=[[sx, sy, 0], [sx, sy, -1]] + ex_sq, timeout=420)
             vals = (r.get("result") or {}).get("values", {})
             rooms = [t for t in str(vals.get("rooms_nearby", "")).split() if "@-" in t]
             _tests[tid] = {"state": "done", "mod_id": mod_id, "bunker_found": bool(rooms), "rooms": rooms,
                            "result": vals, "screenshot": r.get("screenshot"), "exit_code": r.get("exit_code"),
-                           "profile": r.get("profile")}
+                           "profile": r.get("profile"), "extras": _extras_result(p, vals)}
             if r.get("exit_code"):
                 _tests[tid]["output"] = r.get("output", [])
         except Exception as e:  # noqa: BLE001
             _tests[tid] = {"state": "error", "mod_id": mod_id, "error": str(e)}
+    def run_extras(ex_sq):
+        """Only stashes, cars or a start point: stand at the start point or the first of them."""
+        sp = p.get("spawn") or dict(zip("xyz", ex_sq[0]))
+        r = preview.game_preview(sp["x"], sp["y"], sp["z"], [built["mod"]], radius=8,
+                                 levels=sorted({sp["z"], 0}), squares=ex_sq, timeout=420)
+        vals = (r.get("result") or {}).get("values", {})
+        ex = _extras_result(p, vals)
+        _tests[tid] = {"state": "done", "mod_id": mod_id, "kind": "extras", "ok": ex["ok"], "extras": ex,
+                       "result": vals, "screenshot": r.get("screenshot"), "exit_code": r.get("exit_code"),
+                       "profile": r.get("profile")}
+        if r.get("exit_code"):
+            _tests[tid]["output"] = r.get("output", [])
+
     def run_map_edit():
         """A project with map edits only: stand in the first cleared area, demolished or moved house."""
         if p.get("cleared"):
@@ -652,6 +743,40 @@ def test_start(mod_id: str) -> dict:
 
     threading.Thread(target=run, daemon=True).start()
     return {"id": tid, "mod": built["mod"]}
+
+
+def _extras_result(p: dict, vals: dict) -> dict:
+    """What the in-game check found of the project's stashes, cars and start point (in plain words too)."""
+    lines, ok = [], True
+    for e in p.get("stashes", []):
+        k = f"{e['x']},{e['y']},{e['z']}"
+        n = vals.get(f"items {k}")
+        if n is None and vals.get(f"sq {k}") in (None, "nil"):
+            lines.append(f"Схованку на {e['x']},{e['y']} не перевірено. Це місце далеко від гравця: гра його ще не "
+                         "завантажила, тож ящик з'явиться, коли гравець підійде.")
+        elif n is None:
+            ok = False
+            lines.append(f"Схованки на {e['x']},{e['y']} не видно.")
+        else:
+            lines.append(f"Схованка на {e['x']},{e['y']}: ящик, предметів у ньому {n}.")
+    far = " Це місце далеко від гравця: гра його ще не завантажила, тож воно з'явиться, коли гравець підійде."
+    for e in p.get("vehicles", []):
+        k = f"{e['x']},{e['y']},0"
+        v = vals.get(f"vehicle {k}")
+        if v:
+            lines.append(f"Машина на {e['x']},{e['y']}: {v}.")
+        elif vals.get(f"sq {k}") in (None, "nil"):
+            lines.append(f"Машину на {e['x']},{e['y']} не перевірено." + far)
+        else:
+            ok = False
+            lines.append(f"Машини на {e['x']},{e['y']} не видно.")
+    if p.get("spawn"):
+        s = p["spawn"]
+        at = [int(t) for t in str(vals.get("player", "0,0,0")).split(",")]
+        good = abs(at[0] - s["x"]) <= 1 and abs(at[1] - s["y"]) <= 1 and at[2] == s["z"]
+        ok = ok and good
+        lines.append("Гравець почав гру в точці старту." if good else f"Гравець з'явився на {vals.get('player')}, а не в точці старту.")
+    return {"ok": ok, "lines": lines}
 
 
 def test_status(id: str) -> dict:  # noqa: A002
@@ -851,6 +976,31 @@ def register(mcp) -> None:
     def _build(mod_id: str) -> dict:
         """Write the mod files from the project (mod.info, Basements.lua); the old folder is backed up."""
         return project_build(mod_id)
+
+    @mcp.tool(name="editor_extras_catalog")
+    def _extras_catalog() -> dict:
+        """Stash kits (food, water, medical, weapons, tools, light, bags, generator) and cars for editor_extra_add."""
+        return extras_catalog()
+
+    @mcp.tool(name="editor_extra_add")
+    def _extra_add(mod_id: str, kind: str, x: int, y: int, z: int = 0, kits: list[str] | None = None,
+                   script: str | None = None, dir: str = "S", r: int = 20) -> dict:
+        """Add to a project: kind=stash (a crate with kits, made once per save), vehicle (script, dir N/E/S/W,
+        key in the glove box, full tank), zone (no zombies within r squares of x,y) or spawn (new single-player
+        games start at x,y,z). Saved with editor_build_mod."""
+        return extra_add(mod_id, kind, x, y, z, kits, script, dir, r)
+
+    @mcp.tool(name="editor_extra_remove")
+    def _extra_remove(mod_id: str, kind: str, index: int = 0) -> dict:
+        """Remove stash/vehicle/zone #index or the spawn point from a project."""
+        return extra_remove(mod_id, kind, index)
+
+    @mcp.tool(name="editor_bunker_furnish")
+    def _bunker_furnish(mod_id: str, index: int, kits: list[str] | None = None, zone_r: int = 20,
+                        spawn: bool = True) -> dict:
+        """Set up placement #index as a survivor bunker: start inside, a stash in its biggest room, a zombie-free
+        zone of zone_r squares around the entrance (0 = none)."""
+        return bunker_furnish(mod_id, index, kits, zone_r, spawn)
 
     @mcp.tool(name="editor_install_to_game")
     def _install_to_game(mod_id: str) -> dict:

@@ -17,6 +17,8 @@
   <select id="towns" title="Перейти до міста"><option value="">Місто…</option></select>
   <form id="goto"><input id="gotoXY" placeholder="x, y" title="Перейти до координат"><button>Перейти</button></form>
   <div id="coords">—</div>
+  <a id="updateLink" class="hidden" target="_blank" rel="noopener"></a>
+  <button id="helpBtn" title="Як почати">?</button>
 </header>
 
 <main>
@@ -69,6 +71,7 @@
       <label>Назва для гри<input id="projName"></label>
       <div id="projList" class="list"></div>
       <div id="projMoved"></div>
+      <div id="projExtras"></div>
       <div class="row">
         <button id="projSave" class="primary">Зберегти мод</button>
         <button id="projTest">Перевірити в грі</button>

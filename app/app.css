@@ -116,3 +116,6 @@ button.info:hover,button.info.on{color:#fff;border-color:var(--accent);backgroun
 #setupLog{max-height:140px;overflow:auto;background:var(--bg);padding:8px;border-radius:6px;font-size:12px;color:var(--muted);white-space:pre-wrap}
 #setupLog:empty{display:none}#setup .row{display:flex;justify-content:flex-end;margin-top:12px}
 #tab-project .row{flex-wrap:wrap}#projGame{flex-basis:100%;background:#2e7d4f;border-color:#2e7d4f;color:#fff}#projGame:hover{background:#38965f}
+.addhere{margin-top:12px;padding-top:10px;border-top:1px solid #ffffff14}.addhere .row{margin-top:6px}.kits{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin:10px 0}.kits label{display:flex;gap:6px;align-items:flex-start}.kits small{display:block;color:#8a93a3;font-size:11px}.dlg{width:min(460px,90vw)}.dlg select,.dlg input[type=range]{width:100%;margin:6px 0}
+#helpBtn{width:30px;height:30px;border-radius:50%;padding:0;font-weight:700}#updateLink{background:#2e7d4f;color:#fff;padding:5px 10px;border-radius:6px;text-decoration:none;white-space:nowrap;font-size:13px}.tour ol{margin:8px 0 0 18px;padding:0}.tour li{margin:0 0 10px}.tour li b{color:#fff}
+.kits input,.dlg input[type=checkbox]{width:auto;flex:none;margin:3px 0 0}.kits label{flex-direction:row}

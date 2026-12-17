@@ -382,13 +382,17 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     if not re.match(r"^[A-Za-z0-9_\-]+$", mod_id):
         raise ValueError("Назва мода: лише латинські літери, цифри, _ і -")
     root = check_writable(mods_dir / mod_id)
-    if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared")):  # only map edits
+    from . import extras
+    if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared") or extras.has_any(p)):
+        # only map edits and/or extras (stashes, cars, zones, start point)
         info = root / "42" / "mod.info"
         info.parent.mkdir(parents=True, exist_ok=True)
         info.write_text(f"name={p.get('name') or mod_id}\nid={mod_id}\ndescription=Map edits by World Editor"
                         f" (new saves only).\nversionMin=42.0\nmodversion=0.1.0\n", encoding="utf-8")
         (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
-        return {"mod": str(root), "files": [str(info)], "warnings": [], "project_file": str(root / PROJECT_FILE)}
+        ex = extras.write(root, mod_id, p)
+        return {"mod": str(root), "files": [str(info)] + ([ex] if ex else []), "warnings": [],
+                "project_file": str(root / PROJECT_FILE)}
     if not p.get("placements"):
         raise ValueError("У проєкті немає жодного розміщення")
     placements = [{"x": q["x"], "y": q["y"], "z": q.get("z", 0), "stairDir": definition(q["basement"])["stairDir"],
@@ -397,6 +401,9 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     r = basements.write_mod(str(mods_dir), mod_id, placements, name=p.get("name") or mod_id,
                             map_id=p.get("map", "Muldraugh, KY"), overwrite=root.exists())
     (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    ex = extras.write(root, mod_id, p)
+    if ex:
+        r["files"].append(ex)
     r["project_file"] = str(root / PROJECT_FILE)
     return r
 
