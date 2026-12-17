@@ -106,3 +106,12 @@ button.info:hover,button.info.on{color:#fff;border-color:var(--accent);backgroun
 #catKind{margin-bottom:8px}
 #catKind button{flex:1}
 #check label{display:inline-flex;flex-direction:row;align-items:center;gap:0;margin-right:12px;cursor:pointer;font-size:13px}
+
+#setup{position:fixed;inset:0;background:#0b0c0fe6;z-index:100;display:flex;align-items:center;justify-content:center}
+#setup .box{width:min(640px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 24px}
+#setup h2{margin:0 0 8px;font-size:18px}
+#setup ul{list-style:none;padding:0;margin:12px 0}#setup li{padding:4px 0}
+#setup li b{display:inline-block;width:22px}#setup li.ok b{color:var(--ok)}#setup li.no b{color:var(--warn)}
+#setup li small{color:var(--muted);margin-left:6px;word-break:break-all}
+#setupLog{max-height:140px;overflow:auto;background:var(--bg);padding:8px;border-radius:6px;font-size:12px;color:var(--muted);white-space:pre-wrap}
+#setupLog:empty{display:none}#setup .row{display:flex;justify-content:flex-end;margin-top:12px}

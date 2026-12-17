@@ -636,9 +636,10 @@ def app_open(mod_id: str | None = None, x: int | None = None, y: int | None = No
     if app_running():
         return {"running": True, "url": url, "note": "Вікно вже відкрите."}
     flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    from .config import FROZEN
     pyw = Path(sys.executable).with_name("pythonw.exe")
-    subprocess.Popen([str(pyw if pyw.exists() else sys.executable), "-I", str(ROOT / "worldeditor.py"),
-                      *(["--open", q] if q else [])],
+    launch = [sys.executable] if FROZEN else [str(pyw if pyw.exists() else sys.executable), "-I", str(ROOT / "worldeditor.py")]
+    subprocess.Popen([*launch, *(["--open", q] if q else [])],
                      cwd=str(ROOT), creationflags=flags, close_fds=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(40):

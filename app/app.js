@@ -1384,9 +1384,40 @@ async function syncLoop() {
   setTimeout(syncLoop, 1500);
 }
 
+// ------------------------------------------------------------------ first run: game, PZ Mapping Tools, tiles
+const SETUP_NAMES = {game: 'Project Zomboid', tools: 'PZ Mapping Tools', tiles: 'Тайли (з файлів гри)', ini: 'Налаштування PZTools.ini'};
+async function ensureSetup() {
+  let st;
+  try { st = await api('setup'); } catch (e) { return; }
+  if (st.ready) return;
+  const box = $('#setup'); box.classList.remove('hidden');
+  const draw = st => {
+    $('#setupWork').textContent = st.work;
+    $('#setupList').innerHTML = Object.entries(st.checks).map(([k, c]) =>
+      `<li class="${c.ok ? 'ok' : 'no'}"><b>${c.ok ? '✓' : '…'}</b>${esc(SETUP_NAMES[k] || k)}<small>${esc(c.path)}</small></li>`).join('');
+    $('#setupStep').innerHTML = st.error ? `<span style="color:var(--bad)">${esc(st.error)}</span>` :
+      st.running ? `${esc(st.step)} ${esc(st.progress)}` : '';
+    $('#setupLog').textContent = (st.log || []).join('\n');
+    $('#setupGo').disabled = !!st.running || !st.checks.game.ok;
+    if (!st.checks.game.ok) $('#setupStep').innerHTML = '<span style="color:var(--bad)">Гру не знайдено в бібліотеках Steam. Задайте змінну середовища PZWE_GAME_DIR і перезапустіть.</span>';
+  };
+  draw(st);
+  await new Promise(done => {
+    const poll = async () => {
+      try { st = await api('setup'); draw(st); } catch (e) { /* busy */ }
+      if (st.ready && !st.running) return done();
+      setTimeout(poll, st.running ? 700 : 2000);
+    };
+    $('#setupGo').onclick = async () => { $('#setupGo').disabled = true; try { draw(await api('setup_start', {})); } catch (e) { $('#setupStep').textContent = e.message; } };
+    poll();
+  });
+  box.classList.add('hidden');
+}
+
 // ------------------------------------------------------------------ start
 (async function init() {
   addEventListener('resize', resize); resize();
+  await ensureSetup();
   S.info = await api('info'); S.types = S.info.types;
   $('#legend').innerHTML = Object.entries(S.types).map(([k, t]) => `<div><i style="background:${t.color}"></i>${esc(t.label)}</div>`).join('');
   const t = await api('towns');

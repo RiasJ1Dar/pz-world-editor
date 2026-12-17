@@ -25,8 +25,9 @@ from . import worldvec
 from .config import RUNS_DIR
 from .modimport import IMPORTS
 
-HERE = Path(__file__).resolve().parent.parent
-STATIC = HERE / "app"
+from .config import RES
+
+STATIC = RES / "app"
 EDGE = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
 
 _i = int
@@ -34,6 +35,7 @@ _EMPTY_PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806
                            "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
 GET = {  # name -> (function, {param: type})
     "ping": (lambda: {"ok": True}, {}),
+    "setup": (lambda: __import__("pzwe.firstrun", fromlist=["status"]).status(), {}),
     "info": (E.info, {}),
     "towns": (lambda: {"towns": E.towns()}, {}),
     "buildings": (lambda: {"buildings": [{"t": b["t"], "p": b["p"]} for b in worldvec.vec().buildings]}, {}),
@@ -55,6 +57,7 @@ GET = {  # name -> (function, {param: type})
              {"basement": str, "limit": _i}),
 }
 POST = {
+    "setup_start": lambda: __import__("pzwe.firstrun", fromlist=["start"]).start(),
     "check": E.check, "find_spots": E.find_spots, "project_new": E.project_new, "project_set": E.project_set,
     "project_add": E.project_add, "project_move": E.project_move, "project_remove": E.project_remove,
     "build": E.project_build, "test": E.test_start, "closeup": E.closeup, "view": E.view,
@@ -152,8 +155,16 @@ def main(argv=None):
     ap.add_argument("--no-window", action="store_true")
     ap.add_argument("--open", default="", help="query for the page: mod=..&x=..&y=..")
     a = ap.parse_args(argv)
-    srv = serve(a.port)
     url = f"http://127.0.0.1:{a.port}/" + (f"?{a.open}" if a.open else "")
+    if E.app_running(a.port) and not a.no_window:  # already running: just open one more window on it
+        if EDGE.exists():
+            subprocess.run([str(EDGE), f"--app={url}", f"--user-data-dir={RUNS_DIR / '_worlded-app-window'}",
+                            "--window-size=1500,950", "--no-first-run", "--no-default-browser-check"])
+        else:
+            import webbrowser
+            webbrowser.open(url)
+        return 0
+    srv = serve(a.port)
     print("Редактор світу:", url, flush=True)
     if a.no_window or not EDGE.exists():
         if not a.no_window:

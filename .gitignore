@@ -15,3 +15,7 @@ spzm_tools_cache.json
 process_whitelist.json
 UnrealEngineMCP_IPC/
 .archify/
+
+# exe build output
+dist/
+build_exe/work/

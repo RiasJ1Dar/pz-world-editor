@@ -32,7 +32,6 @@ from pathlib import Path
 
 from .config import RUNS_DIR, ZOMBOID_ROOT
 
-PZMOD_DIR = ZOMBOID_ROOT / "tools" / "pzmod"
 
 SESSION_LUA = r"""
 local X, Y, Z = %(x)d, %(y)d, %(z)d
@@ -210,10 +209,8 @@ _lock = threading.Lock()
 
 
 def _pz():
-    if str(PZMOD_DIR) not in sys.path:
-        sys.path.insert(0, str(PZMOD_DIR))
-    import run as pzrun  # tools\pzmod\run.py: profile, launch command, window helpers (used as is)
-    return pzrun
+    from . import gamerun  # the built-in copy of pzmod's launcher: profile, launch command, window helpers
+    return gamerun
 
 
 def _storage(profile: Path) -> list[Path]:
@@ -377,7 +374,6 @@ def stop(sid: str) -> dict:
         _pz().stop(s["proc"])
         s["log"].close()
     elif _alive(s):  # started by another process: close its window like pzmod does
-        subprocess.run(["pwsh", "-NoProfile", "-Command", f"(Get-Process -Id {int(s['pid'])}).CloseMainWindow()"],
-                       capture_output=True, timeout=10)
+        _pz().close_window(int(s["pid"]))
     s["state"] = "stopped"
     return info(sid)

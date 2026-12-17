@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Редактор світу — Project Zomboid</title>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/favicon.ico">
 </head>
 <body>
 <header id="top">
@@ -84,5 +85,14 @@
 <div id="modal" class="hidden"><div class="box"><button class="close">×</button><div class="body"></div></div></div>
 
 <script src="/static/app.js"></script>
+<div id="setup" class="hidden"><div class="box">
+  <h2>Перший запуск: підготовка</h2>
+  <p class="muted">Редактор сам знайде гру, завантажить PZ Mapping Tools з їхнього GitHub і збере тайли з файлів гри.
+  Це один раз, 2–5 хвилин. Робоча тека: <b id="setupWork"></b></p>
+  <ul id="setupList"></ul>
+  <div id="setupStep" class="muted"></div>
+  <pre id="setupLog"></pre>
+  <div class="row"><button class="primary" id="setupGo">Підготувати</button></div>
+</div></div>
 </body>
 </html>

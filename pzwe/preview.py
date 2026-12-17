@@ -16,7 +16,6 @@ from pathlib import Path
 
 from .config import RUNS_DIR, ZOMBOID_ROOT
 
-PZMOD = ZOMBOID_ROOT / "tools" / "pzmod" / "pzmod.cmd"
 
 PROBE = r"""
 local X, Y, Z = %(x)d, %(y)d, %(z)d
@@ -87,8 +86,6 @@ def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radi
                  hour: int = 12, hide_ui: bool = True) -> dict:
     """levels: z levels scanned for rooms/floors (default z-1..z+1); squares: [[x,y,z],...] whose tiles are listed."""
     """Start the game in a throw-away profile at x,y,z with the given mod folders and report."""
-    if not PZMOD.exists():
-        raise FileNotFoundError(f"pzmod not found: {PZMOD}")
     from .basements import with_lift_mod
     mods = with_lift_mod([str(Path(m)) for m in (mods or [])])
     for m in mods:
@@ -108,25 +105,15 @@ def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radi
         empty = work / "no-mods"
         empty.mkdir(exist_ok=True)
         mods = [str(empty)]
-    cmd = ["cmd", "/c", str(PZMOD), "run", *mods, "--world", "--probe", str(probe),
-           "--tag", "worlded-preview", "--timeout", str(timeout), "--lang", lang]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout + 240, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    profiles = sorted((p for p in RUNS_DIR.glob("worlded-preview-*") if p.is_dir() and p.stat().st_mtime >= started - 5),
-                      key=lambda p: p.stat().st_mtime)
-    out = {"exit_code": proc.returncode, "x": x, "y": y, "z": z, "mods": mods,
-           "output": [l for l in (proc.stdout + proc.stderr).splitlines() if l.strip()][-25:]}
-    if profiles:
-        prof = profiles[-1]
-        out["profile"] = str(prof)
-        rj = prof / "RESULT.json"
-        if rj.exists():
-            try:
-                out["result"] = json.loads(rj.read_text(encoding="utf-8"))
-            except ValueError:
-                out["result_raw"] = rj.read_text(encoding="utf-8", errors="replace")[:4000]
-        shot = prof / "shot.png"
-        out["screenshot"] = str(shot) if shot.exists() else None
+    from . import gamerun  # built-in copy of `pzmod run --world`
+    try:
+        res = gamerun.run(mods, probe=str(probe), timeout=timeout, shot="shot.png", lang=lang, tag="worlded-preview",
+                          world=True)
+    except Exception as ex:  # no game, launch failed
+        return {"exit_code": 2, "x": x, "y": y, "z": z, "mods": mods, "output": [f"{type(ex).__name__}: {ex}"]}
+    out = {"exit_code": 0 if res.get("ok") else 1, "x": x, "y": y, "z": z, "mods": mods,
+           "output": [res.get("status", "?")] + res.get("console", [])[-20:],
+           "profile": res.get("profile"), "result": res, "screenshot": res.get("shot")}
     return out
 
 

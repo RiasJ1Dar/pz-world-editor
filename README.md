@@ -46,38 +46,37 @@
 
 Інтерактивна версія схеми з поясненнями й посиланнями на код — [docs/architecture.html](docs/architecture.html) (завантажте файл і відкрийте в браузері).
 
-### Що потрібно
+### Встановлення (для гравця)
 
-| Що | Навіщо | Де взяти |
-|---|---|---|
-| Windows 10/11 | — | — |
-| Project Zomboid **Build 42** (перевірено на 42.23) | карта, тайли, лоти, каталог підвалів | Steam |
-| Python **3.11+** (перевірено на 3.14) | сама програма | [python.org](https://www.python.org/downloads/) |
-| **PZ Mapping Tools** (Unjammer, реліз 43.00B261205) | читання й компіляція лотів: перевірки місця, перенесення будинків, конвертер | [GitHub](https://github.com/Unjammer/PZ_Mapping_Tools/releases) |
-| Microsoft Edge | вікно програми (без Edge відкриється звичайний браузер) | є у Windows |
-| SteamCMD (необов'язково) | лише для бібліотеки Workshop | [Valve](https://developer.valvesoftware.com/wiki/SteamCMD) |
+Потрібні лише Windows 10/11 і Project Zomboid **Build 42** зі Steam (перевірено на 42.23). Розбиратися в модингу не треба.
 
-### Встановлення
+1. Завантажте **`PzWorldEditor.exe`** з [Releases](https://github.com/RiasJ1Dar/pz-world-editor/releases/latest).
+2. Запустіть його й натисніть **«Встановити»**. Більше нічого вибирати не треба (теку встановлення можна змінити, якщо хочете). Програма сама:
+   - знаходить гру в бібліотеках Steam;
+   - завантажує PZ Mapping Tools з їхнього [GitHub](https://github.com/Unjammer/PZ_Mapping_Tools/releases) (≈37 МБ);
+   - збирає тайли з файлів вашої гри (≈550 МБ, 1–4 хв);
+   - створює ярлики на робочому столі й у меню «Пуск»;
+   - відкриває редактор.
+3. Далі запускайте **«Редактор світу»** ярликом. Встановлення й видалення — ярлик «Встановлення й видалення» в меню «Пуск». Під час видалення ваші моди (`mods`) і проєкти лишаються.
 
-1. Створіть робочу теку, наприклад `D:\PZWork`. Програма пише лише в її підтеки `mods`, `projects` і `temp`.
-2. Склонуйте репозиторій у `D:\PZWork\apps\pz-world-editor` (тоді `D:\PZWork` стане робочою текою сама):
+Права адміністратора не потрібні. Типова тека — `%USERPROFILE%\PZWorldEditor`, у ній лежать `mods`, `projects`, `tools`, `temp`.
+
+| Додатково | Навіщо |
+|---|---|
+| Microsoft Edge (є у Windows) | вікно програми (без Edge відкриється звичайний браузер) |
+| [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) (необов'язково) | лише для бібліотеки Workshop |
+
+### З вихідного коду (для розробників)
+
+Python **3.11+** (перевірено на 3.14).
+
+1. Склонуйте репозиторій у `<тека>\apps\pz-world-editor`, тоді `<тека>` стане робочою текою:
    ```powershell
    git clone https://github.com/RiasJ1Dar/pz-world-editor.git D:\PZWork\apps\pz-world-editor
    ```
-3. Розпакуйте PZ Mapping Tools у `D:\PZWork\tools\PZ_Mapping_Tools` (там має бути `bin\PZWorldEd.exe`).
-4. Запустіть `setup.cmd`: він створить `.venv` і поставить пакети з `requirements.txt`.
-5. Зберіть аркуші тайлів з текстур гри (≈550 МБ, кілька хвилин; потрібні для малюнків і для редакторів набору):
-   ```powershell
-   cd D:\PZWork\apps\pz-world-editor
-   .venv\Scripts\python.exe -X utf8 -m pzwe.tilesheets D:\PZWork\tools\PZ_Tiles
-   ```
-   Потім у `D:\PZWork\tools\PZ_Mapping_Tools\settings\PZTools.ini`, розділ `[Paths]`, мають бути рядки:
-   ```ini
-   [Paths]
-   ProjectZomboidDirectory=C:/Program Files (x86)/Steam/steamapps/common/ProjectZomboid
-   TilesDirectory=D:/PZWork/tools/PZ_Tiles
-   ```
-6. Запустіть `WorldEditor.cmd`. Відкриється вікно з картою.
+2. Запустіть `setup.cmd`: він створить `.venv` і поставить пакети з `requirements.txt`.
+3. Запустіть `WorldEditor.cmd`. Якщо PZ Mapping Tools і тайлів ще немає, вікно запропонує «Підготувати» й зробить те саме, що інсталятор. З консолі це `.venv\Scripts\python.exe -X utf8 PzWorldEditor.py --setup`.
+4. Зібрати `PzWorldEditor.exe` (PyInstaller): `build_exe\build.cmd`, результат буде в `dist\`.
 
 #### Налаштування
 
@@ -85,8 +84,9 @@
 
 | Змінна | Типово |
 |---|---|
-| `PZWE_ZOMBOID_ROOT` — робоча тека | тека над `apps\`, якщо програма лежить у `<тека>\apps\…`, інакше `%USERPROFILE%\PZWorldEditor` |
-| `PZWE_GAME_DIR` — гра | `C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid` |
+| `PZWE_ZOMBOID_ROOT` — робоча тека | тека встановленого `PzWorldEditor.exe`; з вихідного коду — тека над `apps\`, інакше `%USERPROFILE%\PZWorldEditor` |
+| `PZWE_GAME_DIR` — гра | знаходиться в бібліотеках Steam |
+| `PZWE_TILES` — тайли | `<робоча тека>\tools\PZ_Tiles` (або `TilesDirectory` з `PZTools.ini`) |
 | `PZWE_EDITOR_ROOT` — PZ Mapping Tools | `<робоча тека>\tools\PZ_Mapping_Tools` |
 | `PZWE_PLAYER_PROFILE` — профіль гравця (лише читання) | `%USERPROFILE%\Zomboid` |
 | `PZWE_STEAMCMD` — SteamCMD | `<робоча тека>\tools\steamcmd\steamcmd.exe` або `steamcmd` з PATH |
@@ -95,21 +95,22 @@
 
 #### MCP для Claude
 
-Claude Code:
+Claude Code (встановлений exe):
 ```powershell
-claude mcp add worlded -- D:\PZWork\apps\pz-world-editor\.venv\Scripts\python.exe -I D:\PZWork\apps\pz-world-editor\server.py
+claude mcp add worlded -s user -- "%USERPROFILE%\PZWorldEditor\PzWorldEditor.exe" --mcp
 ```
 Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 ```json
 {
   "mcpServers": {
     "worlded": {
-      "command": "D:\\PZWork\\apps\\pz-world-editor\\.venv\\Scripts\\python.exe",
-      "args": ["-I", "D:\\PZWork\\apps\\pz-world-editor\\server.py"]
+      "command": "C:\\Users\\<ви>\\PZWorldEditor\\PzWorldEditor.exe",
+      "args": ["--mcp"]
     }
   }
 }
 ```
+З вихідного коду замість exe: `.venv\Scripts\python.exe -I <тека>\server.py`.
 Почніть з `worlded_status`. Повний перелік інструментів і технічні подробиці — у [docs/NOTES.md](docs/NOTES.md).
 
 ### Безпека
@@ -124,7 +125,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 - **Перенесені й знесені будинки видно там, де гравець ще не був**, бо це мод карти, який перекриває клітинку.
 - **Конвертер B41 → B42 перевірено на компіляції й малюнках, у грі — ще ні.** Lua-код старих модів він не переписує.
 - **Будівлі з власних тайлів чужого мода поки не ставляться.**
-- **Кнопка «Перевірити в грі»** використовує окремий інструмент автора `pzmod`, якого в цьому репозиторії немає. Без нього кнопка повідомить, що інструмент не знайдено. Все інше працює.
+- **«Перевірити в грі»** запускає гру з тимчасовим профілем у `temp\runs`, без Steam-оверлею. Ваш профіль `%USERPROFILE%\Zomboid` не змінюється.
 - Неофіційний інструмент, не пов'язаний з The Indie Stone.
 
 ### Перевірка
@@ -137,7 +138,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ### Ліцензія
 
-[MIT](LICENSE). Гра Project Zomboid і її файли належать The Indie Stone. PZ Mapping Tools, SteamCMD і Edge — окремі програми зі своїми ліцензіями, у репозиторій вони не входять.
+[MIT](LICENSE). Гра Project Zomboid і її файли належать The Indie Stone. PZ Mapping Tools (GPL-2.0, Unjammer), SteamCMD і Edge — окремі програми зі своїми ліцензіями. Ні в репозиторій, ні в `PzWorldEditor.exe` вони не входять: PZ Mapping Tools інсталятор завантажує з їхнього офіційного випуску на GitHub.
 
 ---
 
@@ -162,20 +163,22 @@ The game's files are only read. Writes go only to the work folder, and every cha
 - **Buildings from other map mods** (folder or `.zip`, B41 or B42 lots).
 - **Steam Workshop library**: top 20/50/100/200/500 or all map mods with size, previews and description; downloads through SteamCMD (anonymous), duplicate protection and update detection.
 - **B41 → B42 map converter**.
-- **In-game check** (optional, needs the author's separate `pzmod` tool, not included).
+- **In-game check** (optional): a throw-away game profile, your own profile is not touched.
 - **87 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
-### Requirements and setup
+### Install (for players)
 
-Windows 10/11, Project Zomboid Build 42 (tested on 42.23), Python 3.11+, [PZ Mapping Tools](https://github.com/Unjammer/PZ_Mapping_Tools/releases) by Unjammer (43.00B261205) in `<work>\tools\PZ_Mapping_Tools`, Microsoft Edge; SteamCMD only for the Workshop library.
+You need only Windows 10/11 and Project Zomboid **Build 42** from Steam (tested on 42.23). No modding knowledge needed.
 
-1. Clone into `<work>\apps\pz-world-editor` (then `<work>` is the work folder).
-2. Unpack PZ Mapping Tools into `<work>\tools\PZ_Mapping_Tools`.
-3. Run `setup.cmd`.
-4. Build the tile sheets from the game's texture packs (about 550 MB): `.venv\Scripts\python.exe -X utf8 -m pzwe.tilesheets <work>\tools\PZ_Tiles`, and set `TilesDirectory=<work>/tools/PZ_Tiles` and `ProjectZomboidDirectory=<game>` under `[Paths]` in `<work>\tools\PZ_Mapping_Tools\settings\PZTools.ini`.
-5. Run `WorldEditor.cmd`.
+1. Download **`PzWorldEditor.exe`** from [Releases](https://github.com/RiasJ1Dar/pz-world-editor/releases/latest).
+2. Run it and press **«Встановити»** (Install). Nothing else to choose (you may change the install folder). It finds the game in your Steam libraries, downloads PZ Mapping Tools from their [GitHub releases](https://github.com/Unjammer/PZ_Mapping_Tools/releases), builds the tiles from your game's files (about 550 MB, 1–4 min), makes Desktop and Start menu shortcuts and opens the editor.
+3. Start it from the **«Редактор світу»** shortcut later. Removing it keeps your `mods` and `projects`.
 
-Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above). MCP registration: `claude mcp add worlded -- <path>\.venv\Scripts\python.exe -I <path>\server.py`.
+No admin rights. Default folder: `%USERPROFILE%\PZWorldEditor`.
+
+**From source:** Python 3.11+; clone into `<work>\apps\pz-world-editor`, run `setup.cmd`, then `WorldEditor.cmd` (the window offers the same one-click preparation). Build the exe with `build_exe\build.cmd`.
+
+Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_TILES`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above). MCP: `claude mcp add worlded -s user -- "<folder>\PzWorldEditor.exe" --mcp`.
 
 ### Limits
 

@@ -6,7 +6,7 @@ The window's interface is in Ukrainian. The labels quoted below are given in Ukr
 
 ## Window
 
-`WorldEditor.cmd` opens the editor in an Edge app window with its own profile. Closing the window ends the program. Without Edge, it opens in your default browser at `http://127.0.0.1:48790/`.
+The «Редактор світу» shortcut (or `WorldEditor.cmd` from source) opens the editor in an Edge app window with its own profile. Closing the window ends the program. Without Edge, it opens in your default browser at `http://127.0.0.1:48790/`.
 
 - **Top bar**: map views «Місцевість» (terrain), «Типи будівель» (building types) and «3D»; «Місто…» (go to a town); `x, y` + «Перейти» (go to a square).
 - **Right panel**: «Об'єкт» (what you clicked), «Каталог» (catalog), «Проєкт» (your mod).
@@ -90,14 +90,14 @@ Items already downloaded are never downloaded twice. Each downloaded mod opens i
 2. Copy `<work>\mods\<name>` to `%USERPROFILE%\Zomboid\mods` or publish it to the Workshop. Enable it and **start a new world**: the game places basements only when it creates a world.
 3. Before publishing a mod with moved houses, remove the `*.source` files from its map folder.
 
-«Перевірити в грі» (check in game) needs the author's separate `pzmod` tool, which is not included.
+«Перевірити в грі» (check in game) launches the game itself, with a throw-away profile in `temp\runs`; your own profile is not touched.
 
 ## Troubleshooting
 
 | Message | Fix |
 |---|---|
 | `PZWorldEd.exe not found` | Put PZ Mapping Tools in `<work>\tools\PZ_Mapping_Tools` or set `PZWE_EDITOR_ROOT`. |
-| `no Tiles folder`, empty pictures | Run `python -m pzwe.tilesheets <work>\tools\PZ_Tiles` and set `TilesDirectory` in `PZTools.ini`. |
+| `no Tiles folder`, empty pictures | Run the installer again (Start menu, «Встановлення й видалення») or press «Підготувати» in the window. |
 | `outside the writable folders` / `inside a protected folder` | Writes go only to `mods`, `projects` and `temp` of the work folder; check `PZWE_ZOMBOID_ROOT`. |
 | «Немає SteamCMD» (no SteamCMD) | Install SteamCMD into `<work>\tools\steamcmd` or set `PZWE_STEAMCMD`. |
 | A basement is missing in game | Basements appear only in a new world. |

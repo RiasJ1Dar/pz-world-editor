@@ -9,6 +9,7 @@ Every path can be overridden through environment variables (PZWE_*). Without the
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -16,8 +17,26 @@ def _env_path(name: str, default: str) -> Path:
     return Path(os.environ.get(name, default))
 
 
-_APP = Path(__file__).resolve().parent.parent
-_WORK = _APP.parent.parent if _APP.parent.name.lower() == "apps" else Path.home() / "PZWorldEditor"
+FROZEN = bool(getattr(sys, "frozen", False))  # running as PzWorldEditor.exe (PyInstaller)
+# the program's folder (the exe's folder when frozen) and its bundled files (app\, pzwe\data\)
+_APP = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent.parent
+RES = Path(getattr(sys, "_MEIPASS", _APP))
+MARKER = "PzWorldEditor.json"  # written by the installer next to the installed exe: that folder is the work folder
+_marker: dict = {}
+if FROZEN and (_APP / MARKER).exists():
+    try:
+        import json as _json
+        _marker = _json.loads((_APP / MARKER).read_text(encoding="utf-8"))
+    except ValueError:
+        _marker = {}
+if FROZEN and (_APP / MARKER).exists():
+    _WORK = _APP
+elif _APP.name.lower() == "apps":
+    _WORK = _APP.parent
+elif _APP.parent.name.lower() == "apps":
+    _WORK = _APP.parent.parent
+else:
+    _WORK = Path.home() / "PZWorldEditor"
 ZOMBOID_ROOT = _env_path("PZWE_ZOMBOID_ROOT", str(_WORK))
 
 EDITOR_ROOT = _env_path("PZWE_EDITOR_ROOT", str(ZOMBOID_ROOT / "tools" / "PZ_Mapping_Tools"))
@@ -28,7 +47,36 @@ EDITOR_SETTINGS = EDITOR_ROOT / "settings"
 EDITOR_LOGS = EDITOR_SETTINGS / "logs"
 SHARED_INI = EDITOR_SETTINGS / "PZTools.ini"
 
-GAME_DIR = _env_path("PZWE_GAME_DIR", r"C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid")
+_STEAM_DEFAULT = Path(r"C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid")
+
+
+def find_game() -> Path | None:
+    """Project Zomboid in any Steam library (registry SteamPath + libraryfolders.vdf)."""
+    roots = [Path(r"C:\Program Files (x86)\Steam")]
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            roots.insert(0, Path(winreg.QueryValueEx(k, "SteamPath")[0]))
+    except OSError:
+        pass
+    libs = []
+    for r in roots:
+        libs.append(r)
+        vdf = r / "steamapps" / "libraryfolders.vdf"
+        if vdf.exists():
+            import re
+            libs += [Path(m.replace("\\\\", "\\")) for m in
+                     re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="replace"))]
+    for lib in libs:
+        g = lib / "steamapps" / "common" / "ProjectZomboid"
+        if (g / "projectzomboid.jar").exists():
+            return g
+    return None
+
+
+GAME_DIR = Path(os.environ["PZWE_GAME_DIR"]) if os.environ.get("PZWE_GAME_DIR") else Path(_marker["game_dir"]) \
+    if _marker.get("game_dir") and Path(_marker["game_dir"], "projectzomboid.jar").exists() else (
+    _STEAM_DEFAULT if _STEAM_DEFAULT.exists() else (find_game() or _STEAM_DEFAULT))
 GAME_MAPS = GAME_DIR / "media" / "maps"
 PLAYER_PROFILE = _env_path("PZWE_PLAYER_PROFILE", str(Path.home() / "Zomboid"))
 
@@ -89,11 +137,15 @@ def check_readable(path: str | os.PathLike) -> Path:
     return p
 
 
+TILES_DIR = _env_path("PZWE_TILES", str(ZOMBOID_ROOT / "tools" / "PZ_Tiles"))  # built by pzwe.tilesheets
+
+
 def shared_tiles_dir() -> str | None:
-    """The Tiles folder the editors use (PZTools.ini, Paths/TilesDirectory)."""
-    if not SHARED_INI.exists():
-        return None
-    for line in SHARED_INI.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("TilesDirectory="):
-            return line.split("=", 1)[1].strip()
-    return None
+    """The Tiles folder the editors use (PZTools.ini, Paths/TilesDirectory), else <work>\\tools\\PZ_Tiles."""
+    if SHARED_INI.exists():
+        for line in SHARED_INI.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("TilesDirectory="):
+                v = line.split("=", 1)[1].strip()
+                if v and Path(v).is_dir():
+                    return v
+    return str(TILES_DIR) if (TILES_DIR / "2x").is_dir() else None
