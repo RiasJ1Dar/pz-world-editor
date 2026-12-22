@@ -325,6 +325,7 @@ function drawOverlays() {
     drawFootprint({x: x - mv.m, y: y - mv.m, w: mv.w + 2 * mv.m, h: mv.h + 2 * mv.m}, st, '', true);
     drawFootprint({x, y, w: mv.w, h: mv.h}, st, mv.title, false);
   }
+  drawZones();
   drawExtras();
   if (S.selected && S.selected.lot) {
     const [x, y, w, h] = S.selected.lot.bbox;
@@ -351,14 +352,19 @@ const _toScreen = toScreen;
 
 // ------------------------------------------------------------------ input
 let drag = null, moved = false;
-cv.addEventListener('mousedown', e => { drag = [e.clientX, e.clientY, S.cX, S.cY]; moved = false; cv.classList.add('drag'); });
+cv.addEventListener('mousedown', e => {
+  if (S.zoning && S.zoning.done) { const i = zoneHit(...zoneXY(e)); if (i >= 0) { S.zoning.grab = i; return; } }
+  drag = [e.clientX, e.clientY, S.cX, S.cY]; moved = false; cv.classList.add('drag'); });
 addEventListener('mouseup', e => {
+  if (S.zoning && S.zoning.grab !== undefined) { delete S.zoning.grab; return zoneCheck(); }
   cv.classList.remove('drag');
   if (drag && !moved && e.target === cv) click(e);
   drag = null;
 });
 cv.addEventListener('mousemove', e => {
   const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  S.mouseXY = [mx, my];
+  if (S.zoning && S.zoning.grab !== undefined) return zoneDrag(e);
   if (drag) {
     const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
     if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
@@ -370,6 +376,7 @@ cv.addEventListener('mousemove', e => {
   const [X, Y] = toWorld(mx, my).map(Math.floor);
   S.mouse = [X, Y];
   $('#coords').textContent = t('map.coords', X, Y, X >> 8, Y >> 8);
+  if (S.zoning && !S.zoning.done) redraw();
   if (S.moving) { S.ghost = moveCorner(X, Y); redraw(); }
   if (S.clearing && S.clearing.a && !S.clearing.b) redraw();
   if (S.placing) {
@@ -392,6 +399,7 @@ cv.addEventListener('wheel', e => {
 }, {passive: false});
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
+  if (zoneKey(e)) { e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
     e.preventDefault(); undoRedo(e.code === 'KeyY' || e.shiftKey); return;
   }
@@ -400,6 +408,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') stopPlacing();
 });
 async function click(e) {
+  if (S.zoning) return zoneClick(e);
   const r = cv.getBoundingClientRect();
   const [X, Y] = toWorld(e.clientX - r.left, e.clientY - r.top).map(Math.floor);
   if (S.placing && S.houseSpots && S.houseSpots.name === S.placing.name) {
@@ -788,7 +797,7 @@ function startPlacing(i) {
   redraw();
 }
 function stopPlacing() {
-  S.placing = null; S.ghost = null; S.houseSpots = null; S.moving = null; S.lastMove = null; S.clearing = null;
+  S.placing = null; S.ghost = null; S.houseSpots = null; S.moving = null; S.lastMove = null; S.clearing = null; S.zoning = null;
   $('#placing').classList.add('hidden'); cv.classList.remove('placing'); $('#check').classList.add('hidden'); redraw();
 }
 // ---- buildings from other people's map mods (B41 or B42): open a mod, put its buildings into yours
@@ -1144,13 +1153,14 @@ async function checkAt(X, Y, it) {
 
 // ------------------------------------------------------------------ stashes, cars, safe zones, start point
 const STASH_COL = '#f2c14e', CAR_COL = '#5fb3ff', SAFE_COL = '#3fbf6a';
-function hasExtras(p) { return !!((p.stashes || []).length || (p.vehicles || []).length || (p.safe_zones || []).length || p.spawn); }
+function hasExtras(p) { return !!((p.stashes || []).length || (p.vehicles || []).length || (p.safe_zones || []).length || p.spawn || (p.game_zones || []).length); }
 async function extrasCat() { return S.extrasCat || (S.extrasCat = await api('extras')); }
 function extrasHere(X, Y) {
   const box = document.createElement('div'); box.className = 'addhere';
   box.innerHTML = t('extras.menu');
   $('#objectInfo').appendChild(box);
-  box.querySelectorAll('button').forEach(b => b.onclick = () => extraDialog(b.dataset.x, X, Y, 0));
+  box.querySelectorAll('button[data-x]').forEach(b => b.onclick = () => extraDialog(b.dataset.x, X, Y, 0));
+  box.querySelectorAll('button[data-draw]').forEach(b => b.onclick = () => startZone(b.dataset.draw));
 }
 async function ensureProject() { return S.project.mod_id || await newProject(); }
 async function extraDialog(kind, X, Y, z) {
@@ -1243,9 +1253,186 @@ function drawExtras() {
   if (p.spawn) { dot(p.spawn.x, p.spawn.y, '#fff'); label(p.spawn.x + 1, p.spawn.y + 1, t('map.lblStart') + (p.spawn.z ? ` (${p.spawn.z})` : ''), '#fff'); }
 }
 
+// ------------------------------------------------------------------ game zones: parking, zombie types, terrain
+const ZONE_COL = {ParkingStall: '#5fb3ff', ZombiesType: '#ff6fae', TownZone: '#d9a566', TrailerPark: '#c98f5a', Farm: '#e3cf57',
+  FarmLand: '#b9c04a', Forest: '#4fb35f', DeepForest: '#2f8a48', Vegitation: '#86c96a', Nav: '#9aa1ad'};
+async function zonesCat() { return S.zonesCat || (S.zonesCat = await api('zones')); }
+const zoneType = id => nm((S.zonesCat || {types: []}).types.find(x => x.id === id) || {uk: id});
+const zoneName = q => { const l = ((S.zonesCat || {names: {}}).names[q.type] || []).find(x => x.id === q.name); return l ? nm(l) : q.name; };
+async function startZone(shape, index) {
+  stopPlacing();
+  await zonesCat();
+  const old = index === undefined ? null : S.project.game_zones[index];
+  S.zoning = {shape, pts: [], done: false, index, f: old ? {type: old.type, name: old.name, dir: old.dir || 'N', face: old.face !== false}
+    : S.zoneLast || {type: 'ParkingStall', name: 'parkingstall', dir: 'N', face: true}};
+  $('#placingName').textContent = t('zone.title');
+  $('#placingHint').textContent = t(shape === 'rect' ? 'zone.clickRect' : 'zone.clickPoly');
+  $('#placing').classList.remove('hidden'); cv.classList.add('placing');
+  if (S.view === '3d') setView('terrain');
+  if (S.s < 1) { S.s = 2; redraw(); }
+  redraw();
+}
+function editZone(i) {
+  const q = S.project.game_zones[i];
+  startZone(q.rect ? 'rect' : 'poly', i).then(() => {
+    const z = S.zoning;
+    z.pts = q.rect ? [[q.rect[0], q.rect[1]], [q.rect[0] + q.rect[2], q.rect[1] + q.rect[3]]] : q.points.map(p => p.slice());
+    finishZone();
+  });
+}
+const zoneCorner = (sx, sy) => toWorld(sx, sy).map(Math.round);   // zones are drawn on tile corners
+const zoneXY = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+function zoneRect(a, b) { return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])]; }
+function zoneHandles() {
+  const z = S.zoning; if (!z) return [];
+  if (z.shape === 'poly' || z.pts.length < 2) return z.pts;
+  const [a, b] = z.pts; return [a, [b[0], a[1]], b, [a[0], b[1]]];
+}
+function zoneHit(sx, sy) {   // the corner under the mouse
+  return zoneHandles().findIndex(p => { const [x, y] = toScreen(p[0], p[1]); return Math.hypot(x - sx, y - sy) < 10; });
+}
+function zoneClick(e) {
+  const z = S.zoning, [sx, sy] = zoneXY(e), p = zoneCorner(sx, sy);
+  if (z.done) return;
+  if (z.shape === 'rect') {
+    if (!z.pts.length) { z.pts = [p]; $('#placingHint').textContent = t('map.pickOppositeCorner'); return redraw(); }
+    if (p[0] === z.pts[0][0] || p[1] === z.pts[0][1]) return;
+    z.pts = [z.pts[0], p]; return finishZone();
+  }
+  if (z.pts.length >= 3 && zoneHit(sx, sy) === 0) return finishZone();
+  const last = z.pts[z.pts.length - 1];
+  if (last && last[0] === p[0] && last[1] === p[1]) return;   // a double click
+  z.pts.push(p); redraw();
+}
+function zoneKey(e) {   // true = the key was for the drawing
+  const z = S.zoning; if (!z || z.done) return false;
+  if (e.key === 'Enter' && z.shape === 'poly' && z.pts.length >= 3) { finishZone(); return true; }
+  if (e.key === 'Backspace' && z.pts.length) { z.pts.pop(); redraw(); return true; }
+  return false;
+}
+function zoneDrag(e) {
+  const z = S.zoning, p = zoneCorner(...zoneXY(e)), i = z.grab;
+  if (z.shape === 'poly') z.pts[i] = p;
+  else {   // corners go round: 0 and 2 are the two kept points, 1 and 3 share a side with each
+    const [a, b] = z.pts;
+    z.pts = [[i === 0 || i === 3 ? p[0] : a[0], i === 0 || i === 1 ? p[1] : a[1]], [i === 1 || i === 2 ? p[0] : b[0], i === 2 || i === 3 ? p[1] : b[1]]];
+  }
+  redraw();
+}
+function finishZone() {
+  S.zoning.done = true; $('#placingHint').textContent = t('zone.dragHint'); cv.classList.remove('placing');
+  zoneForm(); zoneCheck();
+}
+function zoneShape() { const z = S.zoning; return z.shape === 'poly' ? {points: z.pts} : {rect: zoneRect(...z.pts)}; }
+function zoneForm() {
+  const z = S.zoning, f = z.f, c = S.zonesCat, opt = (id, label, on) => `<option value="${esc(id)}" ${on ? 'selected' : ''}>${esc(label)}</option>`;
+  const list = c.names[f.type], known = !list || list.some(n => n.id === f.name);
+  const names = !list ? '' : (known ? '' : opt(f.name, f.name, true)) + list.map(n => opt(n.id, nm(n) === n.id ? n.id : `${nm(n)} (${n.id})`, n.id === f.name)).join('');
+  const box = $('#check'); box.classList.remove('hidden');
+  box.innerHTML = t('zone.form', c.types.map(y => opt(y.id, nm(y), y.id === f.type)).join(''), list ? '' : 'hidden', names,
+    f.type === 'ParkingStall' ? '' : 'hidden', Object.entries({N: t('zone.dirN'), S: t('zone.dirS'), E: t('zone.dirE'), W: t('zone.dirW')}).map(([d, l]) => opt(d, l, d === f.dir)).join(''), f.face ? 'checked' : '',
+    z.index === undefined ? t('zone.add') : t('zone.save'));
+  $('#znType').onchange = e => { f.type = e.target.value; f.name = c.names[f.type] ? c.names[f.type][0].id : ''; zoneForm(); zoneCheck(); };
+  $('#znName').onchange = e => { f.name = e.target.value; zoneCheck(); };
+  $('#znDir').onchange = e => { f.dir = e.target.value; zoneCheck(); };
+  $('#znFace').onchange = e => { f.face = e.target.checked; zoneCheck(); };
+  $('#znCancel').onclick = stopPlacing;
+  $('#znDo').onclick = saveZone;
+}
+async function zoneCheck() {
+  const z = S.zoning, no = z.no = (z.no || 0) + 1;
+  $('#znDo').disabled = true;
+  try {
+    const r = await api('zone_check', {...z.f, ...zoneShape(), mod_id: S.project.mod_id || null, ...(z.index === undefined ? {} : {index: z.index})});
+    if (S.zoning !== z || z.no !== no) return;   // an older answer
+    z.r = r;
+    const b = r.zone ? zoneBox(r.zone.rects) : null;
+    $('#znState').innerHTML = t('zone.state', r.status, t({ok: 'zone.ok', warn: 'zone.warn', block: 'zone.block'}[r.status]),
+      b ? `${b[2]}×${b[3]} · ${b[0]}, ${b[1]}` : '', r.places ? ' · ' + t('zone.places', r.places) : '',
+      r.problems.map(p => `<li class="bad">${esc(p)}</li>`).join('') + r.warnings.map(p => `<li class="warn">${esc(p)}</li>`).join(''));
+    $('#znDo').disabled = r.status === 'block'; redraw();
+  } catch (e) { if (S.zoning === z && $('#znState')) $('#znState').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+async function saveZone() {
+  const z = S.zoning;
+  if (!S.project.mod_id && !(await newProject())) return;
+  try {
+    const a = {mod_id: S.project.mod_id, ...z.f, ...zoneShape()};
+    setProject(z.index === undefined ? await api('zone_add', a) : await api('zone_edit', {...a, index: z.index}));
+    S.zoneLast = z.f; stopPlacing(); tab('project'); loadProjects(S.project.mod_id);
+    msg(t(z.index === undefined ? 'zone.added' : 'zone.saved') + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'), 'ok');
+  } catch (e) { $('#znState').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+function zoneBox(rects) {
+  const x = Math.min(...rects.map(r => r[0])), y = Math.min(...rects.map(r => r[1]));
+  return [x, y, Math.max(...rects.map(r => r[0] + r[2])) - x, Math.max(...rects.map(r => r[1] + r[3])) - y];
+}
+function renderZones() {
+  const p = S.project, zs = p.game_zones || [];
+  $('#projZones').innerHTML = t('zone.head', zs.length, zs.map((q, i) => {
+    const b = zoneBox(q.rects), n = q.rects.reduce((s, r) => s + r[2] * r[3], 0);
+    return t('zone.item', i, ZONE_COL[q.type], i + 1, esc(zoneType(q.type)) + (q.name ? ': ' + esc(zoneName(q)) : ''),
+      `${b[2]}×${b[3]} · ${b[0]}, ${b[1]}` + (q.type === 'ParkingStall' ? ' · ' + t('zone.places', Math.floor(n / 15)) : ''));
+  }).join(''));
+  $$('#projZones [data-draw]').forEach(b => b.onclick = () => startZone(b.dataset.draw));
+  $$('#projZones .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const i = +el.dataset.z, r = zoneBox(zs[i].rects), go = () => goTo(r[0] + r[2] / 2, r[1] + r[3] / 2, Math.max(S.s, 3));
+    if (S.view === '3d') setView('terrain');
+    if (b.dataset.act === 'go') go();
+    if (b.dataset.act === 'edit') { go(); editZone(i); }
+    if (b.dataset.act === 'del') { stopPlacing(); setProject(await api('zone_remove', {mod_id: p.mod_id, index: i})); }
+  }));
+  if (!S.zonesCat && zs.length) zonesCat().then(renderZones);
+}
+function drawZone(q, label) {
+  const col = ZONE_COL[q.type];
+  for (const r of q.rects) {
+    rectPath(...r); ctx.fillStyle = col + '38'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = col;
+    if (!q.points || q.type === 'ParkingStall') ctx.stroke();
+    if (q.type === 'ParkingStall' && S.s > 2) {   // the lines between the places
+      const [w, h] = q.dir === 'N' || q.dir === 'S' ? [3, 5] : [5, 3];
+      ctx.strokeStyle = col + '90';
+      for (let x = r[0]; x < r[0] + r[2]; x += w) for (let y = r[1]; y < r[1] + r[3]; y += h) { rectPath(x, y, w, h); ctx.stroke(); }
+    }
+  }
+  if (q.points) { polyPath(q.points.flat()); ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke(); }
+  if (!label) return;
+  const b = zoneBox(q.rects), [x, y] = toScreen(b[0] + b[2], b[1]);
+  ctx.font = '600 12px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+  ctx.strokeText(label, x + 6, y + 4); ctx.fillStyle = col; ctx.fillText(label, x + 6, y + 4);
+}
+function drawZones() {
+  const z = S.zoning;
+  (S.project.game_zones || []).forEach((q, i) => { if (!z || z.index !== i) drawZone(q, S.s > 0.4 ? `${i + 1}. ${q.name ? zoneName(q) : zoneType(q.type)}` : ''); });
+  if (!z || !z.pts.length) return;
+  if (z.done && z.r && z.r.zone && z.grab === undefined) drawZone(z.r.zone);
+  const now = !z.done && S.mouseXY ? zoneCorner(...S.mouseXY) : null, bad = z.done && z.r && z.r.status === 'block';
+  ctx.lineWidth = 2; ctx.strokeStyle = bad ? '#e8534a' : ZONE_COL[z.f.type]; ctx.setLineDash([6, 4]);
+  if (z.shape === 'rect') { const b = z.pts[1] || now; if (b) { rectPath(...zoneRect(z.pts[0], b)); ctx.stroke(); } }
+  else {
+    ctx.beginPath();
+    [...z.pts, ...(now ? [now] : [])].forEach((p, i) => { const [x, y] = toScreen(p[0], p[1]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    if (z.done) ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  zoneHandles().forEach((p, i) => {
+    const [x, y] = toScreen(p[0], p[1]);
+    ctx.beginPath(); ctx.arc(x, y, i || z.done ? 5 : 7, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+  });
+  if (now && z.shape === 'rect') {
+    const r = zoneRect(z.pts[0], now), [x, y] = toScreen(r[0] + r[2], r[1] + r[3]);
+    ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+    ctx.strokeText(`${r[2]} × ${r[3]}`, x + 6, y + 4); ctx.fillStyle = '#fff'; ctx.fillText(`${r[2]} × ${r[3]}`, x + 6, y + 4);
+  }
+}
+
 // ------------------------------------------------------------------ project (file on disk = shared with Claude via MCP)
 const EMPTY = () => ({mod_id: '', name: '', map: 'Muldraugh, KY', placements: [], mtime: 0});
-function setProject(p) { S.project = p || EMPTY(); refreshProject(); refreshHistory(); }
+function setProject(p) {
+  if (S.zoning && S.zoning.index !== undefined) stopPlacing();   // the zone being changed may have another number now
+  S.project = p || EMPTY(); refreshProject(); refreshHistory();
+}
 async function refreshHistory() {
   const id = S.project.mod_id;
   const h = id ? await api('project_history?mod_id=' + encodeURIComponent(id)).catch(() => null) : null;
@@ -1283,7 +1470,7 @@ async function refreshProject() {
   $('#projId').disabled = true;
   const moved = p.moved || [], gone = p.demolished || [], cut = p.cleared || [];
   $('#projCount').textContent = p.placements.length + moved.length + gone.length + cut.length
-    + (p.stashes || []).length + (p.vehicles || []).length + (p.safe_zones || []).length + (p.spawn ? 1 : 0);
+    + (p.stashes || []).length + (p.vehicles || []).length + (p.safe_zones || []).length + (p.spawn ? 1 : 0) + (p.game_zones || []).length;
   S.projChecks = p.placements.length && p.mod_id
     ? (await api('project_checks?mod_id=' + encodeURIComponent(p.mod_id)).catch(() => ({checks: []}))).checks : [];
   $('#projList').innerHTML = p.placements.map((q, i) => {
@@ -1317,6 +1504,7 @@ async function refreshProject() {
     if (b.dataset.act === 'furnish') furnishDialog(i);
   }));
   renderExtras();
+  renderZones();
   redraw();
 }
 async function loadProjects(select) {

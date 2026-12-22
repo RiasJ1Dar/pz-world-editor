@@ -26,7 +26,8 @@ LABELS = {  # editor_api function -> what the step did, for the window's tooltip
     "house_move_remove": "Скасування перенесення", "house_demolish": "Знесення будинку",
     "house_demolish_remove": "Повернення будинку", "area_clear": "Розчищення ділянки",
     "area_clear_remove": "Повернення рослин", "extra_add": "Додано на карту", "extra_remove": "Прибрано з карти",
-    "bunker_furnish": "Облаштування бункера",
+    "bunker_furnish": "Облаштування бункера", "zone_add": "Зона гри", "zone_edit": "Зміна зони",
+    "zone_remove": "Видалення зони",
 }
 
 

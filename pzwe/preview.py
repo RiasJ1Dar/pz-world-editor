@@ -68,6 +68,7 @@ PZMOD.world({ x = X, y = Y, z = Z }, function(player)
         end
     end
     PZMOD.report("trees_nearby", trees)
+    PZMOD.report("vehicles_loaded", getCell():getVehicles():size())
     PZMOD.report("rooms_nearby", table.concat(rooms, " "))
     PZMOD.report("floor_squares_by_level", table.concat(squares, " "))
     for _, c in ipairs({ %(probes)s }) do
@@ -82,6 +83,11 @@ PZMOD.world({ x = X, y = Y, z = Z }, function(player)
                 if ct then box = true; n = n + ct:getItems():size() end
             end
             if box then PZMOD.report("items " .. key, n) end
+            local zs, names = getWorld():getMetaGrid():getZonesAt(c[1], c[2], c[3]), {}
+            for i = 0, zs:size() - 1 do names[#names + 1] = zs:get(i):getType() .. "=" .. zs:get(i):getName() end
+            local vz = getWorld():getMetaGrid():getVehicleZoneAt(c[1], c[2], c[3])
+            if vz then names[#names + 1] = vz:getType() .. "=" .. vz:getName() end
+            PZMOD.report("zones " .. key, table.concat(names, " "))
             local v = s:getVehicleContainer()
             if v then PZMOD.report("vehicle " .. key, v:getScriptName()) end
         end

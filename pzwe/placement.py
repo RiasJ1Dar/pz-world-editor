@@ -327,7 +327,7 @@ def list_projects(mods_dir: Path = MODS_DIR) -> list[dict]:
         if proj.exists() or (lua and "worlded MCP" in lua.read_text(encoding="utf-8", errors="replace")):
             p = open_project(d.name, mods_dir)
             out.append({"mod_id": d.name, "name": p["name"], "placements": len(p["placements"]) + len(p.get("moved", []))
-                        + len(p.get("demolished", [])) + len(p.get("cleared", []))})
+                        + len(p.get("demolished", [])) + len(p.get("cleared", [])) + len(p.get("game_zones", []))})
     return out
 
 
@@ -382,19 +382,20 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     if not re.match(r"^[A-Za-z0-9_\-]+$", mod_id):
         raise ValueError("Назва мода: лише латинські літери, цифри, _ і -")
     root = check_writable(mods_dir / mod_id)
-    from . import extras
-    if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared") or extras.has_any(p)):
-        # only map edits and/or extras (stashes, cars, zones, start point)
+    from . import extras, zones
+    if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared") or extras.has_any(p)
+                                   or zones.has_any(p)):
+        # only map edits, extras (stashes, cars, safe zones, start point) and/or game zones
         info = root / "42" / "mod.info"
         info.parent.mkdir(parents=True, exist_ok=True)
         info.write_text(f"name={p.get('name') or mod_id}\nid={mod_id}\ndescription=Map edits by World Editor"
                         f" (new saves only).\nversionMin=42.0\nmodversion=0.1.0\n", encoding="utf-8")
         (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
-        ex = extras.write(root, mod_id, p)
+        ex = [f for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p)) if f]
         extras.write_spawns(root, p)  # no basements: removes an old file
         from . import savefix
         savefix.write_plan(root, p)  # moved, demolished or cleared houses
-        return {"mod": str(root), "files": [str(info)] + ([ex] if ex else []), "warnings": [],
+        return {"mod": str(root), "files": [str(info)] + ex, "warnings": [],
                 "project_file": str(root / PROJECT_FILE)}
     if not p.get("placements"):
         raise ValueError("У проєкті немає жодного розміщення")
@@ -411,7 +412,8 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
                             map_id=p.get("map", "Muldraugh, KY"), overwrite=root.exists())
     (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
     from . import savefix
-    for f in (extras.write(root, mod_id, p), extras.write_spawns(root, p), savefix.write_plan(root, p)):
+    for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p), extras.write_spawns(root, p),
+              savefix.write_plan(root, p)):
         if f:
             r["files"].append(f)
     r["project_file"] = str(root / PROJECT_FILE)

@@ -26,6 +26,27 @@ WORDS = {
     "Немає що скасовувати": "Nothing to undo", "Немає що повертати": "Nothing to redo",
     "Проєкт змінено поза редактором після цього кроку: скасувати його вже не можна":
         "The project was changed outside the editor after this step: it can no longer be undone",
+    "Зона гри": "Game zone", "Зміна зони": "Zone changed", "Видалення зони": "Zone removed",
+    "Паркінг": "Parking", "Тип зомбі": "Zombie type", "Місто": "Town", "Трейлерний парк": "Trailer park",
+    "Ферма": "Farm", "Поля ферми": "Farmland", "Ліс": "Forest", "Глухий ліс": "Deep forest", "Зарості": "Vegetation",
+    "Дорога": "Road",
+    "Вершини багатокутника мають бути парами цілих чисел": "Polygon corners must be pairs of whole numbers",
+    "Вершини багатокутника повторюються": "The polygon has the same corner twice",
+    "Багатокутник не має площі": "The polygon has no area",
+    "Сторона багатокутника повертає назад по собі": "A side of the polygon turns back along itself",
+    "Сторони багатокутника перетинаються або торкаються": "Sides of the polygon cross or touch",
+    "Паркінг можливий лише на рівні землі": "Parking is possible only on the ground level",
+    "Виберіть, які зомбі тут будуть": "Choose which zombies will be here",
+    "Зона має бути або прямокутником, або багатокутником": "A zone is either a rectangle or a polygon",
+    "Зона порожня": "The zone is empty", "Зона виходить за карту": "The zone goes beyond the map",
+    "Багатокутник не накриває жодної клітинки": "The polygon covers no square",
+    "Рівень зони має бути від -32 до 31": "The zone level must be from -32 to 31",
+    "Тут не вміщується жодне місце для машини: потрібно 3×5 клітинок (на північ чи південь) або 5×3 (на схід чи захід)":
+        "No car fits here: 3×5 squares are needed (facing north or south) or 5×3 (east or west)",
+    "Частина зони лежить поза картою гри.": "Part of the zone is outside the game's map.",
+    "Природну зону вирівняно по квадратах 8×8: так її читає гра.":
+        "The terrain zone is aligned to 8×8 squares: that is how the game reads it.",
+    "Паркінг заходить на воду.": "The parking goes over water.",
     # towns
     "Малдро": "Muldraugh", "Вест-Пойнт": "West Point", "Ріверсайд": "Riverside", "Роузвуд": "Rosewood",
     "Марч-Рідж": "March Ridge", "Луїсвілл": "Louisville", "Екрон": "Ekron", "Ірвінгтон": "Irvington",
@@ -112,6 +133,26 @@ WORDS.update({k.lower(): v.lower() for k, v in list(WORDS.items()) if len(k.spli
 MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {1}… may change order)
     "Мод {} уже є: відкрийте його": "The mod {0} already exists: open it",
     "Немає проєкту {}": "No project {0}",
+    "невідомий тип зони: {}": "unknown zone type: {0}",
+    "Назва зони: до {} символів, без керівних": "Zone name: up to {0} characters, no control characters",
+    "Багатокутник має мати від 3 до {} вершин": "A polygon must have from 3 to {0} corners",
+    "Зона завелика: до {} клітинок на сторону": "The zone is too big: up to {0} squares per side",
+    "Назви «{}» у файлах гри немає: зона діятиме лише з модом, який її додає.":
+        "The game's files have no name “{0}”: the zone will work only with a mod that adds it.",
+    "Перетинається із зоною {} того самого виду.": "Overlaps zone {0} of the same kind.",
+    "Тут уже є стоянка гри (зон: {}): машин може стати більше, ніж місць.":
+        "The game already has parking here (zones: {0}): there may be more cars than places.",
+    "Паркінг заходить на будівлю ({}).": "The parking goes over a building ({0}).",
+    "На стоянці є дерева чи інші перешкоди (клітинок: {}): там машини можуть не з'явитися.":
+        "There are trees or other obstacles on the parking (squares: {0}): cars may not appear there.",
+    "У проєкті вже {} зон, більше не можна": "The project already has {0} zones, no more are allowed",
+    "Немає зони {}": "There is no zone {0}",
+    "Зони гри: {}.": "Game zones: {0}.",
+    "{} «{}» на {},{}: місць для машин {}": "{0} “{1}” at {2},{3}: places for cars {4}",
+    "{} «{}» на {},{}: {}×{}": "{0} “{1}” at {2},{3}: {4}×{5}",
+    "Зону {} не перевірено: вона далеко від гравця.": "Zone {0} was not checked: it is far from the player.",
+    "Зона {} ({}) є в грі.": "Zone {0} ({1}) is in the game.",
+    "Зони {} ({}) у грі не видно.": "Zone {0} ({1}) is not in the game.",
     "Підвали модів {} і {} накладаються на {},{}: гра поставить лише один із них":
         "The basements of mods {0} and {1} overlap at {2},{3}: the game places only one of them",
     "Мод {} змінює карту там, де мод {} ставить підвал ({},{})":

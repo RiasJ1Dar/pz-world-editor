@@ -28,6 +28,7 @@
 - **Конвертер карт B41 → B42**: увесь мод карти переводиться в новий мод з клітинками 256×256 і тими самими координатами.
 - **Перевірка в грі** (необов'язково): тимчасовий світ із модом, гравець біля сходів.
 - **Схованки, машини, зони без зомбі, старт гри**: ящик з припасами (їжа, вода, ліки, зброя, інструменти, генератор), машина з ключем і повним баком, місце без зомбі, нова гра у своєму бункері. «Облаштувати бункер» робить усе одразу.
+- **Зони гри**: намалюйте паркінг з машинами, тип зомбі (поліція, армія, ферма…) чи природну зону (ліс, місто, ферма) прямокутником або багатокутником.
 - **«Встановити в гру»**: одна кнопка зберігає мод і кладе його в гру (`%USERPROFILE%\Zomboid\mods`), разом з Bunker Lift, якщо бункер глибокий. Стару копію в грі програма зберігає в резерв, а потім показує, що увімкнути в меню «Моди».
 - **92 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
@@ -176,6 +177,7 @@ Another program can embed the editor (`--embedded` with a token, the page behind
 - **B41 → B42 map converter**.
 - **In-game check** (optional): a throw-away game profile, your own profile is not touched.
 - **Stashes, cars, zombie-free zones, start point**: a crate of supplies, a car with its key and a full tank, a zone without zombies, a new game that starts in your bunker; «Облаштувати бункер» (furnish) does all at once.
+- **Game zones**: draw parking with cars, a zombie type (police, army, farm…) or a terrain zone (forest, town, farm) as a rectangle or a polygon.
 - **«Встановити в гру» (install into the game)**: saves the mod and copies it into `%USERPROFILE%\Zomboid\mods` (with Bunker Lift for deep bunkers), backing up an older copy, then says what to enable.
 - **92 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 

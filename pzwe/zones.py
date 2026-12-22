@@ -1,0 +1,480 @@
+"""Game zones of a project: parking (cars), zombie outfits (police, army, a farm…) and terrain (forest, town, farm).
+
+Project field: game_zones [{type, name, z, rect: [x, y, w, h] | points: [[x, y], …], dir, face, rects}].
+`rect` or `points` is what the user drew; `rects` is what the game gets: whole parking stalls, 8x8 chunks for
+terrain, a polygon cut into rectangles.
+
+How the game reads zones (42.23): its own metazoneHandler.lua registers the zones of every map's objects.lua on
+OnLoadMapZones and wipes ALL zones of the cells of a mod map that has such a file. So the mod does not ship an
+objects.lua; it adds its zones in 42/media/lua/server/<mod id>/WorldEdZones.lua, which is loaded after the
+game's handler: what is registered last wins for zombie outfits. Terrain zones follow the 8x8 chunks because the
+game fills a chunk from the biome map only when the chunk has no such zone yet.
+A save keeps its zombie and terrain zones, and cars appear only in chunks not visited yet: new worlds only.
+"""
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+
+from .config import GAME_DIR, GAME_MAPS
+
+LUA_NAME = "WorldEdZones.lua"
+MAX_ZONES, MAX_POINTS, MAX_SIDE, MAX_NAME = 4096, 128, 1200, 100
+CHUNK = 8
+DIRS = ("N", "E", "S", "W")
+VEHICLE, ZOMBIES = "ParkingStall", "ZombiesType"
+
+TERRAIN = {  # type -> (Ukrainian, English)
+    "TownZone": ("Місто", "Town"), "TrailerPark": ("Трейлерний парк", "Trailer park"), "Farm": ("Ферма", "Farm"),
+    "FarmLand": ("Поля ферми", "Farmland"), "Forest": ("Ліс", "Forest"), "DeepForest": ("Глухий ліс", "Deep forest"),
+    "Vegitation": ("Зарості", "Vegetation"), "Nav": ("Дорога", "Road"),
+}
+TYPES = {VEHICLE: ("Паркінг", "Parking"), ZOMBIES: ("Тип зомбі", "Zombie type"), **TERRAIN}
+LAYERS = {"vehicles": (VEHICLE,), "zombies": (ZOMBIES,), "terrain": tuple(TERRAIN)}
+
+CARS_NAMES = {  # common names first in the list; the rest of the game's names follow as they are
+    "parkingstall": ("Звичайна стоянка", "Ordinary car park"), "bad": ("Старі машини", "Old cars"),
+    "medium": ("Середні машини", "Average cars"), "good": ("Хороші машини", "Good cars"),
+    "sport": ("Спорткари", "Sports cars"), "junkyard": ("Звалище", "Junkyard"),
+    "trailerpark": ("Трейлерний парк", "Trailer park"), "farm": ("Ферма", "Farm"), "police": ("Поліція", "Police"),
+    "fire": ("Пожежники", "Fire department"), "ambulance": ("Швидка", "Ambulance"), "ranger": ("Рейнджери", "Rangers"),
+    "prison": ("В'язниця", "Prison"), "postal": ("Пошта", "Postal service"), "mccoy": ("Лісоруби McCoy", "McCoy logging"),
+    "spiffo": ("Spiffo", "Spiffo"), "fossoil": ("Fossoil", "Fossoil"), "carpenter": ("Теслі", "Carpenters"),
+    "radio": ("Радіостанція", "Radio station"), "racecar": ("Перегони", "Race cars"),
+    "normalburnt": ("Згорілі машини", "Burnt cars"), "specialburnt": ("Згорілі службові", "Burnt service cars"),
+    "trafficjamn": ("Затор на північ", "Traffic jam north"), "trafficjams": ("Затор на південь", "Traffic jam south"),
+    "trafficjame": ("Затор на схід", "Traffic jam east"), "trafficjamw": ("Затор на захід", "Traffic jam west"),
+}
+ZOMBIE_NAMES = {
+    "Police": ("Поліція", "Police"), "PoliceState": ("Поліція штату", "State police"), "Army": ("Армія", "Army"),
+    "Prison": ("В'язниця", "Prison"), "FireDept": ("Пожежники", "Fire department"), "Doctor": ("Лікарі", "Doctors"),
+    "Pharmacist": ("Аптекарі", "Pharmacists"), "Farm": ("Фермери", "Farmers"), "School": ("Школа", "School"),
+    "University": ("Університет", "University"), "Survivalist": ("Виживальники", "Survivalists"),
+    "SecretBase": ("Секретна база", "Secret base"), "SecretLab": ("Секретна лабораторія", "Secret lab"),
+    "Offices": ("Офіс", "Offices"), "Factory": ("Завод", "Factory"), "ConstructionSite": ("Будмайданчик", "Construction site"),
+    "CarRepair": ("Автомайстерня", "Car repair"), "Restaurant": ("Ресторан", "Restaurant"), "Bar": ("Бар", "Bar"),
+    "Bank": ("Банк", "Bank"), "Rich": ("Багатії", "Rich people"), "TrailerPark": ("Трейлерний парк", "Trailer park"),
+    "Rocker": ("Рокери", "Rockers"), "Cowboy": ("Ковбої", "Cowboys"), "Mob": ("Мафія", "Mobsters"),
+    "Wedding": ("Весілля", "Wedding"), "Beach": ("Пляж", "Beach"), "Swimmer": ("Плавці", "Swimmers"),
+    "Athletic": ("Спортсмени", "Athletes"), "NursingHome": ("Будинок літніх", "Nursing home"),
+}
+
+
+# ------------------------------------------------------------------ names the game knows
+
+def _lua_text(rel: str) -> str:
+    f = GAME_DIR / "media" / "lua" / "shared" / rel
+    if not f.is_file():
+        return ""
+    s = f.read_text(encoding="utf-8", errors="replace")
+    s = re.sub(r"--\[(=*)\[.*?\]\1\]", "", s, flags=re.S)
+    return re.sub(r"--[^\n]*", "", s)
+
+
+@lru_cache(maxsize=1)
+def names() -> dict[str, tuple[str, ...]]:
+    """{type: names the game has a definition for}; empty tuples without the game."""
+    cars = set(re.findall(r"^\s*VehicleZoneDistribution\.([A-Za-z]\w*)\s*=", _lua_text("VehicleZoneDefinition.lua"), re.M))
+    zombies = set(re.findall(r"^\s*ZombiesZoneDefinition\.([A-Za-z]\w*)\s*=", _lua_text("NPCs/ZombiesZoneDefinition.lua"), re.M))
+    # the game looks a car list up by the lower-case zone name: names with capitals are never found
+    return {VEHICLE: tuple(sorted(n for n in cars if n == n.lower())), ZOMBIES: tuple(sorted(zombies - {"Default"}))}
+
+
+def _name_list(known: tuple[str, ...], titles: dict) -> list[dict]:
+    first = [n for n in titles if n in known or not known]
+    rest = [n for n in known if n not in titles]
+    return [{"id": n, "uk": titles[n][0], "en": titles[n][1]} for n in first] + [{"id": n, "uk": n, "en": n} for n in rest]
+
+
+def catalog() -> dict:
+    """For the window and MCP: zone types, their names, directions and limits."""
+    k = names()
+    return {"types": [{"id": t, "uk": uk, "en": en, "layer": layer(t)} for t, (uk, en) in TYPES.items()],
+            "names": {VEHICLE: _name_list(k[VEHICLE], CARS_NAMES), ZOMBIES: _name_list(k[ZOMBIES], ZOMBIE_NAMES)},
+            "dirs": list(DIRS), "max_points": MAX_POINTS, "max_side": MAX_SIDE}
+
+
+def layer(type_: str) -> str:
+    return next(k for k, v in LAYERS.items() if type_ in v)
+
+
+# ------------------------------------------------------------------ geometry (whole numbers only)
+
+def _cross(a, b, c) -> int:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _on(a, b, p) -> bool:
+    return min(a[0], b[0]) <= p[0] <= max(a[0], b[0]) and min(a[1], b[1]) <= p[1] <= max(a[1], b[1])
+
+
+def _touch(a, b, c, d) -> bool:
+    """Do the segments ab and cd have a common point?"""
+    s = lambda v: (v > 0) - (v < 0)
+    o1, o2, o3, o4 = s(_cross(a, b, c)), s(_cross(a, b, d)), s(_cross(c, d, a)), s(_cross(c, d, b))
+    if o1 != o2 and o3 != o4:
+        return True
+    return (o1 == 0 and _on(a, b, c)) or (o2 == 0 and _on(a, b, d)) or (o3 == 0 and _on(c, d, a)) \
+        or (o4 == 0 and _on(c, d, b))
+
+
+def check_polygon(points) -> list[tuple[int, int]]:
+    """The corners (on tile corners) as whole numbers, or ValueError with what is wrong with the outline."""
+    try:
+        if any(float(v) != int(v) for p in points for v in p):
+            raise ValueError
+        pts = [(int(x), int(y)) for x, y in points]
+    except (TypeError, ValueError):
+        raise ValueError("Вершини багатокутника мають бути парами цілих чисел") from None
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts.pop()
+    if not 3 <= len(pts) <= MAX_POINTS:
+        raise ValueError(f"Багатокутник має мати від 3 до {MAX_POINTS} вершин")
+    if len(set(pts)) != len(pts):
+        raise ValueError("Вершини багатокутника повторюються")
+    n = len(pts)
+    if sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n)) == 0:
+        raise ValueError("Багатокутник не має площі")
+    for i in range(n):
+        a, b, c = pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+        if _cross(a, b, c) == 0 and (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0:
+            raise ValueError("Сторона багатокутника повертає назад по собі")
+        for j in range(i + 2, n):
+            if (j + 1) % n != i and _touch(a, b, pts[j], pts[(j + 1) % n]):
+                raise ValueError("Сторони багатокутника перетинаються або торкаються")
+    return pts
+
+
+def polygon_rows(pts) -> dict[int, list[tuple[int, int]]]:
+    """{y: [(x0, x1), …)} — the tiles whose centre is inside (even-odd rule)."""
+    rows, n = {}, len(pts)
+    for y in range(min(p[1] for p in pts), max(p[1] for p in pts)):
+        xs = []
+        for i in range(n):
+            (x0, y0), (x1, y1) = pts[i], pts[(i + 1) % n]
+            if y0 > y1:
+                x0, y0, x1, y1 = x1, y1, x0, y0
+            if y0 <= y < y1:  # the centre line y + 1/2 crosses this side; first tile with its centre at or past it
+                dy = y1 - y0
+                xs.append(-((-((2 * x0 - 1) * dy + (2 * y + 1 - 2 * y0) * (x1 - x0))) // (2 * dy)))
+        xs.sort()
+        spans = [(a, b) for a, b in zip(xs[::2], xs[1::2]) if a < b]
+        if spans:
+            rows[y] = _join(spans)
+    return rows
+
+
+def _join(spans) -> list[tuple[int, int]]:
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
+
+
+def rows_to_rects(rows) -> list[list[int]]:
+    """Rows of spans -> rectangles [x, y, w, h] that do not overlap: equal spans of neighbouring rows are joined."""
+    done, live = [], {}
+    for y in sorted(rows):
+        now = {}
+        for sp in rows[y]:
+            r = live.get(sp)
+            if r and r[1] + r[3] == y:
+                r[3] += 1
+            else:
+                r = [sp[0], y, sp[1] - sp[0], 1]
+                done.append(r)
+            now[sp] = r
+        live = now
+    return sorted(done, key=lambda r: (r[1], r[0]))
+
+
+def stalls(x: int, y: int, w: int, h: int, dir: str = "N") -> list[int] | None:  # noqa: A002
+    """The part of a rectangle that whole parking places fill (3x5 facing N/S, 5x3 facing E/W), in its middle."""
+    sw, sh = (3, 5) if dir in ("N", "S") else (5, 3)
+    nw, nh = w // sw * sw, h // sh * sh
+    return [x + (w - nw) // 2, y + (h - nh) // 2, nw, nh] if nw and nh else None
+
+
+def chunk_rects(rects) -> list[list[int]]:
+    """Whole 8x8 chunks at least half covered by the rectangles (or the most covered one, for a small zone)."""
+    n: dict[tuple[int, int], int] = {}
+    for x, y, w, h in rects:
+        for cy in range(y // CHUNK, (y + h - 1) // CHUNK + 1):
+            dy = min(y + h, (cy + 1) * CHUNK) - max(y, cy * CHUNK)
+            for cx in range(x // CHUNK, (x + w - 1) // CHUNK + 1):
+                n[cx, cy] = n.get((cx, cy), 0) + dy * (min(x + w, (cx + 1) * CHUNK) - max(x, cx * CHUNK))
+    keep = [c for c, k in n.items() if 2 * k >= CHUNK * CHUNK] or [max(sorted(n), key=lambda c: n[c])]
+    rows: dict[int, list] = {}
+    for cx, cy in keep:
+        rows.setdefault(cy, []).append((cx, cx + 1))
+    return [[v * CHUNK for v in r] for r in rows_to_rects({y: _join(s) for y, s in rows.items()})]
+
+
+def _overlap(a, b) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def bounds(rects) -> list[int]:
+    x, y = min(r[0] for r in rects), min(r[1] for r in rects)
+    return [x, y, max(r[0] + r[2] for r in rects) - x, max(r[1] + r[3] for r in rects) - y]
+
+
+# ------------------------------------------------------------------ a zone
+
+def make(type: str, name: str = "", rect=None, points=None, dir: str = "N", face: bool = True,  # noqa: A002
+         z: int = 0) -> dict:
+    """A checked zone record; ValueError says what is wrong. Does not look at the map (see check)."""
+    if type not in TYPES:
+        raise ValueError(f"невідомий тип зони: {type}")
+    name, z = str(name or "").strip(), int(z)
+    if len(name) > MAX_NAME or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise ValueError(f"Назва зони: до {MAX_NAME} символів, без керівних")
+    if not -32 <= z <= 31:
+        raise ValueError("Рівень зони має бути від -32 до 31")
+    zone: dict = {"type": type, "name": name, "z": z}
+    if type == VEHICLE:
+        if z:
+            raise ValueError("Паркінг можливий лише на рівні землі")
+        if dir not in DIRS:
+            raise ValueError(f"напрям: {', '.join(DIRS)}")
+        zone.update(name=name or "parkingstall", dir=dir, face=bool(face))
+    elif type == ZOMBIES and not name:
+        raise ValueError("Виберіть, які зомбі тут будуть")
+    if (rect is None) == (points is None):
+        raise ValueError("Зона має бути або прямокутником, або багатокутником")
+    if rect is not None:
+        x, y, w, h = (int(v) for v in rect)
+        if w < 1 or h < 1:
+            raise ValueError("Зона порожня")
+        zone["rect"], rects = [x, y, w, h], [[x, y, w, h]]
+    else:
+        pts = check_polygon(points)
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        x, y, w, h = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+        zone["points"] = [list(p) for p in pts]
+    if w > MAX_SIDE or h > MAX_SIDE:
+        raise ValueError(f"Зона завелика: до {MAX_SIDE} клітинок на сторону")
+    if x < 0 or y < 0 or x + w > 30000 or y + h > 30000:
+        raise ValueError("Зона виходить за карту")
+    if rect is None:
+        rects = rows_to_rects(polygon_rows(pts))
+        if not rects:
+            raise ValueError("Багатокутник не накриває жодної клітинки")
+    if type == VEHICLE:
+        rects = [s for s in (stalls(*r, dir) for r in rects) if s]
+        if not rects:
+            raise ValueError("Тут не вміщується жодне місце для машини: потрібно 3×5 клітинок (на північ чи південь) "
+                             "або 5×3 (на схід чи захід)")
+    elif type in TERRAIN:
+        rects = chunk_rects(rects)
+    zone["rects"] = rects
+    return zone
+
+
+def places(zone: dict) -> int:
+    """How many cars fit."""
+    return sum(w * h for _, _, w, h in zone["rects"]) // 15 if zone["type"] == VEHICLE else 0
+
+
+@lru_cache(maxsize=1)
+def game_parking(map_folder: str = "Muldraugh, KY") -> tuple:
+    """Parking zones of the game's own map: ((x, y, w, h), …)."""
+    f = GAME_MAPS / map_folder / "objects.lua"
+    if not f.is_file():
+        return ()
+    rx = re.compile(r'type = "(?:ParkingStall|Vehicle)", x = (-?\d+), y = (-?\d+), z = 0, width = (\d+), height = (\d+)')
+    return tuple(tuple(map(int, m.groups())) for m in rx.finditer(f.read_text(encoding="utf-8", errors="replace")))
+
+
+def check(zone: dict, project: dict | None = None, skip: int | None = None, map_folder: str = "Muldraugh, KY") -> dict:
+    """Can the zone be there? -> {status: ok|warn|block, problems, warnings, zone, places}. skip: its own index
+    in the project when it is being edited."""
+    from . import lotsrc, placement
+    C = lotsrc.CELL
+    problems, warnings = [], []
+    known = names().get(zone["type"], ())
+    if known and zone["name"] not in known:
+        warnings.append(f"Назви «{zone['name']}» у файлах гри немає: зона діятиме лише з модом, який її додає.")
+    for i, o in enumerate((project or {}).get("game_zones", [])):
+        if i != skip and layer(o["type"]) == layer(zone["type"]) and o.get("z", 0) == zone["z"] \
+                and any(_overlap(a, b) for a in zone["rects"] for b in o["rects"]):
+            problems.append(f"Перетинається із зоною {i + 1} того самого виду.")
+    need = {(cx, cy) for x, y, w, h in zone["rects"]
+            for cx in range(x // C, (x + w - 1) // C + 1) for cy in range(y // C, (y + h - 1) // C + 1)}
+    if any(not (GAME_MAPS / map_folder / f"{cx}_{cy}.lotheader").exists() for cx, cy in need):
+        problems.append("Частина зони лежить поза картою гри.")
+    elif zone["type"] == VEHICLE:
+        cells = {c: placement._cell(*c, map_folder, (project or {}).get("mod_id")) for c in need}
+        _check_parking(zone, cells, problems, warnings)
+        n = sum(any(_overlap(r, g) for r in zone["rects"]) for g in game_parking(map_folder))
+        if n:
+            warnings.append(f"Тут уже є стоянка гри (зон: {n}): машин може стати більше, ніж місць.")
+    elif zone["type"] in TERRAIN and [zone.get("rect")] != zone["rects"]:
+        warnings.append("Природну зону вирівняно по квадратах 8×8: так її читає гра.")
+    return {"status": "block" if problems else "warn" if warnings else "ok", "problems": problems,
+            "warnings": warnings, "zone": zone, "places": places(zone)}
+
+
+def _check_parking(zone: dict, cells: dict, problems: list, warnings: list) -> None:
+    from . import lotsrc, placement
+    C, rooms = lotsrc.CELL, set()
+    for (cx, cy), data in cells.items():
+        for room in data[0].rooms if data else ():
+            if room.level >= 0 and room.name != "emptyoutside" and any(
+                    _overlap((cx * C + a, cy * C + b, w, h), r) for a, b, w, h in room.rects for r in zone["rects"]):
+                rooms.add(room.name)
+    if rooms:
+        problems.append("Паркінг заходить на будівлю (" + ", ".join(sorted(rooms)[:4]) + ").")
+    water = busy = 0
+    for x, y, w, h in zone["rects"]:
+        for X in range(x, x + w):
+            for Y in range(y, y + h):
+                tiles = placement._square_tiles(cells, X, Y, 0)
+                if any(t.startswith("blends_natural_02") for t in tiles):
+                    water += 1
+                elif any(not t.startswith(placement._FREE_PREFIXES + ("floors_", "street_")) for t in tiles):
+                    busy += 1
+    if water:
+        problems.append("Паркінг заходить на воду.")
+    if busy and not rooms:
+        warnings.append(f"На стоянці є дерева чи інші перешкоди (клітинок: {busy}): там машини можуть не з'явитися.")
+
+
+# ------------------------------------------------------------------ the project
+
+def has_any(p: dict) -> bool:
+    return bool(p.get("game_zones"))
+
+
+def _put(p: dict, zone: dict, index: int | None) -> dict:
+    r = check(zone, p, skip=index)
+    if r["problems"]:
+        raise ValueError(" ".join(r["problems"]))
+    if index is None:
+        if len(p.get("game_zones", [])) >= MAX_ZONES:
+            raise ValueError(f"У проєкті вже {MAX_ZONES} зон, більше не можна")
+        p.setdefault("game_zones", []).append(zone)
+    else:
+        p["game_zones"][index] = zone
+    return r
+
+
+def add(p: dict, **fields) -> dict:
+    """Add a zone (fields of make) to the project; returns its check."""
+    return _put(p, make(**fields), None)
+
+
+def _index(p: dict, index: int) -> int:
+    i = int(index)
+    if not 0 <= i < len(p.get("game_zones", [])):
+        raise ValueError(f"Немає зони {i + 1}")
+    return i
+
+
+def edit(p: dict, index: int, **fields) -> dict:
+    """Change some fields of zone #index; a new rect replaces points and the other way round."""
+    i = _index(p, index)
+    old = {k: v for k, v in p["game_zones"][i].items() if k != "rects"}
+    new = {k: v for k, v in fields.items() if v is not None}
+    if "rect" in new or "points" in new:
+        old.pop("rect", None)
+        old.pop("points", None)
+    if new.get("type", old["type"]) != old["type"] and "name" not in new:
+        old.pop("name")
+    return _put(p, make(**{**old, **new}), i)
+
+
+def remove(p: dict, index: int) -> dict:
+    i = _index(p, index)
+    p["game_zones"].pop(i)
+    if not p["game_zones"]:
+        p.pop("game_zones")
+    return p
+
+
+def summary(p: dict) -> list[str]:
+    out = []
+    for q in p.get("game_zones", []):
+        x, y, w, h = bounds(q["rects"])
+        t = TYPES[q["type"]][0]
+        if q["type"] == VEHICLE:
+            out.append(f"{t} «{q['name']}» на {x},{y}: місць для машин {places(q)}")
+        else:
+            out.append(f"{t}{' «' + q['name'] + '»' if q['name'] else ''} на {x},{y}: {w}×{h}")
+    return out
+
+
+def inside(zone: dict) -> list[int]:
+    """A square in the middle of the zone's biggest rectangle."""
+    x, y, w, h = max(zone["rects"], key=lambda r: r[2] * r[3])
+    return [x + w // 2, y + h // 2, zone.get("z", 0)]
+
+
+def test_result(p: dict, vals: dict) -> dict:
+    """What the in-game check found of the zones, in plain words."""
+    lines, ok = [], True
+    for i, q in enumerate(p.get("game_zones", [])):
+        got = vals.get("zones " + ",".join(map(str, inside(q))))
+        t = TYPES[q["type"]][0]
+        if got is None:
+            lines.append(f"Зону {i + 1} не перевірено: вона далеко від гравця.")
+        elif f"{q['type']}={q['name']}" in got.split(" "):
+            lines.append(f"Зона {i + 1} ({t}) є в грі.")
+        else:
+            ok = False
+            lines.append(f"Зони {i + 1} ({t}) у грі не видно.")
+    return {"ok": ok, "lines": lines}
+
+
+# ------------------------------------------------------------------ the mod file
+
+def _lstr(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def lua(p: dict) -> str:
+    rows = []
+    for q in p.get("game_zones", []):
+        car = f', dir = "{q["dir"]}", face = {"true" if q.get("face", True) else "false"}' if q["type"] == VEHICLE else ""
+        for x, y, w, h in q["rects"]:
+            rows.append(f'    {{ name = {_lstr(q["name"])}, type = "{q["type"]}", x = {x}, y = {y}, z = {q.get("z", 0)}, '
+                        f"w = {w}, h = {h}{car} }},")
+    return LUA_TEMPLATE.replace("%ZONES%", "\n".join(rows))
+
+
+LUA_TEMPLATE = r'''-- World Editor: game zones of this mod (parking, zombie types, terrain).
+-- Generated by the editor (Редактор світу): change them there, not here.
+-- Not in objects.lua on purpose: with that file the game wipes every zone in the cells of the mod's map.
+local ZONES = {
+%ZONES%
+}
+
+Events.OnLoadMapZones.Add(function()
+    local world, cars = getWorld(), false
+    for _, q in ipairs(ZONES) do
+        if q.type == "ParkingStall" then
+            cars = true
+            world:registerVehiclesZone(q.name, q.type, q.x, q.y, q.z, q.w, q.h,
+                { Direction = q.dir, FaceDirection = q.face })
+        else
+            world:registerZone(q.name, q.type, q.x, q.y, q.z, q.w, q.h)
+        end
+    end
+    if cars then world:checkVehiclesZones() end
+end)
+'''
+
+
+def write(root: Path, mod_id: str, p: dict) -> str | None:
+    """Write (or remove when the project has none) the zones Lua of a mod folder."""
+    f = Path(root) / "42" / "media" / "lua" / "server" / mod_id / LUA_NAME
+    if not has_any(p):
+        f.unlink(missing_ok=True)
+        return None
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(lua(p), encoding="utf-8", newline="\n")
+    return str(f)

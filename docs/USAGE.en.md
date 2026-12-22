@@ -72,6 +72,22 @@ Click any place on the map: the card has «Додати сюди у свій м�
 
 **Облаштувати бункер** (furnish the bunker; Project tab) does all at once: the start in the biggest room of the first real level (stairwells and elevator shafts are skipped), a stash in that room's corner and a zombie-free zone around the door. Underground the player gets a lit torch. Crates and cars are made once per world, the first time the place is loaded. The in-game check reports the crate and its item count, the car and the start point. All of it is `WorldEdExtras.lua` in the mod.
 
+## Game zones: parking, zombie type, terrain
+
+Project tab → «Game zones» → **+ Rectangle** or **+ Polygon** (also in the menu of a clicked place).
+
+- **Rectangle:** click one corner, then the opposite one.
+- **Polygon:** click the corners. Enter or a click on the first point finishes, Backspace removes the last corner, Esc cancels.
+- Drag the corners of a finished shape. The panel says at once whether the zone can be there and what is in the way.
+
+What it can be:
+
+- **Parking.** Choose the cars and where they face. One place is 3×5 squares (north or south) or 5×3 (east or west); the rest is cut off. Not on buildings or water. About one place in 6–9 gets a car: the game and the sandbox settings decide the chance.
+- **Zombie type.** Police, army, doctors, farm and the other types from the game's files.
+- **Terrain.** Town, forest, farm, farmland, road: it decides what foraging finds. The game reads it in 8×8 squares, so the shape is aligned to them.
+
+Zones of one kind cannot overlap, zones of different kinds can. They work only in a **new world**.
+
 ## Buildings from other mods
 
 «Каталог» → «З модів»:

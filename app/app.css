@@ -128,3 +128,4 @@ button.info:hover,button.info.on{color:#fff;border-color:var(--accent);backgroun
 /* embedded in the server configurator: its colours, no own title bar items */
 :root[data-embedded="1"]:not([data-theme="light"]){--bg:#0b1120;--panel:#111a2e;--panel2:#16213a;--line:#24324f;--text:#e6ebf5;--muted:#94a3b8}
 :root[data-embedded="1"] #helpBtn{display:none}
+#check label.zn{display:flex;margin:6px 0}#check label.zn span{flex:0 0 130px;color:#8a93a3}#check label.zn select{flex:1;min-width:0}#check .hidden{display:none}

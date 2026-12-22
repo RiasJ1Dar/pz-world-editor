@@ -639,6 +639,59 @@ def extra_check(kind: str, x: int, y: int, z: int = 0) -> list[str]:
     return out
 
 
+# ------------------------------------------------------------------ game zones: parking, zombie types, terrain
+
+def zones_catalog() -> dict:
+    from . import zones
+    return zones.catalog()
+
+
+def zone_check(type: str, name: str = "", rect: list[int] | None = None, points: list[list[int]] | None = None,  # noqa: A002
+               dir: str = "N", face: bool = True, z: int = 0, mod_id: str | None = None,  # noqa: A002
+               index: int | None = None) -> dict:
+    """Can this zone be there; nothing is written. index: the project's zone it would replace."""
+    from . import zones
+    try:
+        zone = zones.make(type, name, rect, points, dir, face, z)
+    except ValueError as e:
+        return {"status": "block", "problems": [str(e)], "warnings": [], "zone": None, "places": 0}
+    return zones.check(zone, project_open(mod_id) if mod_id else None, skip=index)
+
+
+def _zone_done(mod_id: str, p: dict, r: dict | None = None) -> dict:
+    p.pop("mtime", None)
+    placement.save_draft(p)
+    return {**project_open(mod_id), **({"check_warnings": r["warnings"]} if r else {})}
+
+
+@history.undoable
+def zone_add(mod_id: str, type: str, name: str = "", rect: list[int] | None = None,  # noqa: A002
+             points: list[list[int]] | None = None, dir: str = "N", face: bool = True, z: int = 0) -> dict:  # noqa: A002
+    """Add a game zone (rect [x, y, w, h] or polygon corners) to the project."""
+    from . import zones
+    p = project_open(mod_id)
+    return _zone_done(mod_id, p, zones.add(p, type=type, name=name, rect=rect, points=points, dir=dir, face=face, z=z))
+
+
+@history.undoable
+def zone_edit(mod_id: str, index: int, type: str | None = None, name: str | None = None,  # noqa: A002
+              rect: list[int] | None = None, points: list[list[int]] | None = None, dir: str | None = None,  # noqa: A002
+              face: bool | None = None, z: int | None = None) -> dict:
+    """Change the given fields of game zone #index."""
+    from . import zones
+    p = project_open(mod_id)
+    return _zone_done(mod_id, p, zones.edit(p, index, type=type, name=name, rect=rect, points=points, dir=dir,
+                                            face=face, z=z))
+
+
+@history.undoable
+def zone_remove(mod_id: str, index: int) -> dict:
+    from . import zones
+    p = project_open(mod_id)
+    zones.remove(p, index)
+    return _zone_done(mod_id, p)
+
+
 # ------------------------------------------------------------------ into the player's game
 
 def _copy_into_game(src: Path, name: str) -> dict:
@@ -691,10 +744,12 @@ def install_to_game(mod_id: str) -> dict:
         steps.append(f"Для ліфта в бункері підпишіться в Steam Workshop на Bunker Lift ({basements.LIFT_WORKSHOP_ID}).")
     if maps:
         steps.append(f"Під час створення світу виберіть карту «{maps[0]}» над «Muldraugh, KY» (перенесені й знесені будинки).")
-    from . import extras
+    from . import extras, zones
     proj = project_open(mod_id)
     if extras.has_any(proj):
         steps.append("Що ще є в моді: " + "; ".join(extras.summary(proj)) + ".")
+    if zones.has_any(proj):
+        steps.append("Зони гри: " + "; ".join(zones.summary(proj)) + ".")
     steps.append("Створіть новий світ: у вже почату гру підвали й зміни карти не потраплять.")
     return {"installed": done, "name": name, "lift": lift, "maps": maps, "steps": steps}
 
@@ -718,6 +773,8 @@ def test_start(mod_id: str) -> dict:
             if not p.get("placements"):
                 if p.get("spawn") or ex_sq:
                     return run_extras(ex_sq)
+                if p.get("game_zones") and not (p.get("cleared") or p.get("demolished") or p.get("moved")):
+                    return run_zones()
                 return run_map_edit()
             q = p["placements"][0]
             f = placement.footprint(q["basement"], q["x"], q["y"])
@@ -743,6 +800,19 @@ def test_start(mod_id: str) -> dict:
                                  levels=sorted({sp["z"], 0}), squares=ex_sq, timeout=420)
         vals = (r.get("result") or {}).get("values", {})
         ex = _extras_result(p, vals)
+        _tests[tid] = {"state": "done", "mod_id": mod_id, "kind": "extras", "ok": ex["ok"], "extras": ex,
+                       "result": vals, "screenshot": r.get("screenshot"), "exit_code": r.get("exit_code"),
+                       "profile": r.get("profile")}
+        if r.get("exit_code"):
+            _tests[tid]["output"] = r.get("output", [])
+
+    def run_zones():
+        """Only game zones: stand in the first one and ask the game which zones it has there."""
+        from . import zones
+        at = [zones.inside(q) for q in p["game_zones"]]
+        r = preview.game_preview(*at[0], [built["mod"]], radius=8, levels=[0], squares=at, timeout=420)
+        vals = (r.get("result") or {}).get("values", {})
+        ex = zones.test_result(p, vals)
         _tests[tid] = {"state": "done", "mod_id": mod_id, "kind": "extras", "ok": ex["ok"], "extras": ex,
                        "result": vals, "screenshot": r.get("screenshot"), "exit_code": r.get("exit_code"),
                        "profile": r.get("profile")}
@@ -1032,6 +1102,39 @@ def register(mcp) -> None:
         key in the glove box, full tank), zone (no zombies within r squares of x,y) or spawn (new single-player
         games start at x,y,z). Saved with editor_build_mod."""
         return extra_add(mod_id, kind, x, y, z, kits, script, dir, r)
+
+    @mcp.tool(name="editor_zones_catalog")
+    def _zones_catalog() -> dict:
+        """Game zone types (parking, zombie type, terrain), the names the game knows for them and the limits."""
+        return zones_catalog()
+
+    @mcp.tool(name="editor_zone_check")
+    def _zone_check(type: str, name: str = "", rect: list[int] | None = None, points: list[list[int]] | None = None,  # noqa: A002
+                    dir: str = "N", face: bool = True, z: int = 0, mod_id: str | None = None,  # noqa: A002
+                    index: int | None = None) -> dict:
+        """Can a game zone be there? Writes nothing. Same fields as editor_zone_add; index = a zone being changed."""
+        return zone_check(type, name, rect, points, dir, face, z, mod_id, index)
+
+    @mcp.tool(name="editor_zone_add")
+    def _zone_add(mod_id: str, type: str, name: str = "", rect: list[int] | None = None,  # noqa: A002
+                  points: list[list[int]] | None = None, dir: str = "N", face: bool = True, z: int = 0) -> dict:  # noqa: A002
+        """Add a game zone to a project: type=ParkingStall (name = car list, dir N/S needs 3x5 squares per car,
+        E/W 5x3), ZombiesType (name = outfit list, e.g. Police) or terrain (TownZone, Forest, Farm…, snapped to
+        8x8). Area: rect [x, y, w, h] or points [[x, y], …] on tile corners. Names: editor_zones_catalog.
+        Works in new worlds only. Saved with editor_build_mod."""
+        return zone_add(mod_id, type, name, rect, points, dir, face, z)
+
+    @mcp.tool(name="editor_zone_edit")
+    def _zone_edit(mod_id: str, index: int, type: str | None = None, name: str | None = None,  # noqa: A002
+                   rect: list[int] | None = None, points: list[list[int]] | None = None,
+                   dir: str | None = None, face: bool | None = None, z: int | None = None) -> dict:  # noqa: A002
+        """Change the given fields of game zone #index (0-based)."""
+        return zone_edit(mod_id, index, type, name, rect, points, dir, face, z)
+
+    @mcp.tool(name="editor_zone_remove")
+    def _zone_remove(mod_id: str, index: int) -> dict:
+        """Remove game zone #index (0-based) from a project."""
+        return zone_remove(mod_id, index)
 
     @mcp.tool(name="editor_extra_remove")
     def _extra_remove(mod_id: str, kind: str, index: int = 0) -> dict:
