@@ -369,6 +369,38 @@ class Yards(unittest.TestCase):
         self.assertEqual({(x, y) for y, r in enumerate(p["levels"]["0"]) for x, v in enumerate(r) if v}, area)
         self.assertEqual(plans.check(p)["status"], "ok")
 
+    def test_a_closed_yard_has_its_door_and_is_no_way_in(self):
+        def doors(p):
+            v = plans.View(p)
+            yard = set().union(*v.yards())
+            keys = [k for k, e in p["edges"].items() if e["kind"] == "door" and k.startswith("0,")]
+            sides = [{(x, y), (x, y - 1) if s == "N" else (x - 1, y)} for _, x, y, s in ((*map(int, k.split(",")[:3]), k[-1]) for k in keys)]
+            out = [q for q in sides if any(v.room(*c, 0) is None for c in q)]
+            return sum(bool(q & yard) for q in out), sum(not q & yard for q in out)
+        for kind in ("school", "industrial", "shop", "clinic", "warehouse"):
+            for box, seed in (((50, 44), 5), ((33, 60), 2), ((21, 37), 3)):
+                with self.subTest(kind, box=box):
+                    w, h = box
+                    area = outline.squares(outline.with_yard(self.box(0, 0, w, h), [self.box(7, 8, w - 14, h - 19)]))
+                    p = realmap._own_bare(kind, w, h, 1, [outline.text(area, h)], seed)
+                    yard, street = doors(p)
+                    self.assertGreaterEqual(yard, 1)
+                    self.assertGreaterEqual(street, 2 if len(area) > plans.BIG_HALL else 1)
+                    self.assertEqual(plans.check(p)["status"], "ok", plans.check(p))
+
+    def test_a_yard_door_alone_lets_nobody_in(self):
+        area = outline.squares(outline.with_yard(self.box(0, 0, 21, 21), [self.box(7, 7, 7, 7)]))
+        p = plans.clean({"name": "x", "w": 21, "h": 21, "rooms": [{"name": "hall"}], "stairs": [], "things": [],
+                         "levels": {"0": [[int((x, y) in area) for x in range(21)] for y in range(21)]},
+                         "edges": {"0,10,7,N": {"kind": "door"}}, "style": {}, "roof": {"type": "flat"}})
+        self.assertFalse(plans.reach(plans.View(p))[0])
+        self.assertEqual(len(plans.reach(plans.View(plans.auto_openings(p)))[0]), len(area))
+
+    def test_no_room_one_square_wide(self):
+        g = {(x, y): "hall" if y < 2 else "classroom#1" for x in range(20) for y in range(3)} | {(x, y): "classroom#1" for x in range(6) for y in range(2, 6)}
+        plangen._tails(g)
+        self.assertEqual({q for q, k in g.items() if k != "hall"}, {(x, y) for x in range(6) for y in range(2, 6)})
+
     def test_no_pole_beside_a_block(self):
         for kind, w, h in (("flats", 3, 5), ("flats", 6, 9), ("home", 5, 5), ("shop", 6, 12)):
             taken = [bytearray(80) for _ in range(80)]

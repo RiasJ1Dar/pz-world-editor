@@ -9,10 +9,15 @@ import math
 import struct
 import zlib
 
-KNOTS = 150  # the greatest number of knots along a side
-STIFF = .25  # how unwilling neighbouring knots are to be turned differently
-SOFT = .06  # how firmly the ground nobody has built on keeps its shape, beside 1 for a dense quarter
+KNOTS, MESH = 360, 48  # the greatest number of knots along a side; the least squares between two of them: half a yard
+STIFF = (2, .5, .15, .05, .015)  # how unwilling places 96 squares apart are to be turned differently: the program tries them all
+CROOKED = 12  # degrees between a house and the axes that catch the eye
+PRESSED, HARM = .7, .15  # ground that lost so much of its area is spoilt; what a spoilt house weighs beside a crooked one: one of ten
+# finds no place there any more
+SAMPLE, SAMPLES = 2500, 4  # squares a side of a part of a big town where it is tried, and how many parts
+SOFT = .02  # how firmly the ground nobody has built on keeps its shape, beside 1 for a dense quarter: streets and wastes give way
 ROUNDS = 5
+AGAIN = .35  # what a quarter was not turned by the first time is asked for once more, up to so many radians
 Q = math.pi / 2
 
 
@@ -56,51 +61,145 @@ class Net:
         return a, b
 
 
-def net(lines: list, size: int) -> Net | None:
-    """lines: [(points, weight)] on the squares of the map: streets and the walls of houses."""
-    step = max(32, size / KNOTS)
-    w = h = math.ceil(size / step) + 1
-    all_ = Net(step, w, h, [0.0] * (w * h), [0.0] * (w * h))
-    turn = [0.0] * (w * h)
+def crooked(lines: list, n: Net | None = None) -> float:
+    """The share of the houses, by the length of their walls, that stand askew to the axes, 0..1."""
+    far = bad = 0.0
+    for pts, _, house in lines:
+        if not house:
+            continue
+        c = s = d = 0.0
+        q = [n.move(*p) for p in pts] if n else pts
+        for (ax, ay), (bx, by) in zip(q, q[1:]):
+            k, a = math.hypot(bx - ax, by - ay), 4 * math.atan2(by - ay, bx - ax)
+            c, s, d = c + k * math.cos(a), s + k * math.sin(a), d + k
+        far += d
+        bad += d * (abs(math.degrees(math.atan2(s, c)) / 4) > CROOKED)
+    return bad / far if far else 0.0
+
+
+def pressed(lines: list, n: Net) -> float:
+    """The share of the houses, by the length of their walls, where the ground is pressed together."""
+    far = bad = 0.0
+    for pts, _, house in lines:
+        if house:
+            d = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+            x, y, k = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), n.step / 2
+            (a, b), (c, e), (g, h), (i, j) = n.move(x - k, y), n.move(x + k, y), n.move(x, y - k), n.move(x, y + k)
+            far += d
+            bad += d * ((c - a) * (j - h) - (e - b) * (i - g) < PRESSED * n.step ** 2)
+    return bad / far if far else 0.0
+
+
+def samples(lines: list, size: int) -> list[tuple[list, int]]:
+    """The parts of a big town with the most houses, to try things on: each as lines of its own."""
+    if size <= SAMPLE * 1.5:
+        return [(lines, size)]
+    at, many = {}, {}
+    for q in lines:
+        k = int(q[0][0][0] // SAMPLE), int(q[0][0][1] // SAMPLE)
+        at.setdefault(k, []).append(q)
+        many[k] = many.get(k, 0) + (len(q[0]) if q[2] else 0)
+    return [([([(x - i * SAMPLE, y - j * SAMPLE) for x, y in pts], much, house) for pts, much, house in at[i, j]], SAMPLE)
+            for i, j in sorted(many, key=lambda k: (-many[k], k))[:SAMPLES]]
+
+
+def best(lines: list, size: int) -> tuple[Net | None, float, float]:
+    """The program finds itself what does the most good: it turns the ground under the houses more and more freely and weighs the
+    houses that got straight against the ground that was spoilt; in a big town it tries that on the densest quarters.
+    -> (the net, the share of crooked houses before, the share after)"""
+    before, parts = crooked(lines), samples(lines, size)
+    least, chosen, nets = sum(crooked(q) for q, _ in parts), None, []
+    for stiff in STIFF:
+        nets = [(q, net(q, n, stiff)) for q, n in parts]
+        v = sum(crooked(q, n) + HARM * pressed(q, n) if n else crooked(q) for q, n in nets)
+        if v < least:
+            least, chosen = v, stiff
+        elif v > least + .02 * len(parts):  # it only gets worse from here
+            break
+    got = chosen and net(lines, size, chosen)
+    after = crooked(lines, got) if got else before
+    return (got, before, after) if after < before else (None, before, before)
+
+
+def net(lines: list, size: int, stiff: float = .05) -> Net | None:
+    """lines: [(points, weight, is it a house)] on the squares of the map: streets and the walls of houses. First a coarse net, then
+    finer ones that begin with what the coarse one has found: a city would take too long otherwise."""
+    fine = max(MESH, size / KNOTS)
+    found = None
+    for step in [fine * k for k in (8, 4, 2) if size / fine / k > 6] + [fine]:
+        if not (found := _level(lines, size, step, found, stiff)):
+            return None
+    _unfold(found[0])
+    return found[0]
+
+
+def _gather(lines: list, step: float, w: int, h: int) -> tuple[list, list]:
     c, s = [0.0] * (w * h), [0.0] * (w * h)
     for pts, much in lines:
         for (ax, ay), (bx, by) in zip(pts, pts[1:]):
             far = math.hypot(bx - ax, by - ay)
-            for k in range(n := max(1, math.ceil(far / step))) if far > 2 else ():
+            if far <= 2:
+                continue
+            a, n = 4 * math.atan2(by - ay, bx - ax), max(1, math.ceil(far / step))
+            u, v = math.cos(a) * far / n * much, math.sin(a) * far / n * much
+            for k in range(n):
                 i, j = round((ax + (bx - ax) * (k + .5) / n) / step), round((ay + (by - ay) * (k + .5) / n) / step)
                 if 0 <= i < w and 0 <= j < h:
-                    a = 4 * math.atan2(by - ay, bx - ax)
-                    c[j * w + i] += math.cos(a) * far / n * much
-                    s[j * w + i] += math.sin(a) * far / n * much
+                    c[j * w + i] += u
+                    s[j * w + i] += v
+    return c, s
+
+
+def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float) -> tuple[Net, Net] | None:
+    """-> (the net, the turns as a net whose dx they are)"""
+    w = h = math.ceil(size / step) + 1
+    n = w * h
+    c1, s1 = _gather([(p, 1) for p, _, house in lines if house], step, w, h)
+    c2, s2 = _gather([(p, .5) for p, _, house in lines if not house], step, w, h)
+    c, s = [a + b for a, b in zip(c1, c2)], [a + b for a, b in zip(s1, s2)]
     sure = [min(1.0, math.hypot(a, b) / (1.5 * step)) for a, b in zip(c, s)]
     lean = [-math.atan2(b, a) / 4 for a, b in zip(c, s)]
     if not any(sure):
         return None
-    one_r, one_d = [float(p % w < w - 1) for p in range(w * h)], [float(p // w < h - 1) for p in range(w * h)]
-    own = [v / STIFF for v in sure]
+    all_, turn = Net(step, w, h, [0.0] * n, [0.0] * n), [0.0] * n
+    if old:
+        for p in range(n):
+            x, y = p % w * step, p // w * step
+            u, v = old[0].move(x, y)
+            all_.dx[p], all_.dy[p], turn[p] = u - x, v - y, old[1].move(x, y)[0] - x
+    one_r, one_d = [float(p % w < w - 1) for p in range(n)], [float(p // w < h - 1) for p in range(n)]
+    own = [v / (stiff * (96 / step) ** 2) for v in sure]
     for _ in range(ROUNDS):  # a quarter of a turn more or less is the same: each time the nearest one
         want = [(a + round((t - a) / Q) * Q) * o for a, t, o in zip(lean, turn, own)]
         _solve(turn, w, h, one_r, one_d, own, want, 40, 1.6)
     # the net whose every mesh is turned so and is stretched as little as can be, least of all where houses stand
-    hold = [SOFT + v for v in sure]
-    right = [min(hold[p], hold[p + 1]) if one_r[p] else 0.0 for p in range(w * h)]
-    down = [min(hold[p], hold[p + w]) if one_d[p] else 0.0 for p in range(w * h)]
-    ex, ey = [0.0] * (w * h), [0.0] * (w * h)
-    cos, sin = [math.cos(t) - 1 for t in turn], [math.sin(t) for t in turn]
-    for p in range(w * h):
-        if k := right[p]:
-            a, b = (cos[p] + cos[p + 1]) / 2 * step * k, (sin[p] + sin[p + 1]) / 2 * step * k
-            ex[p], ey[p], ex[p + 1], ey[p + 1] = ex[p] - a, ey[p] - b, ex[p + 1] + a, ey[p + 1] + b
-        if k := down[p]:
-            a, b = -(sin[p] + sin[p + w]) / 2 * step * k, (cos[p] + cos[p + w]) / 2 * step * k
-            ex[p], ey[p], ex[p + w], ey[p + w] = ex[p] - a, ey[p] - b, ex[p + w] + a, ey[p + w] + b
-    none, r = [0.0] * (w * h), 2 / (1 + math.sin(math.pi / w))
-    for x, e in ((all_.dx, ex), (all_.dy, ey)):
-        _solve(x, w, h, right, down, none, e, 60 + 5 * w, r)
-        m = sum(x) / len(x)
-        x[:] = [v - m for v in x]
-    _unfold(all_)
-    return all_
+    hold = [SOFT + min(1.0, math.hypot(a, b) / step) for a, b in zip(c1, s1)]
+    right = [min(hold[p], hold[p + 1]) if one_r[p] else 0.0 for p in range(n)]
+    down = [min(hold[p], hold[p + w]) if one_d[p] else 0.0 for p in range(n)]
+    none, goal = [0.0] * n, turn[:]
+    times = min(60 + 5 * w, 160) if old else 60 + 5 * w
+    r = 2 / (1 + math.sin(math.pi / min(w, 60)))
+    for again in range(2):
+        ex, ey = [0.0] * n, [0.0] * n
+        cos, sin = [math.cos(t) - 1 for t in turn], [math.sin(t) for t in turn]
+        for p in range(n):
+            if k := right[p]:
+                a, b = (cos[p] + cos[p + 1]) / 2 * step * k, (sin[p] + sin[p + 1]) / 2 * step * k
+                ex[p], ey[p], ex[p + 1], ey[p + 1] = ex[p] - a, ey[p] - b, ex[p + 1] + a, ey[p + 1] + b
+            if k := down[p]:
+                a, b = -(sin[p] + sin[p + w]) / 2 * step * k, (cos[p] + cos[p + w]) / 2 * step * k
+                ex[p], ey[p], ex[p + w], ey[p + w] = ex[p] - a, ey[p] - b, ex[p + w] + a, ey[p + w] + b
+        for x, e in ((all_.dx, ex), (all_.dy, ey)):
+            _solve(x, w, h, right, down, none, e, times, r)
+            m = sum(x) / len(x)
+            x[:] = [v - m for v in x]
+        if not again:
+            for p in range(n):
+                q = p - (p % w == w - 1) - w * (p // w == h - 1)
+                a, b = 1 + (all_.dx[q + 1] - all_.dx[q]) / step, (all_.dy[q + 1] - all_.dy[q]) / step
+                c_, d = (all_.dx[q + w] - all_.dx[q]) / step, 1 + (all_.dy[q + w] - all_.dy[q]) / step
+                turn[p] += max(-AGAIN, min(AGAIN, goal[p] - math.atan2(b - c_, a + d))) * sure[p]
+    return all_, Net(step, w, h, goal, none)
 
 
 LEAST = .45  # a mesh may lose so much of its area, not more
@@ -132,7 +231,7 @@ def _unfold(n: Net) -> None:
 def askew(lines: list, n: Net | None = None) -> float:
     """How many degrees the lines stand off the axes, on average."""
     far = off = 0.0
-    for pts, much in lines:
+    for pts, much, *_ in lines:
         q = [n.move(*p) for p in pts] if n else pts
         for (ax, ay), (bx, by) in zip(q, q[1:]):
             d = math.hypot(bx - ax, by - ay) * much

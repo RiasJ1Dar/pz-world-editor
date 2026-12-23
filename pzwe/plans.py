@@ -293,6 +293,26 @@ class View:
     def shafts(self) -> set:
         return {(*q, s["z"] + 1) for s in self.p["stairs"] for q in self.steps(s)[1:4]}
 
+    def yards(self) -> list[set]:
+        """Squares of the ground floor under the open sky with the building all round: [(x, y), ...] for every yard."""
+        w, h = self.p["w"], self.p["h"]
+        left = {(x, y) for x in range(-1, w + 1) for y in range(-1, h + 1) if self.room(x, y, 0) is None}
+        out = []
+        for start in [(-1, -1), *sorted(left)]:
+            if start not in left:
+                continue
+            left.discard(start)
+            piece, todo = {start}, [start]
+            while todo:
+                x, y = todo.pop()
+                for dx, dy in STEP.values():
+                    if (o := (x + dx, y + dy)) in left:
+                        left.discard(o)
+                        piece.add(o)
+                        todo.append(o)
+            out.append(piece)
+        return out[1:]  # the first one is the land outside
+
     def parts(self) -> list[tuple[int, int, set]]:
         """Rooms as the game counts them: every separate piece on every level, [(room, z, squares)]."""
         left, out = {k: r for k, r in self.at_.items()}, []
@@ -431,8 +451,9 @@ def reach(v: View) -> tuple[set, set]:
             stop.add((*q[i], s["z"]))
         links.setdefault((*q[4], s["z"]), []).append((*q[0], s["z"] + 1))
         links.setdefault((*q[0], s["z"] + 1), []).append((*q[4], s["z"]))
-    free = {k for k in v.at_ if k not in stop and k not in shafts}
-    out = {(x, y, 0) for x in range(-1, p["w"] + 1) for y in range(-1, p["h"] + 1) if (x, y, 0) not in v.at_ and (x, y, 0) not in stop}
+    yards = {(*q, 0) for piece in v.yards() for q in piece if (*q, 0) not in v.at_}  # one has to get there through the building
+    free = {k for k in v.at_.keys() | yards if k not in stop and k not in shafts}
+    out = {(x, y, 0) for x in range(-1, p["w"] + 1) for y in range(-1, p["h"] + 1) if (x, y, 0) not in v.at_ and (x, y, 0) not in stop} - yards
     seen, todo = set(out), deque(out)
     while todo:
         x, y, z = k = todo.popleft()
@@ -445,7 +466,7 @@ def reach(v: View) -> tuple[set, set]:
             if o not in seen and o in free:
                 seen.add(o)
                 todo.append(o)
-    return seen - out, set(v.at_)
+    return seen - out - yards, set(v.at_)
 
 
 def _lvl(z: int) -> str:
@@ -502,6 +523,7 @@ def check(plan: dict) -> dict:
 
 # ---------------------------------------------------------------- done by itself: doors, windows, furniture
 
+BIG_HALL = 600  # squares of the ground floor: a bigger building gets a second door
 HALL = ("hall", "livingroom", "lobby", "corridor", "kitchen")
 
 
@@ -512,6 +534,8 @@ def auto_openings(plan: dict, z: int | None = None) -> dict:
     v = View(p)
     pieces = v.parts()
     where = {(x, y, zz): i for i, (_, zz, piece) in enumerate(pieces) for x, y in piece}
+    yards = {-2 - n: q for n, q in enumerate(v.yards())}  # a door to a yard is no way in from the street
+    where |= {(*q, 0): n for n, piece in yards.items() for q in piece if (*q, 0) not in where}
     busy = {(*a, s["z"]) for s in p["stairs"] for a in v.steps(s)[1:4]} | v.shafts()
     busy |= {(t["x"] + a, t["y"] + b, t["z"] + c) for t in p["things"] for a, b, c, tile in decor.parts_of(t["tile"]) if _solid(tile)}
     name = lambda i: p["rooms"][pieces[i][0]]["name"]  # noqa: E731
@@ -575,6 +599,8 @@ def auto_openings(plan: dict, z: int | None = None) -> dict:
             _door(p, links[k])
             joined[k] = True
             spread()
+        if zz == 0:
+            _more_doors(p, links, joined, {i for i in got if i >= 0 and i in ids}, yards, rank, where, sum(len(pieces[i][2]) for i in ids))
     v = View(p)
     for (a, b), q in links.items():
         if b >= 0 and pieces[b][0] not in v.porch or pieces[a][0] in v.porch or pieces[a][1] < 0:
@@ -600,6 +626,29 @@ def auto_openings(plan: dict, z: int | None = None) -> dict:
                     if c is not None:
                         run.append(c)
     return p
+
+
+def _more_doors(p: dict, links: dict, joined: dict, got: set, yards: dict, rank, where: dict, area: int) -> None:
+    """A way into every yard, and a back door for a big building with one door only."""
+    for n, piece in yards.items():
+        ways = [(rank(k[0]), -len(q), k) for k, q in links.items() if k[1] == n and k[0] in got]
+        if len(piece) >= 6 and ways and not any(n in k for k in joined):
+            _door(p, links[min(ways)[2]])
+    at = lambda key: tuple(int(c) for c in key.split(",")[1:3])  # noqa: E731
+    doors = []
+    for key, e in p["edges"].items():
+        if e["kind"] == "door" and key.startswith("0,"):
+            x, y = at(key)
+            if -1 in (where.get((x, y, 0), -1), where.get((x, y - 1, 0) if key[-1] == "N" else (x - 1, y, 0), -1)):
+                doors.append((x, y))
+    if area <= BIG_HALL or len(doors) != 1:
+        return
+    far = lambda key: abs(at(key)[0] - doors[0][0]) + abs(at(key)[1] - doors[0][1])  # noqa: E731
+    ways = [(far(key) - 5 * rank(k[0]), k, key) for k, q in links.items() if k[1] == -1 and k[0] in got and rank(k[0]) < 20
+            for key, corner in q if not corner and p["edges"].get(key, {}).get("kind", "wall") == "wall"]
+    if ways:
+        _, k, best = max(ways)
+        _door(p, [(key, c) for key, c in links[k] if far(key) >= far(best) - 6 and p["edges"].get(key, {}).get("kind", "wall") == "wall"])
 
 
 def _door(p: dict, places: list, south: bool = False) -> None:

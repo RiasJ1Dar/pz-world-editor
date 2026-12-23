@@ -166,6 +166,21 @@ def grounds(sky: dict) -> dict:
     return out
 
 
+GREEN, GREY = 9, 1  # so much greener than red: a lawn; less than the second: asphalt alone, between them both side by side
+
+
+def paved(sky: dict, built: object = None, below: int = GREEN) -> object:
+    """A mask of the squares without grass between the houses: built-up or bare in the one picture and not green in the other.
+    built: a mask where the picture of 2016 is too old to ask, because the houses are newer."""
+    from PIL import Image, ImageChops, ImageFilter
+    red, green, _ = sky["photo"].filter(ImageFilter.MedianFilter(3)).split()
+    grey = ImageChops.subtract(green, red, 1, 128).point([255 if v - 128 < below else 0 for v in range(256)])
+    if built is not None:
+        grey = ImageChops.lighter(grey, built)
+    town = sky["cover"].point([255 if v in (TOWN, BARE) else 0 for v in range(256)])
+    return ImageChops.multiply(town, grey).filter(ImageFilter.ModeFilter(3)).convert("L")
+
+
 def step(size: int) -> int:
     """Squares of the map in a pixel of the pictures below."""
     return 4 if size <= 4096 else 8

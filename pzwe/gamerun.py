@@ -12,6 +12,7 @@ Window capture and clicks use pywin32 / pywinauto, so nothing outside the editor
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -145,13 +146,30 @@ def mod_id(d: Path) -> str:
     return d.name
 
 
+def _unused(mod: Path):
+    """What the game never reads: the editor's own copies of a big map (gigabytes) beside the mod's files."""
+    return lambda folder, names: {"worlded-base"} & set(names) if Path(folder) == mod else set()
+
+
+def _put(src, dst):
+    """The files of a map are only read by the game: a second name for the same file is there at once, a copy of
+    a big town takes many minutes. Everything else, and a map on another disk, is copied."""
+    if str(src).endswith((".lotpack", ".lotheader")) or Path(src).name.startswith("chunkdata_"):
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
+
+
 def prepare(profile: Path, mods: list[Path], probe, lang: str, args: dict | None = None) -> list[str]:
     (profile / "mods").mkdir(parents=True)
     (profile / "home").mkdir()
     (profile / "temp").mkdir()
     ids = []
     for m in mods:
-        shutil.copytree(m, profile / "mods" / m.name)
+        shutil.copytree(m, profile / "mods" / m.name, copy_function=_put, ignore=_unused(m))
         ids.append(mod_id(m))
     if probe is not False:
         qa = profile / "mods" / QA

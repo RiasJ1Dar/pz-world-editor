@@ -13,7 +13,7 @@ Commands (one line each; the answer is one line of text):
   pos                   where the player is (x,y,z, room)
   sq X Y Z              objects on a square, its room, whether it has a floor
   rooms X Y R Z1 Z2     rooms within R squares of X,Y on levels Z1..Z2 (name@z) and floor counts
-  walk X Y Z            start walking there (path-finding, stairs included); check later with pos
+  walk X Y Z            start walking there (path-finding, stairs included; a pause is ended); check later with pos
   hour H                set the time of day
   ui off | ui on        hide / show the game's panels (clean screenshots)
   doors open [R]        unlock and open every door within R squares on all levels, and doors that load later
@@ -89,6 +89,8 @@ function C.walk(a)
     local s = square(tonumber(a[1]), tonumber(a[2]), tonumber(a[3] or 0))
     if not s then return "target not loaded" end
     local p = getPlayer()
+    local speed = UIManager.getSpeedControls()  -- nobody walks in a paused game
+    if speed and speed:getCurrentGameSpeed() == 0 then speed:SetCurrentGameSpeed(1) end
     ISTimedActionQueue.clear(p)
     ISTimedActionQueue.add(ISWalkToTimedAction:new(p, s))
     return "walking"

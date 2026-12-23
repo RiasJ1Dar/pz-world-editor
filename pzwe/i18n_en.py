@@ -782,6 +782,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "в іншому будинку {}": "in another house {0}",
     "Перевірено всі будинки ({}): жоден не стоїть на дорозі, на колії, у воді чи в іншому будинку":
         "All houses checked ({0}): none stands on a street, on rails, in the water or in another house",
+    "Землю повернуто разом із кварталами: будинків, що стояли б криво до вулиць, було {} %, лишилося {} %":
+        "The ground was turned together with its quarters: {0} % of the houses would have stood askew to the streets, {1} % still do",
     "Щоб у місті було що шукати, додано: {}": "Added so that the town is worth searching: {0}",
     "Для карти такого розміру поруч із картою гри немає вільного місця: виберіть окремий світ або місто гри, замість якого вона стане": "There is no free place of this size beside the map of the game: choose a world of its own or a town of the game to put it in place of",
     "Розмір карти: від 256 до {} з кроком 256": "Size of the map: from 256 to {0} in steps of 256",

@@ -85,6 +85,9 @@ USE_OF = {v: k for k, vs in AMENITY.items() for v in vs}
 
 # ---------------------------------------------------------------- where a point of the Earth lies on the map
 
+LESS = .88
+
+
 class Frame:
     def __init__(self, lat: float, lon: float, size: int, scale: float, turn: float, bend_: dict | None = None):
         """bend_: {"lat", "lon": the middle of its net, "net": bend.text()}: every quarter turned with its streets."""
@@ -108,6 +111,21 @@ class Frame:
             x, y = self.bend.move(x + self.to[0], y + self.to[1])
             return x + self.off[0], y + self.off[1]
         return x, y
+
+    def whole(self, ring: list) -> list[tuple[float, float]]:
+        """A house keeps its corners and its size (LESS at the least, where the ground is pressed together): it is moved and turned
+        with the ground under it, only the ground between the houses is stretched."""
+        flat = [self._flat(p) for p in ring]
+        if not self.bend:
+            return flat
+        x0, y0, x1, y1 = (f(p[i] for p in flat) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1)))
+        x, y, d = (x0 + x1) / 2, (y0 + y1) / 2, max(self.bend.step / 2, (x1 - x0) / 2, (y1 - y0) / 2)
+        to = lambda u, v: self.bend.move(u + self.to[0], v + self.to[1])  # noqa: E731
+        (a, b), (c, e), (g, h), (i, j), (k, m) = to(x, y), to(x - d, y), to(x + d, y), to(x, y - d), to(x, y + d)
+        ax, ay, bx, by = (g - c) / d / 2, (h - e) / d / 2, (k - i) / d / 2, (m - j) / d / 2
+        turn, size = math.atan2(ay - bx, ax + by), min(1.0, max(LESS, math.sqrt(max(0.0, ax * by - ay * bx))))
+        cos, sin = math.cos(turn) * size, math.sin(turn) * size
+        return [(a + self.off[0] + (u - x) * cos - (v - y) * sin, b + self.off[1] + (u - x) * sin + (v - y) * cos) for u, v in flat]
 
     def _flat(self, p) -> tuple[float, float]:
         x, y = (p[0] - self.lon) * self.kx, (self.lat - p[1]) * self.ky
@@ -230,7 +248,7 @@ def settle(opts: dict, agree: bool) -> tuple[dict, dict]:
     return m, _town_only(d, m)
 
 
-WORTH = 1.5  # degrees the streets and houses have to gain on average
+WORTH = .03  # the share of houses that has to get straight
 
 
 def _bend(items: list[dict], m: dict) -> dict | None:
@@ -242,16 +260,24 @@ def _bend(items: list[dict], m: dict) -> dict | None:
     for q in items:
         t = q["tags"]
         if t.get("building", "no") != "no" and q.get("rings"):
-            lines.append(([f.put(v) for v in q["rings"][0]], .5))
+            lines.append(([f.put(v) for v in q["rings"][0]], .5, True))
         elif "highway" in t and q.get("line") and _look(t, r["scale"], m["look"]):
-            lines.append(([f.put(v) for v in q["line"]], 1))
-    lines = [([(x + edge, y + edge) for x, y in p], k) for p, k in lines]
-    net = bend.net(lines, m["size"] + 2 * edge)
-    if not net or bend.askew(lines) - bend.askew(lines, net) < WORTH:
+            lines.append(([f.put(v) for v in q["line"]], 1, False))
+    lines = [([(x + edge, y + edge) for x, y in p], k, o) for p, k, o in lines]
+    net, was, now = bend.best(lines, m["size"] + 2 * edge)
+    if not net or was - now < WORTH and bend.askew(lines) - bend.askew(lines, net) < 1.5:
         return None
     half = (net.w - 1) * net.step / 2 - edge  # the middle of the net in the squares of the map
     lon, lat = f.back(half, half)
-    return {"lat": lat, "lon": lon, "net": bend.text(net)}
+    out = {"lat": lat, "lon": lon, "net": bend.text(net)}
+    g, houses = Frame(f.lat, f.lon, f.size, f.scale, f.turn, out), ([], [])
+    for q in items:  # the houses of the map itself, as they will stand on it
+        if q["tags"].get("building", "no") not in NOT_BUILT | {"no"} and q.get("rings"):
+            ring = g.whole(q["rings"][0])
+            if 0 <= ring[0][0] < g.size and 0 <= ring[0][1] < g.size:
+                houses[0].append(([f.put(p) for p in q["rings"][0]], 1, True))
+                houses[1].append((ring, 1, True))
+    return out | {"crooked": [round(100 * bend.crooked(v)) for v in houses]}
 
 
 def _within(m: dict) -> dict:
@@ -554,8 +580,88 @@ def _field(im, rings: list, holes: list) -> None:
         im.paste(sheet, (x0, y0), mask)
 
 
+PAVED = {"flats": 26, "boxes": 12, "industry": 34, "shop": 26, "food": 22, "office": 24, "services": 20, "medical": 22, "education": 14}  # metres of a yard with asphalt
+NEAR = 6  # metres from the walls where a yard half green on the picture has its asphalt; the rest of it is lawn
+APRON = 2  # squares of asphalt along the walls of a block or a public building
 TOWNS = {"residential", "commercial", "retail", "industrial", "construction", "garages", "railway", "farmyard", "cemetery", "allotments", "education", "institutional"}
-MARK, WETLAND = 250, 251  # ploughland and marshes, until the satellite tells what is there
+MARK, WETLAND, WASTE = 250, 251, 249  # ploughland and marshes, until the satellite tells what is there
+
+
+def _done(land: list, homes: list) -> tuple[list, list]:
+    """Building sites of the data where the houses already stand: ordinary quarters by now. -> (the land without them, their outlines)"""
+    at = [((min(p[0] for p in r) + max(p[0] for p in r)) / 2, (min(p[1] for p in r) + max(p[1] for p in r)) / 2, _area([r]))
+          for r, t in homes if t.get("building") not in NOT_BUILT]
+    stay, done = [], []
+    for q in land:
+        if q[2] == "dirt":
+            (a, b, c, d) = (f(p[i] for r in q[0] for p in r) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1)))
+            if sum(s for x, y, s in at if a <= x <= c and b <= y <= d and any(_inside((x, y), r) for r in q[0])) > .06 * _area(q[0]):
+                done.append(q[0])
+                continue
+        stay.append(q)
+    return stay, done
+
+
+def _paving(im, houses: list, seen: dict | None, done: list, scale: float, x0: int, y0: int) -> None:
+    """Asphalt between the houses: along the walls of blocks and public buildings, and in their yards where the satellites see no grass
+    (without them: only near the walls). Gardens of small houses, parks, lawns of the data, woods and water stay."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    n, step = im.width, satellite.step(im.width)
+    kind = lambda h: "flats" if h["type"] == "flats" or (h.get("own") or [""])[0].split("+")[0] in ("flats", "apartments") or h["type"] == "home" and h["floors"] > 2 else h["type"]  # noqa: E731
+    big = [(kind(h), h) for h in houses if kind(h) in PAVED]
+    if not big:
+        return
+    k = math.ceil(n / step)
+    look = {"industry": "asphalt_old", "boxes": "asphalt_old"}
+    masks: dict = {}
+    walls = Image.new("L", (k, k), 0)
+    for what, h in big:
+        c = look.get(what, "asphalt_light")
+        if c not in masks:
+            masks[c] = Image.new("L", (k, k), 0)
+        x, y, w, d = h["bbox"]
+        for q, r in ((masks[c], (PAVED[what] if seen else NEAR) / scale), (walls, NEAR / scale)):
+            ImageDraw.Draw(q).rounded_rectangle([(x - x0 - r) / step, (y - y0 - r) / step, (x - x0 + w + r) / step, (y - y0 + d + r) / step], r / step, fill=255)
+    if "asphalt_old" in masks and "asphalt_light" in masks:
+        masks["asphalt_old"] = ImageChops.subtract(masks["asphalt_old"], masks["asphalt_light"])
+    if seen:
+        new = Image.new("L", (k, k), 0)
+        pen = ImageDraw.Draw(new)
+        for rings in done:
+            for ring in rings:
+                pen.polygon([(x / step, y / step) for x, y in ring], fill=255)
+        new = new if done else None
+        some = satellite.paved(seen, new)
+        grey = ImageChops.lighter(satellite.paved(seen, new, satellite.GREY), ImageChops.multiply(some, walls))
+        masks = {c: ImageChops.multiply(q, some if c == "asphalt_old" else grey) for c, q in masks.items()}  # a factory has no lawns
+    bare = [255 if v in (0, ground.KINDS["dirt_grass"][0]) else 0 for v in range(256)]
+    for top in range(0, k, 256):  # a strip after another: a city needs little memory
+        a, b = max(0, top - 2), min(k, top + 258)
+        u, v = top * step, min(n, (top + 256) * step)
+        strip = im.crop((0, u, n, v))
+        free = strip.point(bare)
+        for c, q in masks.items():
+            part = q.crop((0, a, k, b))
+            if part.getbbox():
+                part = part.resize((k * step, (b - a) * step), Image.BILINEAR).crop((0, u - a * step, n, v - a * step))
+                strip.paste(ground.KINDS[c][0], (0, 0), ImageChops.multiply(part.point([255 if e > 127 else 0 for e in range(256)]), free))
+        im.paste(strip, (0, u))
+    soft = [255 if e in {ground.KINDS[c][0] for c in ("grass", "grass_light", "grass_dark", "dirt_grass", "dirt")} | {0} else 0 for e in range(256)]
+    for what, h in big:
+        if what == "boxes":
+            continue
+        x, y, w, d = h["bbox"]
+        e = APRON
+        own = Image.new("L", (w + 2 * e, d + 2 * e), 0)
+        if h.get("own") and len(h["own"]) > 5:
+            _, ow, oh, _, turn, text = h["own"][:6]
+            for i, j in outline.turn(outline.cells(text), ow, oh, turn):
+                own.putpixel((i + e, j + e), 255)
+        else:
+            own.paste(255, (e, e, e + w, e + d))
+        box = (x - x0 - e, y - y0 - e, x - x0 + w + e, y - y0 + d + e)
+        here = im.crop(box)
+        im.paste(ground.KINDS[look.get(what, "asphalt_light")][0], box[:2], ImageChops.multiply(own.filter(ImageFilter.MaxFilter(2 * e + 1)), here.point(soft)))
 
 
 GARDEN = 35  # metres round a house where trees stand one by one: a garden, not a wood
@@ -606,14 +712,14 @@ def _seen(im, sky: dict, towns: list, homes: list, notes: list) -> list:
         if y0 >= n:
             break
         strip = im.crop((0, y0, n, y1))
-        where = {c: only(strip, {c}) for c in (0, MARK, WETLAND)}
+        where = {0: only(strip, {0}), MARK: only(strip, {MARK, WASTE}), WETLAND: only(strip, {WETLAND})}
         for c, mask, code in plan:
             part = mask.crop((0, a, k, b))
             if not part.getbbox():
                 continue
             part = part.resize((k * step, (b - a) * step), Image.BILINEAR).crop((0, y0 - a * step, n, y1 - a * step))
             strip.paste(code, (0, 0), ImageChops.multiply(part.point([255 if v > 127 else 0 for v in range(256)]), where[c]))
-        strip.paste(ground.KINDS["dirt_grass"][0], (0, 0), only(strip, {MARK}))
+        strip.paste(ground.KINDS["dirt_grass"][0], (0, 0), only(strip, {MARK, WASTE}))
         strip.paste(ground.KINDS["grass_dark"][0], (0, 0), only(strip, {WETLAND}))
         im.paste(strip, (0, y0))
     dice, spots, px = random.Random(n), [], alone.load()
@@ -642,6 +748,8 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
             r["turn"] = 0.0
     f = frame_of(m)
     notes: list[str] = []
+    if q := (r.get("bend") or {}).get("crooked"):
+        notes.append(f"Землю повернуто разом із кварталами: будинків, що стояли б криво до вулиць, було {q[0]} %, лишилося {q[1]} %")
     im = Image.new("L", (n, n), 0)
     pen = ImageDraw.Draw(im)
     inside = lambda pts: max(p[0] for p in pts) >= 0 and min(p[0] for p in pts) < n and max(p[1] for p in pts) >= 0 and min(p[1] for p in pts) < n  # noqa: E731
@@ -673,7 +781,12 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                     use_at.append((p, use, needs.of(t)))
             continue
         if "rings" in q:
-            rings, holes = ([[f.put(p) for p in ring] for ring in q[k]] for k in ("rings", "holes"))
+            if t.get("building", "no") != "no" and len(q["rings"]) == 1:  # with its yards, all of it at once
+                all_ = f.whole([p for k in ("rings", "holes") for ring in q[k] for p in ring])
+                rings, holes = ([[all_.pop(0) for _ in ring] for ring in q[k]] for k in ("rings", "holes"))
+                rings, holes = list(rings), list(holes)
+            else:
+                rings, holes = ([[f.put(p) for p in ring] for ring in q[k]] for k in ("rings", "holes"))
             rings = [ring for ring in rings if inside(ring)]
             if not rings:
                 continue
@@ -713,6 +826,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                 k = max(1, round(math.hypot(bx - ax, by - ay) / 6))
                 trees += [(ax + (bx - ax) * i / k, ay + (by - ay) * i / k) for i in range(k)]
 
+    land, done = _done(land, homes)
     seen = None
     if sky and r.get("sky", True):
         try:
@@ -723,8 +837,8 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         except (ValueError, OSError, struct.error, zlib.error):
             notes.append("Супутникові знімки зараз недоступні: колір полів узято навмання")
     for rings, holes, what in sorted(land, key=lambda q: -_area(q[0])):
-        if what == FIELD and seen:
-            fill(rings, holes, MARK)
+        if what in (FIELD, "dirt") and seen:  # a building site may have been a meadow for years
+            fill(rings, holes, MARK if what == FIELD else WASTE)
             continue
         if what == BOG:  # reeds and sedge, open water only where it is seen
             fill(rings, holes, WETLAND if seen else ground.KINDS["grass_dark"][0])
@@ -796,6 +910,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         _extra(r["extra"], homes, named, f, r["scale"], notes)
     if r["houses"] and homes:
         _houses(out, homes, use_at, belts, taken, m, r["scale"], x0, y0)
+        _paving(im, out["houses"], seen, done, r["scale"], x0, y0)
         out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, random.Random(m["seed"] * 31 + 7))
     dead = [(rings, holes) for rings, holes, t in belts if t.get("landuse") == "cemetery" or t.get("amenity") == "grave_yard"]
     if r["fences"]:
@@ -803,9 +918,12 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         out["count"]["fences"] = _fences(out, fences, gates, taken, n, x0, y0)
     out["count"]["graves"] = _graves(out, dead, taken, n, x0, y0, random.Random(m["seed"] * 17 + 3))
     spots = {(int(x), int(y)) for x, y in trees}
+    hard = [v in (ground.KINDS["asphalt_light"][0], ground.KINDS["asphalt_old"][0]) for v in range(256)]
     for x, y in sorted(spots)[:_most(TREES_MAX, n)]:
         if 0 <= x < n and 0 <= y < n and not taken[y][x]:
             out["count"]["trees"] += 1
+            if hard[im.getpixel((x, y))]:  # a tree in a yard with asphalt has its own bit of lawn
+                pen.rectangle([x - 1, y - 1, x + 1, y + 1], fill=ground.KINDS["grass"][0])
             out["decor"].append({**decor.make(ground.TREES[(x + y) % len(ground.TREES)], x + x0, y + y0), "group": "map"})
     out["zones"] += _zones(belts, n, x0, y0)
     if out["houses"]:

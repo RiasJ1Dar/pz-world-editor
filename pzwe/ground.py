@@ -320,6 +320,11 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
     def at(x: int, y: int):
         return pk.chunks[x // 8 * 32 + y // 8], base + x % 8 * 8 + y % 8
 
+    # the walls on the east and south stand on squares that are outside: the ground goes up to them
+    rooms = {(i, j) for r in h.rooms if r.level == 0 and r.name != "emptyoutside" for x, y, w, d in r.rects for i in range(x, x + w) for j in range(y, y + d)}
+    by_wall = {q for q in house - rooms if 0 <= min(q) and max(q) < C and (v := at(*q)[0].get(at(*q)[1])) and v[1] and ground_of(v[1][0])}
+    house = house - by_wall
+
     for i, code in enumerate(mine or b""):
         if not code:
             continue
@@ -336,7 +341,7 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
         if old and not water and not (ground_of(old[0]) or tileprops.is_floor(old[0])):
             keep.insert(0, old[0])
         new = fresh(p, code, cx * C + x, cy * C + y)
-        ch[pos] = (room, new[:1] + keep + new[1:])
+        ch[pos] = (room, new[:1] + keep + (new[1:] if (x, y) not in by_wall else []))
         done.add((x, y))
     sides = {}
     for side, c, theirs in (("n", (cx, cy - 1), "s"), ("s", (cx, cy + 1), "n"), ("w", (cx - 1, cy), "e"), ("e", (cx + 1, cy), "w")):

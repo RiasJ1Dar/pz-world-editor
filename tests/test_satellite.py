@@ -16,8 +16,8 @@ def grid(x, y, turn, n=8, side=60):
     a = math.radians(turn)
     put = lambda u, v: (x + u * math.cos(a) - v * math.sin(a), y + u * math.sin(a) + v * math.cos(a))  # noqa: E731
     h = n * side / 2
-    return [([put(-h + i * side, v) for v in range(-int(h), int(h) + 1, 20)], 1) for i in range(n + 1)] + \
-           [([put(v, -h + i * side) for v in range(-int(h), int(h) + 1, 20)], 1) for i in range(n + 1)]
+    return [([put(-h + i * side, v) for v in range(-int(h), int(h) + 1, 20)], 1, i % 2) for i in range(n + 1)] + \
+           [([put(v, -h + i * side) for v in range(-int(h), int(h) + 1, 20)], 1, i % 2) for i in range(n + 1)]
 
 
 class Bend(unittest.TestCase):
@@ -41,6 +41,38 @@ class Bend(unittest.TestCase):
             for y in range(0, 2400, 80):
                 a, b, c = n.move(x, y), n.move(x + 40, y), n.move(x, y + 40)
                 self.assertGreater((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), 0)
+
+    def test_the_program_chooses_how_freely_the_ground_turns(self):
+        square = lambda x, y, a: [(x + u * math.cos(a) - v * math.sin(a), y + u * math.sin(a) + v * math.cos(a)) for u, v in ((-20, -8), (20, -8), (20, 8), (-20, 8), (-20, -8))]  # noqa: E731
+        houses = [(square(300 + 90 * i + (1300 if k else 0), 300 + 90 * j + (1300 if k else 0), math.radians((25, -20)[k])), .5, True) for k in (0, 1) for i in range(6) for j in range(6)]
+        n, before, after = bend.best(houses + self.lines, 2560)
+        self.assertEqual(before, 1)
+        self.assertLess(after, .1)
+        with mock.patch.object(bend, "net", return_value=n), \
+                mock.patch.object(bend, "crooked", return_value=.3), mock.patch.object(bend, "pressed", return_value=0):
+            self.assertEqual(bend.best(houses, 2560), (None, .3, .3))  # nothing gained: the town stays as it is
+
+    def test_a_big_town_is_tried_on_its_densest_parts(self):
+        far = bend.SAMPLE * 3
+        lines = [([(x, 100), (x + 9, 100), (x, 109)], 1, True) for x in range(far + 50, far + 1000, 20)] + [([(40, 40), (70, 40)], 1, True), ([(11000, 40), (11900, 40)], 1, False)]
+        parts = bend.samples(lines, bend.SAMPLE * 5)
+        self.assertEqual([len(q) for q, _ in parts], [48, 1, 1])
+        self.assertEqual(parts[0][0][0][0][0], (50, 100))
+        self.assertEqual(bend.samples(lines, 2000), [(lines, 2000)])
+
+    def test_houses_keep_their_size_on_turned_ground(self):
+        m = realmap.options(49.5, 25.6, 1024, turn=0)
+        m["real"]["bend"] = {"lat": 49.505, "lon": 25.59, "net": bend.text(self.net)}
+        f, flat = realmap.frame_of(m), realmap.Frame(49.5, 25.6, 1024, 1, 0)
+        for x, y in ((200, 300), (700, 650)):
+            ring = [flat.back(x + u, y + v) for u, v in ((0, 0), (60, 0), (60, 14), (0, 14), (0, 0))]
+            q = f.whole(ring)
+            a, b, c = math.dist(q[0], q[1]), math.dist(q[1], q[2]), math.dist(q[0], q[2])
+            self.assertAlmostEqual(a / b, 60 / 14, 1)
+            self.assertAlmostEqual(a * a + b * b, c * c, 0)
+            self.assertTrue(realmap.LESS * 60 - .1 <= a <= 60.1)
+            self.assertLess(math.dist(((q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2), f.put(flat.back(x + 30, y + 7))), .5)
+        self.assertEqual(flat.whole(ring), [flat.put(p) for p in ring])
 
     def test_an_empty_place(self):
         self.assertIsNone(bend.net([], 512))
@@ -114,6 +146,47 @@ class Look(unittest.TestCase):
         trees = realmap._seen(im, self.pictures(), [[[(0, 0), (90, 0), (90, 90), (0, 90)]]], [], [])
         self.assertEqual(im.getpixel((30, 30)), 0)
         self.assertGreater(len(trees), 20)
+
+    def yard(self, kind="flats", floors=9, more=(150, 150, 150), cover=sky.TOWN, first=0, seen=True, done=()):
+        """A house of 40x12 in the middle of an empty picture -> what lies on a square of it"""
+        im, k = Image.new("L", (self.N,) * 2, first), self.N // sky.step(self.N)
+        im.paste(ground.KINDS["grass"][0], (0, 0, 256, 95))  # a lawn of the data
+        house = {"type": "home" if kind == "flats" else kind, "own": (kind, 40, 12, floors, 0), "bbox": [1100, 1110, 40, 12], "floors": floors}
+        look = {"cover": Image.new("L", (k, k), cover), "photo": Image.new("RGB", (k, k), more)}
+        realmap._paving(im, [house], look if seen else None, list(done), 1, 1000, 1000)
+        code = {v[0]: k for k, v in ground.KINDS.items()} | {0: ""}
+        return lambda x, y: code[im.getpixel((x, y))]
+
+    def test_asphalt_between_the_blocks(self):
+        at = self.yard()
+        self.assertEqual([at(120, 109), at(120, 140), at(160, 115)], ["asphalt_light"] * 3)
+        self.assertEqual(at(120, 90), "grass")  # what the data draws stays
+        self.assertEqual(at(120, 220), "")  # far away
+        self.assertEqual(self.yard("industrial")(120, 140), "")  # its type is not its plan
+        self.assertEqual(self.yard("industry", 1)(120, 145), "asphalt_old")
+
+    def test_a_green_yard_keeps_its_lawn(self):
+        for q in (self.yard(more=(100, 120, 90)), self.yard(cover=sky.TREE), self.yard(cover=sky.GRASS)):
+            self.assertEqual([q(120, 108), q(120, 140)], ["asphalt_light", ""])  # only along the walls
+        half = self.yard(more=(100, 105, 90))
+        self.assertEqual([half(120, 125), half(120, 143)], ["asphalt_light", ""])
+        self.assertEqual(self.yard("industry", 1, more=(100, 105, 90))(120, 143), "asphalt_old")
+
+    def test_small_houses_have_gardens(self):
+        self.assertEqual(self.yard("house1", 1)(120, 109), "")
+
+    def test_asphalt_without_the_satellite(self):
+        at = self.yard(seen=False)
+        self.assertEqual([at(120, 125), at(120, 143)], ["asphalt_light", ""])
+
+    def test_a_finished_building_site_is_no_bare_earth(self):
+        square = lambda x, y, w, h: [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]  # noqa: E731
+        site, field = ([square(60, 96, 120, 90)], [], "dirt"), ([square(0, 0, 50, 50)], [], "grass")
+        self.assertEqual(realmap._done([site, field], [(square(100, 110, 40, 30), {"building": "apartments"})]), ([field], [site[0]]))
+        self.assertEqual(realmap._done([site, field], [(square(100, 110, 40, 30), {"building": "construction"})])[1], [])
+        self.assertEqual(realmap._done([site, field], [])[0], [site, field])
+        at = self.yard(more=(100, 120, 90), done=[site[0]])  # the picture is older than the houses
+        self.assertEqual(at(120, 140), "asphalt_light")
 
     def test_only_after_a_yes(self):
         with mock.patch.object(sky, "_get", side_effect=AssertionError), self.assertRaises(ValueError):

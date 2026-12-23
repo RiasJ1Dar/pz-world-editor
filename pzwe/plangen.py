@@ -382,6 +382,27 @@ def _bays(s: Sheet, z: int, g: dict, inside: set, spine: set, k: dict, floors: i
             s.gate(z, f"lobby#{i}", "S")
 
 
+def _tails(g: dict) -> None:
+    """A strip of a room one square wide along the corridor makes the corridor wider: nothing can stand in such a room."""
+    broad = {(x + a, y + b) for x, y in g for a in (0, 1) for b in (0, 1)
+             if len({g.get((x + i, y + j)) for i in (0, 1) for j in (0, 1)}) == 1}
+    thin = {q for q in g if q not in broad and g[q] != "hall"}
+    while thin:
+        first = thin.pop()
+        piece, todo = {first}, [first]
+        while todo:
+            x, y = todo.pop()
+            for dx, dy in plans.STEP.values():
+                o = (x + dx, y + dy)
+                if o in thin and g[o] == g[first]:
+                    thin.discard(o)
+                    piece.add(o)
+                    todo.append(o)
+        by = {q for q in piece if any(g.get((q[0] + dx, q[1] + dy)) == "hall" for dx, dy in plans.STEP.values())}
+        if len(by) >= 4:
+            g.update(dict.fromkeys(by, "hall"))
+
+
 def _tidy(g: dict, keep: set) -> None:
     """Scraps too small for a room go to the neighbour they share the longest wall with."""
     for _ in range(4):
@@ -475,6 +496,8 @@ def design(kind: str = "house", w: int = 14, h: int = 12, floors: int = 1, basem
             elif area >= 24:
                 names.append(("bathroom", 1.3))
             _share(g, plans._rects(inside - hall), names if z >= 0 else [("storage", 1)], rnd)
+        if cells:
+            _tails(g)
         _tidy(g, {"hall"})
         s.at[z] = g
     alike = {}
