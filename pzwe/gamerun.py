@@ -94,6 +94,24 @@ NOISE = [r"AngelCodeFont failed to load page", r"Sanitizing container name", r"L
          r"invalid room metaID #\d+ in cell 25,33 while reading map_meta.bin"]  # any continued save (18.12.2026)
 
 
+# Lua for the test games: the player holds a lit flashlight, so dark rooms and basements are seen on the pictures
+TORCH_LUA = """local torchItem = nil
+local function torch(player, on)
+    if not on then
+        if torchItem then torchItem:setActivated(false) end
+        return "torch off"
+    end
+    torchItem = torchItem or player:getInventory():AddItem("Base.HandTorch")
+    pcall(function() torchItem:setCurrentUsesFloat(1.0) end)
+    player:setPrimaryHandItem(torchItem)
+    torchItem:setActivated(true)
+    return "torch on"
+end
+Events.EveryTenMinutes.Add(function()  -- the battery never runs out
+    if torchItem then pcall(function() torchItem:setCurrentUsesFloat(1.0) end) end
+end)"""
+
+
 def findings(path, extra_noise=()) -> list[str]:
     """ERROR / exception lines of a profile's console.txt, minus known vanilla noise."""
     p = Path(path)

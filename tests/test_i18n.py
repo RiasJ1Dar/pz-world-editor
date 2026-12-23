@@ -52,6 +52,15 @@ class Messages(unittest.TestCase):
                          "5575, 9363 (nearest town: Fallas Lake); 100, 200 (nearest town: Muldraugh)")
         self.assertIn("food, water", tr("Що ще є в моді: Схованка на 1,2: їжа, вода; Пікап на 3,4 (ключ у бардачку, повний бак)."))
 
+    def test_no_tiles(self):
+        from unittest import mock
+
+        from pzwe import render
+        with mock.patch.object(render, "shared_tiles_dir", return_value=None), self.assertRaises(FileNotFoundError) as e:
+            render.Tiles()
+        self.assertIn("Підготувати", str(e.exception))
+        self.assertIn("Prepare", i18n_en.tr(str(e.exception)))
+
     def test_ids_and_unknown_text_stay(self):
         r = i18n_en.translate({"error": "Тут немає будинку", "group": "Інше", "name": "Малдро", "x_en": "keep",
                                "problems": ["Тут вода.", "щось нове"]})

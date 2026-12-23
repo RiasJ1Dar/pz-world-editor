@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -135,6 +136,21 @@ class Embedded(unittest.TestCase):
         self.assertIn(b"static/app.js", body)
         self.assertNotIn(b'"/static/', body)  # relative: works under the host's /worlded/ prefix
         self.assertEqual(_req(self.port, "/static/app.js")[0], 200)
+
+    def test_many_requests_at_once(self):
+        """The page asks for its scripts and pictures together: none may be dropped."""
+        from concurrent.futures import ThreadPoolExecutor
+        gate = threading.Barrier(100)
+
+        def one(_):
+            gate.wait(20)
+            try:
+                return _req(self.port, "/static/inside.js")[0]
+            except OSError as e:
+                return repr(e)
+        with ThreadPoolExecutor(100) as pool:
+            got = list(pool.map(one, range(100)))
+        self.assertEqual(set(got), {200})
 
     def test_update_disabled(self):
         self.assertEqual(json.loads(_req(self.port, "/api/update")[1]).get("disabled"), "embedded")

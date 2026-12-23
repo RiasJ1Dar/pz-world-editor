@@ -70,5 +70,38 @@ class Undo(unittest.TestCase):
             E.project_undo(M)
 
 
+class ProjectFile(unittest.TestCase):
+    def test_never_half_written(self):
+        """Readers see the old project or the new one, never an empty file; nothing is left beside it."""
+        import json
+        import tempfile
+        import threading
+        from pathlib import Path
+
+        from pzwe import placement
+        with tempfile.TemporaryDirectory() as d:
+            f, bad, stop = Path(d) / placement.PROJECT_FILE, [], threading.Event()
+            placement.write_project_file(f, json.dumps({"n": 0}))
+
+            def read():
+                while not stop.is_set():
+                    try:
+                        json.loads(placement.read_project_file(f))
+                    except (OSError, ValueError) as e:
+                        bad.append(repr(e))
+                    stop.wait(.002)
+            readers = [threading.Thread(target=read) for _ in range(4)]
+            [t.start() for t in readers]
+            try:
+                for n in range(150):
+                    placement.write_project_file(f, json.dumps({"n": n, "fill": "x" * 200000}))
+            finally:
+                stop.set()
+                [t.join() for t in readers]
+            self.assertEqual(bad, [])
+            self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["n"], 149)
+            self.assertEqual([q.name for q in Path(d).iterdir()], [f.name])
+
+
 if __name__ == "__main__":
     unittest.main()

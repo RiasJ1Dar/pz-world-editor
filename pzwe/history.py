@@ -47,8 +47,9 @@ def _file(mod_id: str) -> Path:
 
 
 def _read(mod_id: str) -> str | None:
+    from .placement import read_project_file
     f = _file(mod_id)
-    return f.read_text(encoding="utf-8") if f.exists() else None
+    return read_project_file(f) if f.exists() else None
 
 
 def _stack_file(mod_id: str) -> Path:
@@ -138,12 +139,12 @@ def _switch(mod_id: str, frm: str | None, to: str | None, label: str) -> dict:
     now = _read(mod_id)
     if now != frm:
         raise ValueError("Проєкт змінено поза редактором після цього кроку: скасувати його вже не можна")
-    from .placement import check_writable
+    from .placement import check_writable, write_project_file
     f = check_writable(_file(mod_id))
     if to is None:  # the step created the project
         f.unlink(missing_ok=True)
     else:
-        f.write_text(to, encoding="utf-8")
+        write_project_file(f, to)
     a, b = _cells(frm), _cells(to)
     changed = sorted(c for c in set(a) | set(b) if a.get(c) != b.get(c))
     built = []

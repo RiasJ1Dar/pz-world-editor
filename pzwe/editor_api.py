@@ -2481,7 +2481,7 @@ def register(mcp) -> None:
     def _game_cmd(session: str, commands: list[str], timeout: int = 30) -> list:
         """Commands for a running game, one answer each: "tp X Y Z", "pos", "sq X Y Z", "rooms X Y R Z1 Z2",
         "walk X Y Z" (path-finding, stairs too; one or two levels at a time; check with pos later), "hour H",
-        "doors open", "lights on", "ui off" / "ui on" (hide panels before editor_game_shot), "lua <code with return>"."""
+        "doors open", "lights on", "torch off" (a lit flashlight is in the hand from the start), "ui off" / "ui on" (hide panels before editor_game_shot), "lua <code with return>"."""
         from . import game_session
         return game_session.cmds(session, commands, timeout)
 

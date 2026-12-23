@@ -19,6 +19,7 @@ Commands (one line each; the answer is one line of text):
   doors open [R]        unlock and open every door within R squares on all levels, and doors that load later
                         ("doors unlock" only unlocks, "doors off" stops treating new ones)
   lights on [R]         switch on every light within R squares and the ones that load later ("lights off" stops)
+  torch on | torch off  the lit flashlight in the player's hand (on from the start, a new battery each time)
   lua CODE            run Lua; the value of `return ...` is the answer
 """
 from __future__ import annotations
@@ -37,6 +38,7 @@ SESSION_LUA = r"""
 local X, Y, Z = %(x)d, %(y)d, %(z)d
 local HOUR = %(hour)d
 local WORLD = %(world)s
+%(torch)s
 local function clean(v) return (tostring(v):gsub("[\t\r\n]", " ")) end
 local function sprites(sq)
     local out = {}
@@ -151,6 +153,9 @@ function C.lights(a)  -- "lights on [R]": switch on every light within R squares
     end
     return "lights on: " .. n .. " now, the rest as they load"
 end
+function C.torch(a)  -- "torch on" (the start): a lit flashlight in the hand; "torch off"
+    return torch(getPlayer(), a[1] ~= "off")
+end
 function C.ui(a)  -- "ui off": hide the HUD, debug log and other panels for clean screenshots; "ui on" shows them
     local show = a[1] == "on"
     local ui = UIManager.getUI()
@@ -199,6 +204,7 @@ end
 PZMOD.world({ x = X, y = Y, z = Z }, function(player)
     -- -debug stops the whole game in the Lua debugger on any error; a session must keep answering
     if UIManager.setShowLuaDebuggerOnError then UIManager.setShowLuaDebuggerOnError(false) end
+    PZMOD.report("torch", tostring(select(2, pcall(torch, player, true))))
     PZMOD.report("player", C.pos())
     Events.OnTickEvenPaused.Add(poll)  -- the map and the menu pause the game; a session must answer then too
 end, { waitTicks = 120, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
@@ -231,7 +237,7 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
     from . import newmap
     own = newmap.start_world(mods)
     world = f'"{own}"' if own else "nil"
-    probe.write_text(SESSION_LUA % {"x": x, "y": y, "z": z, "hour": hour, "world": world}, encoding="utf-8")
+    probe.write_text(SESSION_LUA % {"torch": pz.TORCH_LUA, "x": x, "y": y, "z": z, "hour": hour, "world": world}, encoding="utf-8")
     ids = pz.prepare(profile, found, str(probe), lang)
     for d in _storage(profile):
         d.mkdir(parents=True, exist_ok=True)

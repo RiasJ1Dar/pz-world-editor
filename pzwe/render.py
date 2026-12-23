@@ -35,7 +35,7 @@ class Tiles:
     def __init__(self, root: str | None = None):
         r = root or shared_tiles_dir()
         if not r:
-            raise FileNotFoundError("no Tiles folder: set TilesDirectory in PZTools.ini (see pzwe.tilesheets)")
+            raise FileNotFoundError("Немає тайлів гри: спершу підготуйте інструменти кнопкою «Підготувати» у вікні редактора")
         self.root = Path(r)
         self.dir = self.root / "2x"
         try:

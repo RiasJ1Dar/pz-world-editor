@@ -365,8 +365,12 @@ class Handler(BaseHTTPRequestHandler):
         self._route("POST")
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128   # the default 5 drops connections when the page asks for many things at once
+
+
 def serve(port: int = E.APP_PORT) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv = Server(("127.0.0.1", port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=worldvec.vec, daemon=True).start()   # warm up the map data
     return srv

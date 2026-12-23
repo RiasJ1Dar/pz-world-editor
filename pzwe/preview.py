@@ -30,6 +30,7 @@ local function sprites(sq)
     end
     return table.concat(out, ",")
 end
+%(torch)s
 local WORLD = %(world)s
 if WORLD then  -- mod maps go in front of the game's own map; some are a world of their own
     Events.OnMainMenuEnter.Add(function()
@@ -41,6 +42,7 @@ if WORLD then  -- mod maps go in front of the game's own map; some are a world o
     end)
 end
 PZMOD.world({ x = X, y = Y, z = Z }, function(player)
+    pcall(torch, player, true)
     if %(hide_ui)s then  -- clean screenshot: hide the HUD, debug log and other panels
         local ui = UIManager.getUI()
         for i = ui:size() - 1, 0, -1 do ui:get(i):setVisible(false) end
@@ -191,7 +193,8 @@ def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radi
     probes = ", ".join("{%d, %d, %d}" % tuple(int(v) for v in sq) for sq in (squares or []))
     from . import newmap
     own = newmap.start_world(mods)
-    probe.write_text(PROBE % {"world": f'"{own}"' if own else "nil", "x": x, "y": y, "z": z, "radius": radius, "wait": wait_ticks,
+    from . import gamerun  # built-in copy of `pzmod run --world`
+    probe.write_text(PROBE % {"torch": gamerun.TORCH_LUA, "world": f'"{own}"' if own else "nil", "x": x, "y": y, "z": z, "radius": radius, "wait": wait_ticks,
                               "levels": ", ".join(str(int(l)) for l in levels), "probes": probes,
                               "objects": ",\n        ".join(_objects_lua(objects or [])),
                               "hour": int(hour), "hide_ui": "true" if hide_ui else "false"}, encoding="utf-8")
@@ -201,7 +204,6 @@ def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radi
         empty = work / "no-mods"
         empty.mkdir(exist_ok=True)
         mods = [str(empty)]
-    from . import gamerun  # built-in copy of `pzmod run --world`
     try:
         res = gamerun.run(mods, probe=str(probe), timeout=timeout, shot="shot.png", lang=lang, tag="worlded-preview",
                           world=True)

@@ -10,12 +10,14 @@ The check reads the game's compiled lots around the spot:
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
+import time
 from pathlib import Path
 
 from . import basecell, basements, lotsrc, render
-from .config import EDITOR_ROOT, GAME_DIR, RUNS_DIR, ZOMBOID_ROOT, check_writable
+from .config import EDITOR_ROOT, GAME_DIR, RUNS_DIR, ZOMBOID_ROOT, check_writable, swap
 from .worldmap import building_type
 
 MODS_DIR = ZOMBOID_ROOT / "mods"
@@ -328,6 +330,25 @@ _LUA_SPAWN = re.compile(r'\{\s*x=(\d+),\s*y=(\d+),(?:\s*z=(-?\d+),)?\s*stairDir=
                         r'(?:,\s*access="([^"]+)")?\s*\}')
 
 
+def read_project_file(f: Path) -> str:
+    for _ in range(40):
+        try:
+            return f.read_text(encoding="utf-8")
+        except PermissionError:  # Windows, at the very moment of write_project_file
+            time.sleep(.01)
+    return f.read_text(encoding="utf-8")
+
+
+def write_project_file(f: Path, text: str) -> None:
+    """The project in one step: nobody reads a half-written file, and a crash while saving leaves the old one."""
+    tmp = f.with_name(f"{f.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        swap(tmp, f)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def list_projects(mods_dir: Path = MODS_DIR) -> list[dict]:
     out = []
     for d in sorted(p for p in mods_dir.iterdir() if p.is_dir()):
@@ -356,7 +377,7 @@ def open_project(mod_id: str, mods_dir: Path = MODS_DIR) -> dict:
     d = mods_dir / mod_id
     proj = d / PROJECT_FILE
     if proj.exists():
-        p = json.loads(proj.read_text(encoding="utf-8"))
+        p = json.loads(read_project_file(proj))
         if p.get("plans"):
             from . import planstore
             planstore.use(p)
@@ -386,13 +407,13 @@ def save_draft(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     p.setdefault("map", "Muldraugh, KY")
     p.setdefault("placements", [])
     f = root / PROJECT_FILE
-    f.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_project_file(f, json.dumps(p, ensure_ascii=False, indent=1))
     return {"project_file": str(f), "mtime": f.stat().st_mtime, "placements": len(p["placements"])}
 
 
 def _project_text(mod_id: str) -> str | None:
     f = MODS_DIR / mod_id / PROJECT_FILE
-    return f.read_text(encoding="utf-8") if f.exists() else None
+    return read_project_file(f) if f.exists() else None
 
 
 def _project_restore(mod_id: str, text: str | None) -> None:
@@ -400,7 +421,7 @@ def _project_restore(mod_id: str, text: str | None) -> None:
     if text is None:
         f.unlink(missing_ok=True)
     else:
-        f.write_text(text, encoding="utf-8")
+        write_project_file(f, text)
 
 
 def project_mtime(mod_id: str, mods_dir: Path = MODS_DIR) -> float:
@@ -434,7 +455,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
         info.write_text(f"name={p.get('name') or mod_id}\nid={mod_id}\ndescription=Map edits by World Editor"
                         f" (new saves only).\nversionMin=42.0\nmodversion=0.1.0\n"
                         + owntiles.info_lines(p), encoding="utf-8")
-        (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_project_file(root / PROJECT_FILE, json.dumps(p, ensure_ascii=False, indent=1))
         ex = [f for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p),
                           spawns.write(root, mod_id, p), extras.write_spawns(root, p),
                           *objects.write(root, mod_id, p), *owntiles.write(root, p), basements.write_lifts(root, mod_id, lifts)) if f]
@@ -455,7 +476,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
                   for q in p["placements"]]
     r = basements.write_mod(str(mods_dir), mod_id, placements, name=p.get("name") or mod_id,
                             map_id=p.get("map", "Muldraugh, KY"), overwrite=root.exists(), more_lifts=lifts)
-    (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_project_file(root / PROJECT_FILE, json.dumps(p, ensure_ascii=False, indent=1))
     more = owntiles.info_lines(p)
     if more:
         info = root / "42" / "mod.info"

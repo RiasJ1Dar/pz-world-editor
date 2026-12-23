@@ -292,6 +292,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Файл пошкоджено: не дочитано": "The file is damaged: it was not read to the end",
     "Плитки, яких немає в грі ({}): {}": "Tiles the game does not have ({0}): {1}",
     "У файлі немає жодної кімнати": "The file has no rooms",
+    "Немає тайлів гри: спершу підготуйте інструменти кнопкою «Підготувати» у вікні редактора":
+        "The tiles of the game are missing: first prepare the tools with the “Prepare” button in the editor window",
     "Файл цього підвалу не читається": "The file of this basement cannot be read",
     "Назви кімнат виправлено під правила гри: {}": "Room names changed to follow the game's rules: {0}",
     "Це не будівля BuildingEd (.tbx)": "This is not a BuildingEd building (.tbx)",
