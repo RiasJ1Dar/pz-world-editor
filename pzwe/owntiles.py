@@ -7,7 +7,8 @@ draws one square; the frames are kept in own-tiles\\<hash>.png of the mod folder
 A tile is called <set>_<number>; numbers are never given twice, so saves and placed things keep the right picture.
 
 Saving the mod writes 42\\media\\<set>.tiles ("tdef" 1), 42\\media\\texturepacks\\<set>.pack ("PZPK" 1) and the lines
-pack= and tiledef=<set> <number 100-8189> of mod.info. Tiles of other mods are not copied: the mod requires theirs.
+pack= and tiledef=<set> <number 100-8189> of mod.info; for doors also common\\media\\depthmaps\\DEPTH_<set>.png (how near
+each pixel is: without it the game cuts an open door down to a line) and tileGeometry.txt, which makes the game read it. Tiles of other mods are not copied: the mod requires theirs.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import tileprops
+from .config import GAME_DIR
 
 KINDS = {"container": "Контейнер", "obstacle": "Перешкода", "lamp": "Світло", "door": "Двері"}
 FRAME = (128, 256)
@@ -139,6 +141,81 @@ def tiles_bytes(name: str, props: list[dict[str, str]]) -> bytes:
 
 # ------------------------------------------------------------------ other mods on this computer
 
+@lru_cache(maxsize=1)
+def _depth_like() -> dict[str, str]:
+    """Tiles of the game that share the depth map of another tile."""
+    try:
+        text = (GAME_DIR / "media" / "tileDepthTextureAssignments.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    return dict(re.findall(r"^\s*(\w+) = (\w+),?\s*$", text, re.M))
+
+
+def depth_of(tile: str) -> Image.Image | None:
+    """How near each pixel of a tile of the game is (1 far … 255 near, 0 nothing there), or None."""
+    for t in (tile, _depth_like().get(tile, "")):
+        sheet, _, n = t.rpartition("_")
+        f = GAME_DIR / "media" / "depthmaps" / f"DEPTH_{sheet}.png"
+        if n.isdigit() and f.is_file():
+            x, y = int(n) % 8 * FRAME[0], int(n) // 8 * FRAME[1]
+            with Image.open(f) as im:
+                if y + FRAME[1] > im.height:
+                    continue
+                im = im.convert("RGBA").crop((x, y, x + FRAME[0], y + FRAME[1]))
+            out = Image.composite(im.getchannel("R"), Image.new("L", FRAME, 0), im.getchannel("A").point(lambda a: 255 * (a > 0)))
+            if out.getbbox():
+                return out
+    return None
+
+
+def cover_depth(depth: Image.Image, picture: Image.Image) -> Image.Image:
+    """The depth map stretched over the whole picture: the game does not draw pixels without depth. A door stands
+    upright, so a column of it is equally near: what is missing comes from the nearest pixel of its column or, where
+    there is none, from the nearest column."""
+    w, h = picture.size
+    d, a = depth.load(), picture.getchannel("A").load()
+    known = {}
+    for x in range(w):
+        ys = [y for y in range(h) if d[x, y]]
+        if ys:
+            known[x] = (ys[0], ys[-1])
+    out = Image.new("L", (w, h), 0)
+    o = out.load()
+    for x in range(w):
+        c = min(known, key=lambda k: abs(k - x))
+        top, bottom = known[c]
+        for y in range(h):
+            if a[x, y]:
+                near = min(max(y, top), bottom)
+                while not d[c, near]:  # a hole in the map: its bottom end always has a value
+                    near += 1
+                o[x, y] = d[c, near]
+    return out
+
+
+def _write_depth(root: Path, p: dict) -> list[str]:
+    o, media = p["own_tiles"], root / "common" / "media"
+    png_, geometry = media / "depthmaps" / f"DEPTH_{o['set']}.png", media / "tileGeometry.txt"
+    cells = {}
+    for t in o["things"]:
+        for i, f in enumerate(t["files"] if t["kind"] == "door" else ()):
+            d = depth_of(copied(t, i))
+            if d:
+                with Image.open(root / SOURCES / f) as im:
+                    cells[t["at"] + i] = cover_depth(d, im.convert("RGBA"))
+    if not cells:
+        for f in (png_, geometry):
+            f.unlink(missing_ok=True)
+        return []
+    sheet = Image.new("RGBA", (8 * FRAME[0], (max(cells) // 8 + 1) * FRAME[1]), (0, 0, 0, 0))
+    for n, d in cells.items():
+        sheet.paste(Image.merge("RGBA", (d, d, d, d.point(lambda v: 255 * (v > 0)))), (n % 8 * FRAME[0], n // 8 * FRAME[1]))
+    png_.parent.mkdir(parents=True, exist_ok=True)
+    png_.write_bytes(png(sheet))
+    geometry.write_text("tileGeometry\n{\n    VERSION = 2,\n}\n", encoding="utf-8")
+    return [str(png_), str(geometry)]
+
+
 def _dirs(root: Path) -> list[Path]:
     """The folders of a mod the game reads: its newest 42* and common."""
     v = sorted((d for d in root.glob("42*") if d.is_dir()),
@@ -226,8 +303,10 @@ def picture(tile: str) -> Image.Image | None:
         return None
     if not hit:
         return None
-    path, offset, length, (x, y, w, h, *_) = hit
-    return _sheet(path, offset, length).crop((x, y, x + w, y + h))
+    path, offset, length, (x, y, w, h, dx, dy, fw, fh) = hit  # packs keep a picture without its empty edges
+    out = Image.new("RGBA", (max(fw, dx + w), max(fh, dy + h)), (0, 0, 0, 0))
+    out.paste(_sheet(path, offset, length).crop((x, y, x + w, y + h)), (dx, dy))
+    return out
 
 
 def mod_of(tile: str) -> str | None:
@@ -403,6 +482,7 @@ def write(root: Path, p: dict) -> list[str]:
     if not has_any(p):
         for f in (pack, tiles, *names):
             f.unlink(missing_ok=True)
+        _write_depth(root, p)
         return []
     props: list[dict] = [{} for _ in range(o["count"])]
     frames = []
@@ -420,7 +500,7 @@ def write(root: Path, p: dict) -> list[str]:
     for f in names:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text, encoding="utf-8")
-    return [str(f) for f in (pack, tiles, *names)]
+    return [*(str(f) for f in (pack, tiles, *names)), *_write_depth(root, p)]
 
 
 # ------------------------------------------------------------------ for the window and assistants

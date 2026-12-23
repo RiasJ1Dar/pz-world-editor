@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import lotsrc, tbx as tbxmod
+from . import lotsrc, tbx as tbxmod, tileprops
 from .config import RUNS_DIR, check_readable, shared_tiles_dir
 from .tmx import FLIP_MASK, Tmx
 
@@ -80,6 +80,12 @@ class Tiles:
             self._frames[key] = img
             return img
         scale = abs(scale)
+        if name.rpartition("_")[0] in tileprops.EXTRA:  # not the game's tile; its picture may change, so it is not kept
+            from . import owntiles
+            img = owntiles.picture(name)
+            if img and scale != 1.0:
+                img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.LANCZOS)
+            return img
         m = _TILE_RE.match(name)
         img = None
         if m:
@@ -239,12 +245,14 @@ def _draw_model(canvas: Image.Image, look: dict, cx: float, cy: float, s: float)
 
 def project_things(squares: dict, x: int, y: int, w: int, h: int, levels: list[int] | None, mod_id: str) -> dict:
     """Adds what the project puts on the map to its squares: tiles there, 3D models as {(x, y, z): [look]}."""
-    from . import objects, placement
+    from . import objects, owntiles, placement
     f = placement.MODS_DIR / mod_id / placement.PROJECT_FILE
     if not f.is_file():
         return {}
+    p = json.loads(placement.read_project_file(f))
+    owntiles.use(p)
     out: dict = {}
-    for o in json.loads(f.read_text(encoding="utf-8")).get("objects", []):
+    for o in p.get("objects", []):
         k = (o["x"], o["y"], o["z"])
         if not (x <= k[0] < x + w and y <= k[1] < y + h) or levels is not None and k[2] not in levels:
             continue

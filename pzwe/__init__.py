@@ -1,3 +1,3 @@
 """World Editor for Project Zomboid (Build 42): window app and MCP server."""
 
-__version__ = "0.6.1"
+__version__ = "0.6.2"

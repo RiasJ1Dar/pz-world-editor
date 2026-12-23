@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image  # noqa: E402
 
-from pzwe import i18n_en, objects as O, owntiles as W, placement, tileprops as T, tilesheets  # noqa: E402
+from pzwe import i18n_en, objects as O, owntiles as W, placement, render, tileprops as T, tilesheets  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
 GAME = (GAME_DIR / "media" / "tile_definitions").is_dir()
@@ -132,6 +132,16 @@ class Project(unittest.TestCase):
         self.assertEqual(names[s["tiles"][0]["CustomName"].replace(" ", "_")], "Моя скриня")
         self.assertEqual(len(tilesheets.index_pack(root / f"42/media/texturepacks/{o['set']}.pack")[0].sprites), 6)
 
+        depth = Image.open(root / f"common/media/depthmaps/DEPTH_{o['set']}.png").convert("RGBA")
+        cells = [depth.crop((i * 128, 0, i * 128 + 128, 256)).getchannel("A").getbbox() for i in range(8)]
+        self.assertEqual(cells, [None] * 4 + [(40, 150, 80, 230)] * 4)  # the game draws the whole picture of a door
+        self.assertIn("VERSION = 2", (root / "common/media/tileGeometry.txt").read_text(encoding="utf-8"))
+        things = {}
+        render.project_things(things, 10600, 10440, 8, 8, None, p["mod_id"])
+        self.assertEqual(things[10604, 10444, 0], [f"{o['set']}_5"])
+        with mock.patch.object(render.Tiles, "__init__", lambda s: setattr(s, "_frames", {})):
+            self.assertEqual(render.Tiles().frame(f"{o['set']}_5", .5).size, (64, 128))  # on the picture of the map too
+
         p.pop("objects")
         W.edit(p, 0, name="Скриня", frames=[frame((9, 9, 9, 255)), frame()])
         with self.assertRaises(ValueError):
@@ -142,6 +152,7 @@ class Project(unittest.TestCase):
         W.remove(p, 1), W.remove(p, 0)
         self.assertEqual(W.write(root, p), [])
         self.assertFalse((root / f"42/media/{o['set']}.tiles").exists())
+        self.assertFalse((root / "common/media/tileGeometry.txt").exists())
 
     def test_refused(self):
         for a in (("", "container", "carpentry_01_16", [frame()]), ("x", "wall", "carpentry_01_16", [frame()]),
@@ -166,7 +177,7 @@ class Project(unittest.TestCase):
             self.addCleanup(c.cache_clear)
         with mock.patch.object(O, "_mod_roots", lambda: [root]):
             self.assertEqual(W.mod_tiles("OtherTiles")["tiles"]["container"][0]["tiles"], ["oth_01_0"])
-            self.assertEqual(W.picture("oth_01_0").size, (40, 80))
+            self.assertEqual((W.picture("oth_01_0").size, W.picture("oth_01_0").getbbox()), (W.FRAME, (40, 150, 80, 230)))
             O.add(self.p, "container", 10600, 10441, tile="oth_01_0", fill="empty")
             self.assertEqual(O.requires(self.p), ["OtherTiles"])
             self.assertIn("require=\\OtherTiles\n", W.info_lines(self.p))
