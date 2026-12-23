@@ -21,8 +21,8 @@ import re
 import shutil
 from pathlib import Path
 
-from . import lotsrc, modimport
-from .config import GAME_DIR, check_readable, check_writable
+from . import lotbin, lotsrc, modimport, tileprops
+from .config import check_readable, check_writable
 from .placement import MODS_DIR
 
 C = lotsrc.CELL
@@ -238,7 +238,11 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
     report = {"mod": str(out), "mod_id": mod_id, "maps": [], "warnings": []}
     packs, defs, info = _mod_tiles(root)
     own_sets = _tiledef_sets([f for f, _ in defs])
-    tiledefs = [str(GAME_DIR / "media" / "tile_definitions")]
+    for f, _ in defs:  # what the mod's own tiles do: the navigation data needs it
+        try:
+            tileprops.register_file(f)
+        except ValueError as ex:
+            report["warnings"].append(str(ex))
     seen_maps = set()
     for m in b41:
         if m["name"] in seen_maps:  # the same map shipped twice (variants of one mod): the first one wins
@@ -264,12 +268,7 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
             hdr, pack, st = convert_cell({k: cache[k] for k in need}, tx, ty, own_sets)
             if not st["squares"]:
                 continue
-            n = lotsrc.names(tx, ty)
-            (ddir / (n["header"] + ".source")).write_text(lotsrc.header_text(hdr), encoding="utf-8")
-            (ddir / (n["pack"] + ".source")).write_text(lotsrc.pack_text(pack), encoding="utf-8")
-            # navigation data: empty, the editor's rebuild works it out from the walls and floors
-            (ddir / (n["chunkdata"] + ".source")).write_text(
-                "chunkdata\nversion = 1\nchunks = 1024\n" + "".join(f"chunk {i} = 0\n" for i in range(1024)), encoding="utf-8")
+            lotbin.save(ddir, tx, ty, hdr, pack)
             stats["cells_b42"] += 1
             for k in ("squares", "rooms", "buildings"):
                 stats[k] += st[k]
@@ -305,7 +304,6 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
         tile_lines.append(f"pack={p.stem}")
     for f, num in defs:
         shutil.copy2(f, tiles_dir / f.name)
-        tiledefs.append(str(tiles_dir / f.name))
         if num:
             tile_lines.append(f"tiledef={f.stem} {num}")
         else:
@@ -324,15 +322,8 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
     if req:
         lines.append(f"require={req}")
     (v42 / "mod.info").write_text("\n".join(lines + tile_lines) + "\n", encoding="utf-8")
-    # compile every converted map
     for m in report["maps"]:
-        ddir = v42 / "media" / "maps" / m["name"]
-        r = lotsrc.editor_cli.lot_sources(ddir, "import")  # first the binaries (navigation empty) ...
-        if r.get("ok"):  # ... then navigation worked out from walls and floors (needs the binaries as a base)
-            r = lotsrc.editor_cli.lot_sources(ddir, "rebuild", tiledefs=tiledefs)
-        m["compiled"] = bool(r.get("ok")) and any(ddir.glob("*.lotheader"))
-        if not m["compiled"]:
-            m["compile_output"] = str(r)[-1500:]
+        m["compiled"] = any((v42 / "media" / "maps" / m["name"]).glob("*.lotheader"))
     report["ok"] = all(m["compiled"] for m in report["maps"])
     report["tiles"] = tile_lines
     return report

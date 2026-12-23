@@ -51,7 +51,13 @@ function localize(o) {
   }
   return o;
 }
+let writing = 0, wrote = 0;   // our own changes under way and done: the check for changes from outside must not take them for others'
 const api = async (path, body) => {
+  if (body === undefined) return apiCall(path);
+  writing++;
+  try { return await apiCall(path, body); } finally { writing--; wrote++; }
+};
+const apiCall = async (path, body) => {
   const headers = {'X-PZWE-Lang': LANG};  // the server answers messages in this language where it can
   const r = await fetch('api/' + path, body === undefined ? {headers} :
     {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -102,7 +108,17 @@ function visibleBox() {
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   return [Math.min(...xs) - 64, Math.min(...ys) - 64, Math.max(...xs) + 64, Math.max(...ys) + 64];
 }
-function goTo(x, y, s) { S.cX = x; S.cY = y; if (s) S.s = s; redraw(); }
+function goTo(x, y, s) { S.whole = false; S.cX = x; S.cY = y; if (s) S.s = s; redraw(); }
+function wholeMap() {   // also after the window changes its size, until the person moves the map
+  if (!S.info || !W || !H) return;
+  const [w, h] = S.info.size; goTo(w / 2, h / 2, Math.min(W / w, H / h) * 0.95); S.whole = true;
+}
+function zoomAt(mx, my, k) {
+  const [x0, y0] = toWorld(mx, my); S.whole = false;
+  S.s = Math.max(0.03, Math.min(24, S.s * k));
+  const [x1, y1] = toWorld(mx, my); S.cX += x0 - x1; S.cY += y0 - y1; redraw();
+}
+$$('#zoomBar button').forEach(b => b.onclick = () => b.dataset.z === 'all' ? wholeMap() : zoomAt(W / 2, H / 2, b.dataset.z === 'in' ? 1.6 : 0.625));
 
 // ------------------------------------------------------------------ data
 function tile(level, x, y) {
@@ -168,7 +184,7 @@ function drawTilesIso() {
   const L = Math.max(0, Math.min(4, Math.floor(Math.log2(1 / (a * 1.3)))));
   const T = 256 << L, box = visibleBox();
   ctx.save();
-  ctx.setTransform(a, a / 2, -a, a / 2, W / 2 - (S.cX - S.cY) * a, H / 2 - (S.cX + S.cY) * a / 2);
+  ctx.transform(a, a / 2, -a, a / 2, W / 2 - (S.cX - S.cY) * a, H / 2 - (S.cX + S.cY) * a / 2);
   ctx.imageSmoothingEnabled = a < 1;
   for (let tx = Math.max(0, Math.floor(box[0] / T)); tx <= Math.floor(box[2] / T); tx++)
     for (let ty = Math.max(0, Math.floor(box[1] / T)); ty <= Math.floor(box[3] / T); ty++) {
@@ -176,6 +192,10 @@ function drawTilesIso() {
       if (t.ok) ctx.drawImage(t, tx * T, ty * T, T + 0.6, T + 0.6);
     }
   ctx.restore();
+}
+function drawVoid() {   // the game has no map there: its picture is plain grey, which looks like asphalt
+  ctx.fillStyle = ctx.strokeStyle = '#14161a'; ctx.lineWidth = 1.5;   // the line covers the seams between the parts
+  for (const [x, y, w, h] of S.info.void || []) { polyPath([x, y, x + w, y, x + w, y + h, x, y + h]); ctx.fill(); ctx.stroke(); }
 }
 function shade(hex, k) {
   const n = parseInt(hex.slice(1), 16);
@@ -256,11 +276,19 @@ function drawFootprint(f, st, label, dashed) {
   }
   if (label) {
     const [x, y] = toScreen(f.x + f.w, f.y);
-    ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    ctx.strokeText(label, x + 6, y + 4); ctx.fillStyle = ST_COL[st] || '#fff'; ctx.fillText(label, x + 6, y + 4);
+    mapLabel(label, x + 6, y + 4, ST_COL[st] || '#fff');
   }
 }
+function mapLabel(text, x, y, col) {   // names on the map: one that would cover another goes a line lower
+  ctx.font = '600 13px Segoe UI';
+  const w = ctx.measureText(text).width, hit = q => q[0] < x + w && x < q[0] + q[2] && Math.abs(q[1] - y) < 15;
+  for (let i = 0; i < 8 && S.labels.some(hit); i++) y += 15;
+  S.labels.push([x, y, w]);
+  ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(text, x, y); ctx.fillStyle = col; ctx.fillText(text, x, y);
+}
 function drawOverlays() {
+  S.labels = [];
+  drawLand();   // the ground first: houses and bunkers stand on it
   S.project.placements.forEach((p, i) => {
     const it = S.catalog.find(c => c.name === p.basement); if (!it) return;
     const f = {x: p.x - it.stairx, y: p.y - it.stairy, w: it.width, h: it.height, sx: p.x, sy: p.y};
@@ -285,31 +313,27 @@ function drawOverlays() {
       st, it.title, true);
   }
   (S.project.moved || []).forEach((m, i) => {
+    if (S.dist && S.dist.plan && S.dist.replace && m.group === S.dist.replace) return;   // its new houses are shown instead
     const [x, y, w, h] = m.bbox;
     rectPath(x, y, w, h); ctx.fillStyle = 'rgba(80,180,255,.28)'; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = MOVE_COL; ctx.stroke();
+    ctx.lineWidth = m.group ? 1 : 2; ctx.strokeStyle = MOVE_COL; ctx.stroke();
+    if (m.group) return;
     const [lx, ly] = toScreen(x + w, y);
-    ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    const lbl = t('map.movedHouse', i + 1);
-    ctx.strokeText(lbl, lx + 6, ly + 4); ctx.fillStyle = MOVE_COL; ctx.fillText(lbl, lx + 6, ly + 4);
+    mapLabel(t('map.movedHouse', i + 1), lx + 6, ly + 4, MOVE_COL);
   });
   (S.project.demolished || []).forEach((d, i) => {
     const [x, y, w, h] = d.bbox;
     rectPath(x, y, w, h); ctx.fillStyle = 'rgba(232,83,74,.22)'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = GONE_COL; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
     const [lx, ly] = toScreen(x + w, y);
-    ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    const lbl = t('map.demolishedN', i + 1);
-    ctx.strokeText(lbl, lx + 6, ly + 4); ctx.fillStyle = GONE_COL; ctx.fillText(lbl, lx + 6, ly + 4);
+    mapLabel(t('map.demolishedN', i + 1), lx + 6, ly + 4, GONE_COL);
   });
   (S.project.cleared || []).forEach((a, i) => {
     const [x, y, w, h] = a.rect;
     rectPath(x, y, w, h); ctx.fillStyle = 'rgba(63,191,106,.18)'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = CLEAR_COL; ctx.setLineDash([2, 3]); ctx.stroke(); ctx.setLineDash([]);
     const [lx, ly] = toScreen(x + w, y);
-    ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-    const lbl = t('map.clearedN', i + 1);
-    ctx.strokeText(lbl, lx + 6, ly + 4); ctx.fillStyle = CLEAR_COL; ctx.fillText(lbl, lx + 6, ly + 4);
+    mapLabel(t('map.clearedN', i + 1), lx + 6, ly + 4, CLEAR_COL);
   });
   if (S.clearing && S.clearing.a && S.mouse) {
     const [x, y, w, h] = clearRect(S.clearing.a, S.clearing.b || S.mouse);
@@ -325,8 +349,15 @@ function drawOverlays() {
     drawFootprint({x: x - mv.m, y: y - mv.m, w: mv.w + 2 * mv.m, h: mv.h + 2 * mv.m}, st, '', true);
     drawFootprint({x, y, w: mv.w, h: mv.h}, st, mv.title, false);
   }
+  drawLines();
+  drawDistrict();
+  drawDensity();
   drawZones();
+  drawLight(); drawPhotos();
   drawExtras();
+  drawSpawns();
+  drawObjects();
+  drawRoute();
   if (S.selected && S.selected.lot) {
     const [x, y, w, h] = S.selected.lot.bbox;
     rectPath(x, y, w, h); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
@@ -335,27 +366,32 @@ function drawOverlays() {
 function draw() {
   if (!dirty || !S.info) return;
   dirty = false;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const d = window.devicePixelRatio || 1; ctx.setTransform(d, 0, 0, d, 0, 0);
   ctx.fillStyle = '#14161a'; ctx.fillRect(0, 0, W, H);
-  if (S.view === '3d') { drawTilesIso(); drawBuildings3d(); }
-  else { drawTilesFlat(); if (S.view === 'types') drawTypesFlat(); }
+  if (S.view === '3d') { drawTilesIso(); drawVoid(); drawBuildings3d(); }
+  else { drawTilesFlat(); drawVoid(); if (S.view === 'types') drawTypesFlat(); }
   drawOverlays();
 }
 function loop() { draw(); requestAnimationFrame(loop); }
 function resize() {
   const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   W = r.width; H = r.height; cv.width = W * d; cv.height = H * d;
-  ctx.setTransform(d, 0, 0, d, 0, 0); redraw();
+  ctx.setTransform(d, 0, 0, d, 0, 0); if (S.whole) wholeMap(); redraw();
 }
 // keep device pixel ratio in the transforms
 const _toScreen = toScreen;
 
 // ------------------------------------------------------------------ input
 let drag = null, moved = false;
+cv.addEventListener('contextmenu', e => { if (S.brush) e.preventDefault(); });
 cv.addEventListener('mousedown', e => {
+  if (S.brush && e.button === 0) { S.brush.on = true; S.brush.last = null; return brushAt(e); }
+  if (lineDown(e)) return;
   if (S.zoning && S.zoning.done) { const i = zoneHit(...zoneXY(e)); if (i >= 0) { S.zoning.grab = i; return; } }
   drag = [e.clientX, e.clientY, S.cX, S.cY]; moved = false; cv.classList.add('drag'); });
 addEventListener('mouseup', e => {
+  if (S.brush && S.brush.on) { S.brush.on = false; if (S.brush.land && S.brush.land.up) S.brush.land.up(); return; }
+  if (lineUp()) return;
   if (S.zoning && S.zoning.grab !== undefined) { delete S.zoning.grab; return zoneCheck(); }
   cv.classList.remove('drag');
   if (drag && !moved && e.target === cv) click(e);
@@ -365,6 +401,9 @@ cv.addEventListener('mousemove', e => {
   const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
   S.mouseXY = [mx, my];
   if (S.zoning && S.zoning.grab !== undefined) return zoneDrag(e);
+  if (S.lining && S.lining.grab !== undefined) return lineDrag(e);
+  if (S.brush && S.brush.on) return brushAt(e);
+  if (S.brush) redraw();
   if (drag) {
     const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
     if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
@@ -375,10 +414,11 @@ cv.addEventListener('mousemove', e => {
   }
   const [X, Y] = toWorld(mx, my).map(Math.floor);
   S.mouse = [X, Y];
-  $('#coords').textContent = t('map.coords', X, Y, X >> 8, Y >> 8);
+  $('#coords').textContent = t('map.coords', X, Y, X >> 8, Y >> 8) + lightHere(X, Y);
   if (S.zoning && !S.zoning.done) redraw();
   if (S.moving) { S.ghost = moveCorner(X, Y); redraw(); }
   if (S.clearing && S.clearing.a && !S.clearing.b) redraw();
+  if (S.decoring || S.lining || S.dist && S.dist.a) redraw();
   if (S.placing) {
     S.ghost = [X, Y];
     if (S.houseSpots && S.houseSpots.name === S.placing.name) {   // snap to the nearest allowed point
@@ -392,25 +432,34 @@ cv.addEventListener('mousemove', e => {
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  const [x0, y0] = toWorld(mx, my);
-  S.s = Math.max(0.03, Math.min(24, S.s * (e.deltaY < 0 ? 1.25 : 0.8)));
-  const [x1, y1] = toWorld(mx, my);
-  S.cX += x0 - x1; S.cY += y0 - y1; redraw();
+  zoomAt(mx, my, e.deltaY < 0 ? 1.25 : 0.8);
 }, {passive: false});
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
-  if (zoneKey(e)) { e.preventDefault(); return; }
+  if ($('#ask')?.open) return;
+  if (modalOn()) { if (e.key === 'Escape') closeModal(); return; }
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (zoneKey(e) || lineKey(e)) { e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
     e.preventDefault(); undoRedo(e.code === 'KeyY' || e.shiftKey); return;
   }
   const v = {'1': 'terrain', '2': 'types', '3': '3d'}[e.key];
   if (v) setView(v);
-  if (e.key === 'Escape') stopPlacing();
+  if (S.decoring && e.code === 'KeyR') decorTurn();
+  if (e.key === 'Escape') {
+    const busy = !$('#placing').classList.contains('hidden') || !$('#check').classList.contains('hidden');
+    stopPlacing(); if (!busy && $('#tab-catalog.on.detail')) closeDetail(true);
+  }
 });
 async function click(e) {
+  if (S.brush) return;
   if (S.zoning) return zoneClick(e);
   const r = cv.getBoundingClientRect();
   const [X, Y] = toWorld(e.clientX - r.left, e.clientY - r.top).map(Math.floor);
+  if (S.spawning) { const i = S.spawning.index; stopPlacing(); return spawnDialog(X, Y, i); }
+  if (S.decoring) return decorClick(X, Y);
+  if (S.lining) return lineClick(X, Y, e);
+  if (S.dist) return distClick(X, Y);
+  if (S.objecting) { const q = S.objecting; stopPlacing(); return q.index === undefined ? objectDialog(q.kind, X, Y, undefined, q.key) : moveObject(X, Y, q.index); }
   if (S.placing && S.houseSpots && S.houseSpots.name === S.placing.name) {
     const near = S.houseSpots.spots.reduce((best, p) => {
       const d = Math.hypot(p.x - X, p.y - Y); return d < best.d ? {p, d} : best;
@@ -439,7 +488,7 @@ function setView(v) {
 $$('#views button').forEach(b => b.onclick = () => setView(b.dataset.view));
 $$('.tabs button').forEach(b => b.onclick = () => tab(b.dataset.tab));
 function tab(t) {
-  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $$('.tabs button').forEach(b => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-pressed', String(b.dataset.tab === t)); });
   $$('.tab').forEach(x => x.classList.toggle('on', x.id === 'tab-' + t));
 }
 $('#goto').onsubmit = e => {
@@ -452,8 +501,39 @@ $('#towns').onchange = e => {
   if (o && o.dataset.x) goTo(+o.dataset.x, +o.dataset.y, 1.2);
   e.target.value = '';
 };
-function modal(html) { $('#modal .body').innerHTML = html; $('#modal').classList.remove('hidden'); }
-$('#modal').onclick = e => { if (e.target.id === 'modal' || e.target.classList.contains('close') || e.target.dataset.close) $('#modal').classList.add('hidden'); };
+const modalOn = () => !$('#modal').classList.contains('hidden');
+const BEHIND = ['#top', 'main', '#check', '#bld'];
+let modalFrom = null, modalDown = false;
+function modal(html) {   // a window over everything; called again while open it only gets other contents
+  if (!modalOn()) modalFrom = document.activeElement;
+  $('#modal .body').innerHTML = html; $('#modal').classList.remove('hidden');
+  BEHIND.forEach(k => { if ($(k)) $(k).inert = true; });
+  const box = $('#modal .box'); box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
+  ($('#modal .body').querySelector('input:not([type=checkbox]):not([type=hidden]),textarea,select') || box).focus({preventScroll: true});
+}
+function closeModal() {
+  $('#modal').classList.add('hidden'); BEHIND.forEach(k => { if ($(k)) $(k).inert = false; });
+  if (modalFrom && modalFrom.isConnected && modalFrom !== document.body) modalFrom.focus({preventScroll: true});
+  modalFrom = null;
+}
+$('#modal').onmousedown = e => { modalDown = e.target.id === 'modal'; };
+$('#modal').onclick = e => {   // a click beside a form must not throw away what was typed
+  const beside = e.target.id === 'modal' && modalDown && !$('#modal .body').querySelector('input,select:not(#inFloors),textarea');
+  if (beside || e.target.classList.contains('close') || e.target.dataset.close) closeModal();
+};
+// a card's title takes the keyboard for the whole card
+function pickable(sel) {
+  $$(sel).forEach(el => { const q = el.querySelector('.t > span:not(.st)') || el.querySelector('.t'); if (!q) return; q.dataset.pick = ''; q.tabIndex = 0; q.setAttribute('role', 'button'); });
+  if (S.pickFocus) { const q = $$(sel).find(el => el.dataset.name === S.pickFocus); if (q) { S.pickFocus = null; q.querySelector('[data-pick]').focus(); } }
+}
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches('[data-pick],h4[aria-expanded]')) return;
+  e.preventDefault(); e.stopPropagation(); const it = e.target.closest('.item'); if (it) S.pickFocus = it.dataset.name; e.target.click();
+}, true);
+$('#objectInfo').addEventListener('click', e => {
+  const k = e.target.dataset.start; if (!k) return;
+  if (k === 'house') newBuilding('house').catch(er => alert(er.message)); else tab(k);
+});
 document.addEventListener('click', e => { if (e.target.matches('img[data-zoom]')) modal(`<img src="${e.target.src}">`); });
 
 // ------------------------------------------------------------------ object info
@@ -487,11 +567,16 @@ async function showObject(X, Y) {
     const rooms = b ? Object.entries(b.rooms).filter(([n]) => n !== 'emptyoutside')
       .map(([n, c]) => `<div>${esc(n)}${c > 1 ? ' ×' + c : ''}</div>`).join('') : '';
     $('#objectInfo').innerHTML = t('info.building', typeColor(ty), esc(S.types[ty].label), v && v.tone ? t('info.kind', esc(v.tone)) : '', b ? t('info.floors', b.floors, b.basement ? t('info.plusBasement') : '', esc(b.room), b.level, b.bbox[2], b.bbox[3]) : '', X, Y, r.cell, rooms ? t('info.rooms', rooms) : '', r.moved !== null && r.moved !== undefined ? t('info.movedHere', esc(S.project.mod_id), r.moved + 1) : '', b && b.ground && b.ground.length ? t('info.btnAddBasement') : '', r.moved !== null && r.moved !== undefined ? t('info.btnUnmove')
-        : b && b.ground && b.ground.length ? t('info.btnMoveDemolish') : '', r.moved !== null && r.moved !== undefined ? '' : t('info.btnCloseup'));
+        : b && b.ground && b.ground.length ? t('info.btnMoveDemolish') : '', (r.moved !== null && r.moved !== undefined ? '' : t('info.btnCloseup')) + (b && b.rooms ? t('bld.btnEdit') : ''));
     if ($('#closeup')) $('#closeup').onclick = () => b ? closeup(b.bbox[0] - 8, b.bbox[1] - 8, b.bbox[2] + 16, b.bbox[3] + 16)
       : closeup(X - 30, Y - 30, 60, 60);
     if ($('#addBasement')) $('#addBasement').onclick = () => houseBasements(X, Y);
+    if ($('#editHouse')) $('#editHouse').onclick = () => {
+      const m = (S.project.moved || [])[r.moved], own = m && m.source && m.source.plan;
+      own ? editPlan(own).catch(e => alert(e.message)) : editGameBuilding({x: X, y: Y});
+    };
     if ($('#moveHouse')) $('#moveHouse').onclick = () => startMoving(b, X, Y);
+    if ($('#roomNames')) $('#roomNames').onclick = () => roomsDialog(X, Y);
     if ($('#demolish')) $('#demolish').onclick = () => demolishAsk(X, Y);
     if ($('#unmove')) $('#unmove').onclick = () => removeMoved(r.moved);
     extrasHere(X, Y);
@@ -504,18 +589,20 @@ async function houseBasements(X, Y) {
   box.innerHTML = t('basement.picking');
   const r = await api(`house_basements?x=${X}&y=${Y}` + modQ());
   const sec = (title, note, list) => list.length ? `<h4>${title} <span class="muted">(${list.length})</span></h4>
-    <p class="note">${note}</p><div class="list hb">${list.map(i => t('basement.item', esc(i.name), esc(i.title), (i.info || []).length ? '<button class="info">i</button>' : '', i.width, i.height, i.levels, (i.info || []).map(l => `<li>${esc(l)}</li>`).join(''))).join('')}</div>` : '';
+    <p class="note">${note}</p><div class="list hb">${list.map(i => t('basement.item', esc(i.name), esc(i.title), t('cat.infoBtn'), i.width, i.height, i.levels, (i.info || []).map(l => `<li>${esc(l)}</li>`).join(''))).join('')}</div>` : '';
   box.innerHTML = t('basement.intro', r.house_area) +
     sec(t('basement.fit'), t('basement.fitNote'), r.fits) +
     sec(t('basement.bunkers'), t('basement.bunkersNote'), r.bunkers) +
     sec(t('basement.bigger'), t('basement.biggerNote'), r.bigger);
   $$('#houseBasements .info').forEach(b => b.onclick = ev => {
-    ev.stopPropagation(); b.closest('.item').querySelector('.infolist').classList.toggle('hidden'); b.classList.toggle('on');
+    ev.stopPropagation(); const i = [...r.fits, ...r.bunkers, ...r.bigger].find(q => q.name === b.closest('.item').dataset.name);
+    insideView(i.title, [{kind: 'basement', id: i.name}], i.info);
   });
   $$('#houseBasements .item').forEach(el => el.onclick = () => {
     $$('#houseBasements .item').forEach(x => x.classList.toggle('sel', x === el));
     houseSpots(X, Y, el.dataset.name);
   });
+  pickable('#houseBasements .item');
 }
 async function houseSpots(X, Y, name) {
   const it = S.catalog.find(c => c.name === name); if (!it) return;
@@ -584,8 +671,8 @@ function houseView(it, r, views) {
   $$('#hplan [data-hv]').forEach(b => b.onclick = () => { S.hvTab = b.dataset.hv; housePlan(it, r); });
   show(sel, true);
   $('#hpBest').onclick = () => show(best, true);
-  $('#hpMap').onclick = () => $('#modal').classList.add('hidden');
-  $('#hpPut').onclick = () => { $('#modal').classList.add('hidden'); goTo(sel.x, sel.y, Math.max(S.s, 6)); checkAt(sel.x, sel.y, it); };
+  $('#hpMap').onclick = () => closeModal();
+  $('#hpPut').onclick = () => { closeModal(); goTo(sel.x, sel.y, Math.max(S.s, 6)); checkAt(sel.x, sel.y, it); };
 }
 function houseSchema(it, r) {
   const [bx, by, bw, bh] = r.building.bbox, pad = 1.5;
@@ -620,13 +707,13 @@ function houseSchema(it, r) {
   show(sel, true);
   $$('#hplan [data-hv]').forEach(b => b.onclick = () => { S.hvTab = b.dataset.hv; housePlan(it, r); });
   $('#hpBest').onclick = () => show(best, true);
-  $('#hpMap').onclick = () => $('#modal').classList.add('hidden');
-  $('#hpPut').onclick = () => { $('#modal').classList.add('hidden'); goTo(sel.x, sel.y, Math.max(S.s, 6)); checkAt(sel.x, sel.y, it); };
+  $('#hpMap').onclick = () => closeModal();
+  $('#hpPut').onclick = () => { closeModal(); goTo(sel.x, sel.y, Math.max(S.s, 6)); checkAt(sel.x, sel.y, it); };
 }
 async function closeup(x, y, w, h, marks) {
   modal(t('common.drawing'));
   try {
-    const r = await api('closeup', {x, y, w: Math.min(140, w), h: Math.min(140, h), marks: marks || []});
+    const r = await api('closeup', {x, y, w: Math.min(140, w), h: Math.min(140, h), marks: marks || [], mod_id: S.project.mod_id || null});
     modal(`<img src="file?path=${encodeURIComponent(r.file)}&t=${Date.now()}">`);
   } catch (e) { modal(`<p class="msg bad">${esc(e.message)}</p>`); }
 }
@@ -672,7 +759,7 @@ function renderCatalogFilters() {
     $('#catGroups').innerHTML = kitBunkers().map(b => `<button data-n="${esc(b.name)}" class="${b.name === S.kitBunker ? 'on' : ''}">${esc(b.title)}</button>`).join('');
     $$('#catGroups button').forEach(b => b.onclick = async () => {
       S.kitBunker = b.dataset.n; S.catSel = null; $$('#catGroups button').forEach(x => x.classList.toggle('on', x === b));
-      $('#catDetail').classList.add('hidden'); await loadKits(); loadCatalogList();
+      closeDetail(); await loadKits(); loadCatalogList();
     });
     $('#catSizes').innerHTML = '';
     $('#catSearch').placeholder = t('cat.searchKits');
@@ -697,7 +784,7 @@ function renderCatalogFilters() {
 $$('#catKind button').forEach(b => b.onclick = async () => {
   S.catKind = b.dataset.k; S.catSize = 0; S.catGroup = ''; S.catSel = null;
   $$('#catKind button').forEach(x => x.classList.toggle('on', x === b));
-  $('#catDetail').classList.add('hidden');
+  closeDetail();
   if (S.catKind === 'mods') {
     $('#catSort').hidden = true; $('#catSizes').innerHTML = ''; $('#catGroups').innerHTML = '';
     $('#catSearch').placeholder = t('cat.searchMods');
@@ -729,24 +816,60 @@ function loadCatalogList() {
     ? t('cat.houseLine', i.w, i.h, i.area, i.count)
     : t('cat.basementLine', i.width, i.height, i.levels || '?', i.stairDir === 'N' ? t('cat.fromNorth') : t('cat.fromWest'));
   $('#catList').innerHTML = t('cat.found', list.length, list.length > 400 ? t('cat.shown400') : '') + (list.slice(0, 400).map(i => `
-    <div class="item${S.catSel === i.name ? ' sel' : ''}" data-name="${esc(i.name)}">
-      <div class="t"><span>${esc(i.title)}</span>${(i.info || []).length ? t('cat.infoBtn') : ''}</div>
+    <div class="item${S.catSel === i.name ? ' sel' : ''}${shot(i) ? ' shot' : ''}" data-name="${esc(i.name)}">${shot(i) ? `<img class="th" data-src="${esc(shot(i))}" alt="">` : ''}
+      <div class="t"><span>${esc(i.title)}</span>${t('cat.infoBtn')}</div>
       <div class="s">${sub(i)}</div>
-      <ul class="infolist hidden">${(i.info || []).map(l => `<li>${esc(l)}</li>`).join('')}${houses ? '' : t('cat.gameFile', esc(i.name))}</ul>
     </div>`).join('') || t('cat.nothing'));
   $$('#catList .item').forEach(el => el.onclick = () => kitsOn ? kitDetail(el.dataset.name) : houses ? houseDetail(el.dataset.name) : catDetail(el.dataset.name));
-  $$('#catList .info').forEach(b => b.onclick = ev => {
-    ev.stopPropagation(); b.closest('.item').querySelector('.infolist').classList.toggle('hidden'); b.classList.toggle('on');
-  });
+  $$('#catList .info').forEach(b => b.onclick = ev => { ev.stopPropagation(); lookInside(b.closest('.item').dataset.name); });
+  pickable('#catList .item'); lookShots();
+}
+const shot = i => S.catKind === 'kits' ? `house_preview?v=2&id=${encodeURIComponent(i.design)}` : S.catKind === 'houses' ? `house_preview?v=2&id=${encodeURIComponent(i.name)}`
+  : i.preview ? `preview?v=2&name=${encodeURIComponent(i.name)}&level=0` : '';
+let shotEye = null, shotsOn = 0; const shotWait = new Set();
+function lookShots() {   // small pictures of the rows in sight, three at a time: a new one takes the program up to a second
+  if (shotEye) shotEye.disconnect(); shotWait.clear();
+  shotEye = new IntersectionObserver(es => { es.forEach(e => e.isIntersecting ? shotWait.add(e.target) : shotWait.delete(e.target)); nextShot(); }, {root: $('#catList'), rootMargin: '120px'});
+  $$('#catList img.th').forEach(im => shotEye.observe(im));
+}
+function nextShot() {
+  while (shotsOn < 3 && shotWait.size) {
+    const im = shotWait.values().next().value; shotWait.delete(im); shotEye.unobserve(im);
+    if (!im.isConnected || im.src) continue;
+    shotsOn++; const end = ok => { shotsOn--; im.classList.add(ok ? 'ok' : 'none'); nextShot(); };
+    im.onload = () => end(true); im.onerror = () => end(false); im.src = im.dataset.src;
+  }
+}
+// one card takes the whole tab; «back» returns to the same place of the list
+function pickRow(name) {
+  S.catSel = name; $$('#catList .item').forEach(e => e.classList.toggle('sel', e.dataset.name === name));
+  const box = $('#tab-catalog'); if (!box.classList.contains('detail')) S.catTop = $('#catList').scrollTop;
+  const rows = $$('#catList .item[data-name]').map(e => e.dataset.name), at = rows.indexOf(name);
+  $('#catBack [data-b="-1"]').disabled = at < 1; $('#catBack [data-b="1"]').disabled = at < 0 || at >= rows.length - 1;
+}
+function closeDetail(back) {
+  const box = $('#tab-catalog'); $('#catDetail').classList.add('hidden');
+  if (!box.classList.contains('detail')) return;
+  box.classList.remove('detail'); $('#catList').scrollTop = S.catTop || 0;
+  const row = back && $('#catList .item.sel'); if (row) { row.scrollIntoView({block: 'nearest'}); row.focus({preventScroll: true}); }
+}
+$$('#catBack button').forEach(b => b.onclick = () => {
+  if (b.dataset.b === 'list') return closeDetail(true);
+  const rows = $$('#catList .item[data-name]').map(e => e.dataset.name), to = rows[rows.indexOf(S.catSel) + +b.dataset.b];
+  if (to) (S.catKind === 'kits' ? kitDetail : S.catKind === 'houses' ? houseDetail : catDetail)(to);
+});
+function seeDetail() {
+  $('#catDetail').classList.remove('hidden'); $('#tab-catalog').classList.add('detail'); $('#tab-catalog').scrollTop = 0;
 }
 $('#catSearch').oninput = loadCatalogList;
 $('#catSort').onchange = loadCatalogList;
 function catDetail(name) {
   const i = S.catalog.find(c => c.name === name); if (!i) return;
-  S.catSel = name; loadCatalogList();
-  const d = $('#catDetail'); d.classList.remove('hidden');
-  d.innerHTML = t('cat.basementDetails', esc(i.title), i.preview ? `<img data-zoom src="preview?name=${encodeURIComponent(i.name)}&level=0" alt="">` : '', (i.info || []).length ? `<ul class="infolist">${i.info.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '', i.width, i.height, i.levels, i.levels, i.stairDir === 'N' ? t('cat.fromNorth') : t('cat.fromWest'), esc(i.name), (i.in_map || []).length ? t('cat.inMapBtn', i.in_map.length > 1 ? ` (${i.in_map.length})` : '') : '');
+  pickRow(name);
+  const d = $('#catDetail'); seeDetail();
+  d.innerHTML = t('cat.basementDetails', esc(i.title), (i.preview ? `<img data-inside src="preview?v=2&name=${encodeURIComponent(i.name)}&level=0" alt="">` : '') + `<button data-inside>${esc(t('inside.open'))}</button>`, (i.info || []).length ? `<ul class="infolist">${i.info.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '', i.width, i.height, i.levels, i.levels, i.stairDir === 'N' ? t('cat.fromNorth') : t('cat.fromWest'), esc(i.name), (i.in_map || []).length ? t('cat.inMapBtn', i.in_map.length > 1 ? ` (${i.in_map.length})` : '') : '') + t('bld.btnEditBasement');
   $('#placeBtn').onclick = () => startPlacing(i);
+  $('#editBasement').onclick = () => i.own && i.mod === S.project.mod_id ? editPlan(i.own).catch(e => alert(e.message)) : editGameBuilding({basement: i.name});
   let k = 0;
   if ($('#inMapBtn')) $('#inMapBtn').onclick = () => {
     const p = i.in_map[k++ % i.in_map.length];
@@ -755,10 +878,16 @@ function catDetail(name) {
     $('#status').textContent = t('cat.inGameLine', i.title, p.x, p.y, p.town, p.depth);
   };
 }
+function lookInside(name) {   // the i button of a row and the picture of a card
+  const kit = S.catKind === 'kits' && curItems().find(c => c.name === name), i = kit || (S.catKind === 'houses' ? S.houses : S.catalog).find(c => (c.id || c.name) === name); if (!i) return;
+  const under = kit && S.catalog.find(c => c.name === i.basement);
+  insideView(i.title, kit ? [{kind: 'house', id: i.design}, {kind: 'basement', id: i.basement}] : [{kind: S.catKind === 'houses' ? 'house' : 'basement', id: name}], [...(i.info || []), ...((under && under.info) || [])]);
+}
+$('#catDetail').addEventListener('click', e => { if (e.target.closest('[data-inside]')) lookInside(S.catSel); });
 function houseDetail(id) {
   const i = (S.houses || []).find(c => c.id === id); if (!i) return;
-  S.catSel = id; loadCatalogList();
-  const d = $('#catDetail'); d.classList.remove('hidden');
+  pickRow(id);
+  const d = $('#catDetail'); seeDetail();
   d.innerHTML = t('cat.houseDetails', esc(i.title), encodeURIComponent(id), i.info.map(l => `<li>${esc(l)}</li>`).join(''), i.count > 1 ? '' : 'disabled', i.count);
   let k = 0, places = null;
   const show = async () => {
@@ -780,9 +909,9 @@ function houseDetail(id) {
 }
 function kitDetail(name) {
   const i = curItems().find(c => c.name === name); if (!i) return;
-  S.catSel = name; loadCatalogList();
+  pickRow(name);
   const bunker = S.catalog.find(c => c.name === i.basement);
-  const d = $('#catDetail'); d.classList.remove('hidden');
+  const d = $('#catDetail'); seeDetail();
   d.innerHTML = t('cat.kitDetails', esc(i.title), encodeURIComponent(i.design), i.info.map(l => `<li>${esc(l)}</li>`).join(''), bunker ? (bunker.info || []).map(l => `<li class="muted">${esc(l)}</li>`).join('') : '');
   $('#kShow').onclick = () => { if (S.view === '3d') setView('terrain'); goTo(i.stairs.x, i.stairs.y, 8); };
   $('#kCheck').onclick = () => { $('#kShow').onclick(); if (bunker) checkAt(i.stairs.x, i.stairs.y, bunker); };
@@ -797,7 +926,7 @@ function startPlacing(i) {
   redraw();
 }
 function stopPlacing() {
-  S.placing = null; S.ghost = null; S.houseSpots = null; S.moving = null; S.lastMove = null; S.clearing = null; S.zoning = null;
+  S.placing = null; S.ghost = null; S.houseSpots = null; S.moving = null; S.lastMove = null; S.clearing = null; S.zoning = null; S.brush = null; S.spawning = null; S.objecting = null; S.decoring = null; S.lining = null; S.dist = null; S.route = null;
   $('#placing').classList.add('hidden'); cv.classList.remove('placing'); $('#check').classList.add('hidden'); redraw();
 }
 // ---- buildings from other people's map mods (B41 or B42): open a mod, put its buildings into yours
@@ -824,6 +953,7 @@ async function renderMods() {
   $('#modOpen').onclick = () => { const p = $('#modPath').value.trim().replace(/^"|"$/g, ''); if (p) openMod(p); };
   $$('#catList .item[data-o]').forEach(el => el.onclick = () => openMod(opened[+el.dataset.o].source));
   $$('#catList .item[data-a]').forEach(el => el.onclick = () => openMod(avail[+el.dataset.a].path));
+  pickable('#catList .item');
 }
 async function openMod(path, refresh) {
   S.modOpening = true;
@@ -848,11 +978,7 @@ function renderModBuildings() {
   $$('#catList .item[data-b]').forEach(el => el.querySelectorAll('button').forEach(btn => btn.onclick = async ev => {
     ev.stopPropagation(); const b = list[+el.dataset.b];
     if (btn.dataset.act === 'look') {
-      modal(t('mods.drawing'));
-      try {
-        const r = await api('mod_building_preview', {slug: c.slug, key: b.key});
-        modal(t('mods.preview', modBuildingTitle(b), b.floors, esc(c.name), encodeURIComponent(r.file)));
-      } catch (e) { modal(`<p class="msg bad">${esc(e.message)}</p>`); }
+      insideView(`${(S.types[b.type] || {}).label || b.type} ${b.bbox[2]}×${b.bbox[3]} · ${c.name}`, [{kind: 'mod', id: b.key, slug: c.slug}]);
     }
     if (btn.dataset.act === 'put') startMovingSource(b, c);
   }));
@@ -940,7 +1066,7 @@ async function wsInfo(id) {
   $('#wiSteam').onclick = () => window.open(c.url, '_blank');
   $$('#wsInfo .gal img').forEach(g => g.onclick = () => { $('#wiBig').src = c.pictures[+g.dataset.i];
     $$('#wsInfo .gal img').forEach(o => o.classList.toggle('on', o === g)); });
-  if ($('#wiLib')) $('#wiLib').onclick = () => { $('#modal').classList.add('hidden'); tab('catalog');
+  if ($('#wiLib')) $('#wiLib').onclick = () => { closeModal(); tab('catalog');
     document.querySelector('#catKind [data-k=mods]').click(); openMod(c.here.path); };
   if ($('#wiPick')) $('#wiPick').onclick = () => { S.ws.sel.has(id) ? S.ws.sel.delete(id) : S.ws.sel.add(id); box.remove(); renderWorkshop(); };
 }
@@ -1034,7 +1160,7 @@ async function removeMoved(i) {
   $('#status').innerHTML = t('move.removing');
   try {
     const r = await api('house_move_remove', {mod_id: S.project.mod_id, index: i});
-    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('move.removed');
+    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('move.removed'); gone(t('proj.takenOut'));
     $('#status').textContent = t('move.removedStatus');
   } catch (e) { $('#status').textContent = e.message; }
 }
@@ -1087,7 +1213,7 @@ async function unclearArea(i) {
   $('#status').innerHTML = t('clear.backDoing');
   try {
     const r = await api('area_clear_remove', {mod_id: S.project.mod_id, index: i});
-    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('clear.backDone');
+    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('clear.backDone'); gone(t('proj.takenOut'));
     $('#status').textContent = t('clear.backStatus');
   } catch (e) { $('#status').textContent = e.message; }
 }
@@ -1127,7 +1253,7 @@ async function restoreDemolished(i) {
   $('#status').innerHTML = t('dem.backDoing');
   try {
     const r = await api('house_demolish_remove', {mod_id: S.project.mod_id, index: i});
-    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('dem.backDone');
+    S.selected = null; setProject(r.project); loadProjects(S.project.mod_id); $('#objectInfo').innerHTML = t('dem.backDone'); gone(t('proj.takenOut'));
     $('#status').textContent = t('dem.backStatus');
   } catch (e) { $('#status').textContent = e.message; }
 }
@@ -1153,7 +1279,7 @@ async function checkAt(X, Y, it) {
 
 // ------------------------------------------------------------------ stashes, cars, safe zones, start point
 const STASH_COL = '#f2c14e', CAR_COL = '#5fb3ff', SAFE_COL = '#3fbf6a';
-function hasExtras(p) { return !!((p.stashes || []).length || (p.vehicles || []).length || (p.safe_zones || []).length || p.spawn || (p.game_zones || []).length); }
+function hasExtras(p) { return !!((p.stashes || []).length || (p.vehicles || []).length || (p.safe_zones || []).length || p.spawn || (p.game_zones || []).length || (p.spawn_points || []).length || (p.objects || []).length); }
 async function extrasCat() { return S.extrasCat || (S.extrasCat = await api('extras')); }
 function extrasHere(X, Y) {
   const box = document.createElement('div'); box.className = 'addhere';
@@ -1161,6 +1287,12 @@ function extrasHere(X, Y) {
   $('#objectInfo').appendChild(box);
   box.querySelectorAll('button[data-x]').forEach(b => b.onclick = () => extraDialog(b.dataset.x, X, Y, 0));
   box.querySelectorAll('button[data-draw]').forEach(b => b.onclick = () => startZone(b.dataset.draw));
+  box.querySelectorAll('button[data-point]').forEach(b => b.onclick = () => spawnDialog(X, Y));
+  const way = box.querySelector('[data-way]');
+  way.onclick = () => showReach(X, Y, 0, box.querySelector('.way'));
+  box.querySelector('[data-light]').onclick = () => lightPanel(X, Y);
+  box.querySelector('[data-photo]').onclick = () => phOpen({at: [X, Y]});
+  box.querySelectorAll('button[data-obj]').forEach(b => b.onclick = () => objectDialog(b.dataset.obj, X, Y));
 }
 async function ensureProject() { return S.project.mod_id || await newProject(); }
 async function extraDialog(kind, X, Y, z) {
@@ -1184,7 +1316,7 @@ async function extraDialog(kind, X, Y, z) {
     if (kind === 'zone') a.r = +$('#exR').value;
     try {
       const r = await api('extra_add', a);
-      setProject(r); $('#modal').classList.add('hidden'); tab('project');
+      setProject(r); closeModal(); tab('project');
       msg(esc(t('extras.added') + (r.check_warnings || []).join(' ')) + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'),
         (r.check_warnings || []).length ? 'bad' : 'ok');
     } catch (e) { $('#exMsg').className = 'msg bad'; $('#exMsg').textContent = e.message; }
@@ -1200,7 +1332,7 @@ async function furnishDialog(i) {
     try {
       const p = await api('bunker_furnish', {mod_id: S.project.mod_id, index: i, zone_r: r, spawn: $('#fuSpawn').checked,
         kits: [...document.querySelectorAll('.kits input:checked')].map(x => x.value)});
-      setProject(p); $('#modal').classList.add('hidden');
+      setProject(p); closeModal();
       const f = p.furnished;
       msg(esc(t('extras.furnished', f.z, f.room)) + '\n' + p.extras.map(esc).join('\n')
         + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'), 'ok');
@@ -1222,7 +1354,7 @@ function renderExtras() {
   $$('#projExtras .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async ev => {
     ev.stopPropagation(); const r = rows.find(x => x.k === el.dataset.k && x.i === +el.dataset.i);
     if (b.dataset.act === 'go') { if (S.view === '3d') setView('terrain'); goTo(r.x, r.y, Math.max(S.s, 4)); }
-    if (b.dataset.act === 'del') setProject(await api('extra_remove', {mod_id: p.mod_id, kind: r.k, index: r.i}));
+    if (b.dataset.act === 'del') takeOut('extra_remove', {mod_id: p.mod_id, kind: r.k, index: r.i});
   }));
   if (!c && rows.length) extrasCat().then(renderExtras);
 }
@@ -1255,17 +1387,21 @@ function drawExtras() {
 
 // ------------------------------------------------------------------ game zones: parking, zombie types, terrain
 const ZONE_COL = {ParkingStall: '#5fb3ff', ZombiesType: '#ff6fae', TownZone: '#d9a566', TrailerPark: '#c98f5a', Farm: '#e3cf57',
-  FarmLand: '#b9c04a', Forest: '#4fb35f', DeepForest: '#2f8a48', Vegitation: '#86c96a', Nav: '#9aa1ad'};
+  FarmLand: '#b9c04a', Forest: '#4fb35f', DeepForest: '#2f8a48', Vegitation: '#86c96a', Nav: '#9aa1ad', density: '#ff5c4d', rooms: '#b08cff'};
 async function zonesCat() { return S.zonesCat || (S.zonesCat = await api('zones')); }
 const zoneType = id => nm((S.zonesCat || {types: []}).types.find(x => x.id === id) || {uk: id});
 const zoneName = q => { const l = ((S.zonesCat || {names: {}}).names[q.type] || []).find(x => x.id === q.name); return l ? nm(l) : q.name; };
-async function startZone(shape, index) {
+async function startZone(shape, index, own) {   // own: another drawing tool with the same shapes (density, room names)
   stopPlacing();
+  if (own) { S.zoning = {shape, pts: [], done: false, index, own, f: own.f}; return drawStart(own.title, shape); }
   await zonesCat();
   const old = index === undefined ? null : S.project.game_zones[index];
   S.zoning = {shape, pts: [], done: false, index, f: old ? {type: old.type, name: old.name, dir: old.dir || 'N', face: old.face !== false}
     : S.zoneLast || {type: 'ParkingStall', name: 'parkingstall', dir: 'N', face: true}};
-  $('#placingName').textContent = t('zone.title');
+  drawStart(t('zone.title'), shape);
+}
+function drawStart(title, shape) {
+  $('#placingName').textContent = title;
   $('#placingHint').textContent = t(shape === 'rect' ? 'zone.clickRect' : 'zone.clickPoly');
   $('#placing').classList.remove('hidden'); cv.classList.add('placing');
   if (S.view === '3d') setView('terrain');
@@ -1325,6 +1461,7 @@ function finishZone() {
 }
 function zoneShape() { const z = S.zoning; return z.shape === 'poly' ? {points: z.pts} : {rect: zoneRect(...z.pts)}; }
 function zoneForm() {
+  if (S.zoning.own) return S.zoning.own.form();
   const z = S.zoning, f = z.f, c = S.zonesCat, opt = (id, label, on) => `<option value="${esc(id)}" ${on ? 'selected' : ''}>${esc(label)}</option>`;
   const list = c.names[f.type], known = !list || list.some(n => n.id === f.name);
   const names = !list ? '' : (known ? '' : opt(f.name, f.name, true)) + list.map(n => opt(n.id, nm(n) === n.id ? n.id : `${nm(n)} (${n.id})`, n.id === f.name)).join('');
@@ -1333,13 +1470,15 @@ function zoneForm() {
     f.type === 'ParkingStall' ? '' : 'hidden', Object.entries({N: t('zone.dirN'), S: t('zone.dirS'), E: t('zone.dirE'), W: t('zone.dirW')}).map(([d, l]) => opt(d, l, d === f.dir)).join(''), f.face ? 'checked' : '',
     z.index === undefined ? t('zone.add') : t('zone.save'));
   $('#znType').onchange = e => { f.type = e.target.value; f.name = c.names[f.type] ? c.names[f.type][0].id : ''; zoneForm(); zoneCheck(); };
-  $('#znName').onchange = e => { f.name = e.target.value; zoneCheck(); };
+  const share = () => { const n = f.type === 'ParkingStall' && (list || []).find(q => q.id === f.name); $('#znCommon').textContent = n && n.common ? t('zone.common', n.common) : ''; };
+  $('#znName').onchange = e => { f.name = e.target.value; share(); zoneCheck(); }; share();
   $('#znDir').onchange = e => { f.dir = e.target.value; zoneCheck(); };
   $('#znFace').onchange = e => { f.face = e.target.checked; zoneCheck(); };
   $('#znCancel').onclick = stopPlacing;
   $('#znDo').onclick = saveZone;
 }
 async function zoneCheck() {
+  if (S.zoning.own) return S.zoning.own.check();
   const z = S.zoning, no = z.no = (z.no || 0) + 1;
   $('#znDo').disabled = true;
   try {
@@ -1380,7 +1519,7 @@ function renderZones() {
     if (S.view === '3d') setView('terrain');
     if (b.dataset.act === 'go') go();
     if (b.dataset.act === 'edit') { go(); editZone(i); }
-    if (b.dataset.act === 'del') { stopPlacing(); setProject(await api('zone_remove', {mod_id: p.mod_id, index: i})); }
+    if (b.dataset.act === 'del') { stopPlacing(); takeOut('zone_remove', {mod_id: p.mod_id, index: i}); }
   }));
   if (!S.zonesCat && zs.length) zonesCat().then(renderZones);
 }
@@ -1403,7 +1542,7 @@ function drawZone(q, label) {
 }
 function drawZones() {
   const z = S.zoning;
-  (S.project.game_zones || []).forEach((q, i) => { if (!z || z.index !== i) drawZone(q, S.s > 0.4 ? `${i + 1}. ${q.name ? zoneName(q) : zoneType(q.type)}` : ''); });
+  if (layerOn('zones')) (S.project.game_zones || []).forEach((q, i) => { if (!z || z.index !== i) drawZone(q, S.s > 0.4 ? `${i + 1}. ${q.name ? zoneName(q) : zoneType(q.type)}` : ''); });
   if (!z || !z.pts.length) return;
   if (z.done && z.r && z.r.zone && z.grab === undefined) drawZone(z.r.zone);
   const now = !z.done && S.mouseXY ? zoneCorner(...S.mouseXY) : null, bad = z.done && z.r && z.r.status === 'block';
@@ -1428,10 +1567,820 @@ function drawZones() {
 }
 
 // ------------------------------------------------------------------ project (file on disk = shared with Claude via MCP)
+// ------------------------------------------------------------------ zombie density: a layer of 8x8 blocks, areas and a brush
+const DENS_STEPS = [0, 1, 2, 4, 7, 10, 30, 100, 255];
+const densTitle = v => t(`dens.v${DENS_STEPS.filter(x => x <= v).pop()}`);
+const densColor = v => v > 10 ? [205, 70, 255, 150 + Math.min(90, v / 3)] : [255, 60 + 14 * (10 - v), 40, 60 + 17 * v];
+S.densOn = false; S.dens = {}; S.densWait = {};
+function densHex(hex) { const a = new Uint8Array(1024); for (let i = 0; i < 1024; i++) a[i] = parseInt(hex.substr(2 * i, 2), 16); return a; }
+async function densLoad(keys) {
+  const id = S.project.mod_id, box = S.dens;
+  keys.forEach(k => { box[k] = null; });
+  try {
+    const r = await api(`density_cells?cells=${keys.join(',')}` + modQ());
+    if (S.dens !== box || S.project.mod_id !== id) return;
+    keys.forEach(k => { const c = r.cells[k]; box[k] = c ? {v: densHex(c.now || c.game)} : false; });
+    redraw();
+  } catch (e) { keys.forEach(k => { delete box[k]; }); S.densOn = false; $('#status').textContent = e.message; renderDensity(); }
+}
+function densImage(c) {
+  if (c.img) return c.img;
+  const o = document.createElement('canvas'); o.width = o.height = 32;
+  const g = o.getContext('2d'), d = g.createImageData(32, 32);
+  for (let x = 0; x < 32; x++) for (let y = 0; y < 32; y++) { const v = c.v[x * 32 + y]; if (v) d.data.set(densColor(v), 4 * (y * 32 + x)); }
+  g.putImageData(d, 0, 0); return c.img = o;
+}
+function densAt(bx, by) { const c = S.dens[`${bx >> 5}_${by >> 5}`]; return c ? c.v[(bx & 31) * 32 + (by & 31)] : null; }
+function drawDensity() {
+  const flat = S.view !== '3d', d = S.project.density || {};
+  if ((S.densOn || S.brush && !S.brush.land) && flat && S.s >= 0.08) {
+    const [x0, y0] = toWorld(0, 0), [x1, y1] = toWorld(W, H), miss = [];
+    for (let cx = Math.max(0, x0 >> 8); cx <= x1 >> 8; cx++) for (let cy = Math.max(0, y0 >> 8); cy <= y1 >> 8; cy++) {
+      const k = `${cx}_${cy}`, c = S.dens[k];
+      if (c === undefined) { miss.push(k); continue; }
+      if (!c) continue;
+      const [ax, ay] = toScreen(cx * 256, cy * 256), [bx, by] = toScreen(cx * 256 + 256, cy * 256 + 256);
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(densImage(c), ax, ay, bx - ax, by - ay); ctx.imageSmoothingEnabled = true;
+    }
+    while (miss.length) densLoad(miss.splice(0, 48));
+  }
+  if (layerOn('density')) (d.areas || []).forEach((a, i) => {
+    if (S.zoning && S.zoning.own && S.zoning.f.type === 'density' && S.zoning.index === i) return;
+    drawZone({type: 'density', rects: a.rects, points: a.points}, S.s > 0.4 ? t('dens.label', i + 1, a.value) : '');
+  });
+  const b = S.brush; if (!b || b.land) return;
+  for (const [k, v] of b.blocks) {
+    const [x, y] = k.split(',').map(Number); rectPath(x * 8, y * 8, 8, 8);
+    const c = densColor(v === null ? 0 : v); ctx.fillStyle = v ? `rgba(${c[0]},${c[1]},${c[2]},.75)` : 'rgba(120,160,255,.45)'; ctx.fill();
+  }
+  if (S.mouse) { const [x, y, n] = brushBox(); rectPath(x * 8, y * 8, n * 8, n * 8); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke(); }
+}
+function brushBox(p = S.mouse) { const n = S.brush.size, o = n >> 1; return [(p[0] >> 3) - o, (p[1] >> 3) - o, n]; }
+function brushAt(e) {
+  const r = cv.getBoundingClientRect(); S.mouse = toWorld(e.clientX - r.left, e.clientY - r.top).map(Math.floor);
+  if (S.brush.land) return S.brush.land.at(S.mouse);
+  const b = S.brush, a = b.last || S.mouse, steps = Math.max(1, Math.ceil(Math.max(Math.abs(S.mouse[0] - a[0]), Math.abs(S.mouse[1] - a[1])) / 8));
+  for (let q = 0; q <= steps; q++) brushStamp([0, 1].map(k => Math.round(a[k] + (S.mouse[k] - a[k]) * q / steps)));   // a fast mouse leaves no gaps
+  b.last = S.mouse;
+  $('#dnCount').textContent = t('dens.count', b.blocks.size); $('#dnDo').disabled = !b.blocks.size; redraw();
+}
+function brushStamp(p) {
+  const [x, y, n] = brushBox(p), b = S.brush;
+  for (let i = x; i < x + n; i++) for (let j = y; j < y + n; j++) if (i >= 0 && j >= 0 && b.blocks.size < 4096) b.blocks.set(`${i},${j}`, b.erase ? null : b.value);
+}
+function densPick(v) {
+  return t('dens.pick', DENS_STEPS.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${x} — ${esc(densTitle(x))}</option>`).join('')
+    + (DENS_STEPS.includes(v) ? '' : `<option value="${v}" selected>${v}</option>`));
+}
+function startBrush() {
+  stopPlacing(); S.densOn = true;
+  if (S.view === '3d') setView('terrain');
+  if (S.s < 0.5) S.s = 1;
+  S.brush = {value: S.densLast === undefined ? 4 : S.densLast, size: 3, erase: false, blocks: new Map()};
+  const box = $('#check'), b = S.brush; box.classList.remove('hidden'); cv.classList.add('placing');
+  box.innerHTML = t('dens.brush', densPick(b.value));
+  $('#dnVal').onchange = e => { b.value = +e.target.value; };
+  $('#dnSize').oninput = e => { b.size = +e.target.value; $('#dnSizeV').textContent = `${b.size * 8}×${b.size * 8}`; };
+  $('#dnErase').onchange = e => { b.erase = e.target.checked; };
+  $('#dnCancel').onclick = stopPlacing;
+  $('#dnDo').onclick = async () => {
+    if (!S.project.mod_id && !(await newProject())) return;
+    $('#dnCount').innerHTML = t('dens.writing'); $('#dnDo').disabled = true;
+    try {
+      const r = await api('density_paint', {mod_id: S.project.mod_id, blocks: [...b.blocks].map(([k, v]) => [...k.split(',').map(Number), v])});
+      S.densLast = b.value; stopPlacing(); setProject(r.project); loadProjects(S.project.mod_id); tab('project'); msg(t('dens.done'), 'ok');
+    } catch (e) { $('#dnCount').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; $('#dnDo').disabled = false; }
+  };
+  renderDensity(); redraw();
+}
+function densityArea(shape, index) {
+  const old = index === undefined ? null : S.project.density.areas[index];
+  const own = {title: t('dens.title'), f: {type: 'density', value: old ? old.value : S.densLast === undefined ? 4 : S.densLast},
+    check() {},
+    form() {
+      const box = $('#check'); box.classList.remove('hidden');
+      box.innerHTML = t('dens.form', densPick(own.f.value), t(old ? 'zone.save' : 'dens.add'));
+      $('#dnVal').onchange = e => { own.f.value = +e.target.value; };
+      $('#dnCancel').onclick = stopPlacing;
+      $('#dnDo').onclick = async () => {
+        if (!S.project.mod_id && !(await newProject())) return;
+        const a = {mod_id: S.project.mod_id, value: own.f.value, ...zoneShape()};
+        $('#dnState').innerHTML = t('dens.writing'); $('#dnDo').disabled = true;
+        try {
+          const r = old ? await api('density_edit', {...a, index}) : await api('density_add', a);
+          S.densLast = own.f.value; S.densOn = true; stopPlacing(); setProject(r.project); loadProjects(S.project.mod_id); tab('project'); msg(t('dens.done'), 'ok');
+        } catch (e) { $('#dnState').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; $('#dnDo').disabled = false; }
+      };
+    }};
+  startZone(shape, index, own);
+  if (old) {
+    S.zoning.pts = old.rect ? [[old.rect[0], old.rect[1]], [old.rect[0] + old.rect[2], old.rect[1] + old.rect[3]]] : old.points.map(p => p.slice());
+    finishZone();
+  }
+}
+function renderDensity() {
+  const p = S.project, d = p.density || {}, areas = d.areas || [], n = Object.keys(d.paint || {}).length;
+  $('#projDensity').innerHTML = t('dens.head', areas.length + (n ? 1 : 0), S.densOn ? 'checked' : '',
+    areas.map((a, i) => { const b = zoneBox(a.rects); return t('dens.item', i, i + 1, a.value, esc(densTitle(a.value)), `${b[2]}×${b[3]} · ${b[0]}, ${b[1]}`); }).join('')
+    + (n ? t('dens.painted', n) : ''));
+  $('#dnShow').onchange = e => { S.densOn = e.target.checked; if (S.densOn && S.view === '3d') setView('terrain'); redraw(); };
+  $$('#projDensity [data-draw]').forEach(b => b.onclick = () => b.dataset.draw === 'brush' ? startBrush() : densityArea(b.dataset.draw));
+  $$('#projDensity .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const i = el.dataset.i === '' ? null : +el.dataset.i;
+    if (b.dataset.act === 'del') {
+      stopPlacing(); msg(t('dens.writing'));
+      try { const r = await api('density_remove', {mod_id: p.mod_id, ...(i === null ? {} : {index: i})}); setProject(r.project); gone(t('dens.removed')); } catch (e) { msg(esc(e.message), 'bad'); }
+      return;
+    }
+    if (S.view === '3d') setView('terrain');
+    S.densOn = true;
+    const k = Object.keys(d.paint || {})[0], r = i === null ? [...k.split(',').map(v => v * 8), 8, 8] : zoneBox(areas[i].rects);
+    goTo(r[0] + r[2] / 2, r[1] + r[3] / 2, Math.max(S.s, 1.5)); renderDensity();
+    if (b.dataset.act === 'edit') densityArea(areas[i].rect ? 'rect' : 'poly', i);
+  }));
+}
+
+// ------------------------------------------------------------------ layers of the project: what is seen and what is locked
+S.hidden = new Set();
+const LAYER_ROWS = [['houses', p => (p.moved || []).length + (p.demolished || []).length + (p.cleared || []).length], ['bunkers', p => (p.placements || []).length],
+  ['ground', p => Object.keys((p.ground || {}).cells || {}).length], ['decor', p => (p.decor || []).length], ['lines', p => (p.lines || []).length], ['zones', p => (p.game_zones || []).length],
+  ['density', p => ((p.density || {}).areas || []).length + ((p.density || {}).paint ? 1 : 0)], ['rooms', p => (p.room_names || []).length],
+  ['spawns', p => (p.spawn_points || []).length], ['objects', p => (p.objects || []).length]];
+const HIDEABLE = ['ground', 'decor', 'lines', 'zones', 'density', 'spawns', 'objects'];
+const layerOn = k => !S.hidden.has(k);
+function renderLayers() {
+  const p = S.project, locked = p.locked || [], rows = LAYER_ROWS.filter(([k, n]) => n(p) || locked.includes(k));
+  $('#projLayers').innerHTML = !rows.length ? '' : t('layer.head', rows.map(([k]) => {
+    const lock = locked.includes(k);
+    return `<div class="lay" data-k="${k}"><span>${esc(t(`layer.${k}`))}</span>`
+      + (HIDEABLE.includes(k) ? `<button data-a="see" aria-pressed="${layerOn(k)}">${esc(t(layerOn(k) ? 'layer.shown' : 'layer.hidden'))}</button>` : '')
+      + `<button data-a="lock" aria-pressed="${lock}">${esc(t(lock ? 'layer.locked' : 'layer.open'))}</button></div>`;
+  }).join(''));
+  $$('#projLayers .lay button').forEach(b => b.onclick = async () => {
+    const k = b.parentElement.dataset.k;
+    if (b.dataset.a === 'see') { S.hidden.has(k) ? S.hidden.delete(k) : S.hidden.add(k); renderLayers(); return redraw(); }
+    try { setProject((await api('layer_lock', {mod_id: p.mod_id, layer: k, on: !locked.includes(k)})).project); } catch (e) { msg(esc(e.message), 'bad'); }
+  });
+}
+
+// ------------------------------------------------------------------ painted ground
+S.landImg = {}; S.landCat = null; S.landLast = {what: 'grass', radius: 2, shape: 'brush'};
+async function landCat() { return S.landCat || (S.landCat = (await api('ground')).kinds); }
+const landColor = what => what === 'erase' ? '#ffffff' : ((S.landCat || []).find(k => k.id === what) || {color: '#c06fd0'}).color;
+async function landLoad(k) {   // a cell of the project's raster as a picture, one pixel for a square
+  const box = S.landImg; box[k] = false;
+  await landCat();
+  const raw = Uint8Array.from(atob(S.project.ground.cells[k]), c => c.charCodeAt(0));
+  const a = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), d = g.createImageData(256, 256), col = {};
+  S.landCat.forEach(q => { col[q.code] = [1, 3, 5].map(i => parseInt(q.color.substr(i, 2), 16)); });
+  for (let i = 0; i < 65536; i++) if (a[i]) d.data.set([...(col[a[i]] || [192, 111, 208]), 205], 4 * i);
+  g.putImageData(d, 0, 0);
+  if (S.landImg === box) { box[k] = c; redraw(); }
+}
+function drawLand() {
+  const p = S.project, box = visibleBox();
+  if (layerOn('ground')) drawNewMap();
+  if (layerOn('ground')) for (const k of Object.keys((p.ground || {}).cells || {})) {
+    const c = S.landImg[k]; if (c === undefined) { landLoad(k).catch(() => {}); continue; } if (!c) continue;
+    const [x, y] = k.split(',').map(v => v * 256);
+    if (x + 256 < box[0] || y + 256 < box[1] || x > box[2] || y > box[3]) continue;
+    inWorld(() => { ctx.imageSmoothingEnabled = false; ctx.drawImage(c, x, y, 256, 256); });
+  }
+  if (layerOn('decor')) (p.decor || []).forEach((q, i) => drawThing(q, S.pickedDecor && S.pickedDecor.includes(i) ? '#fff' : '#ffd23e'));
+  const d = S.decoring;
+  if (d) {
+    d.pending.forEach(q => drawThing(q, '#3fbf6a'));
+    if (S.mouse && d.item) decorSpots(...S.mouse).forEach(([x, y]) => drawThing({x, y, z: 0, tile: d.item.tiles[d.v], parts: d.item.parts[d.v]}, '#ffffff', true));
+  }
+  const b = S.brush; if (!b || !b.land) return;
+  for (const s of b.land.strokes) drawStroke(s);
+  if (S.mouse && b.land.radius) {
+    const r = b.land.shape === 'area' ? 1 : b.land.radius, n = 2 * r - 1;
+    rectPath(S.mouse[0] - r + 1, S.mouse[1] - r + 1, n, n); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+  }
+}
+function drawStroke(s) {
+  ctx.save(); ctx.globalAlpha = .75; ctx.fillStyle = ctx.strokeStyle = landColor(s.what);
+  if (s.shape === 'area') { rectPath(...s.rect); ctx.fill(); }
+  else {
+    ctx.lineWidth = (2 * s.radius - 1) * S.s; ctx.lineCap = s.radius > 1 ? 'round' : 'square'; ctx.lineJoin = 'round'; ctx.beginPath();
+    s.points.forEach(([x, y], i) => { const [a, b] = toScreen(x + .5, y + .5); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
+    if (s.points.length === 1) { const [a, b] = toScreen(s.points[0][0] + .5, s.points[0][1] + .5); ctx.lineTo(a + .01, b); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawThing(q, col, ghost) {
+  const n = q.parts.filter(v => v[2] === 0), [sx, sy] = toScreen(q.x, q.y);
+  if (sx < -400 || sy < -400 || sx > W + 400 || sy > H + 400) return;
+  ctx.save(); ctx.fillStyle = col + (ghost ? '66' : 'aa'); ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+  if (S.view !== '3d' && S.s < 2) { ctx.fillRect(sx - 1, sy - 1, 3, 3); return ctx.restore(); }
+  for (const [dx, dy] of n) { rectPath(q.x + dx, q.y + dy, 1, 1); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}
+function dragRect(a, b) { const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]); return [x, y, Math.abs(a[0] - b[0]) + 1, Math.abs(a[1] - b[1]) + 1]; }
+async function startLand() {
+  if (!(await ensureProject())) return;
+  await landCat(); stopPlacing(); S.hidden.delete('ground');
+  if (S.view === '3d') setView('terrain');
+  if (S.s < 1) S.s = 2;
+  const L = {...S.landLast, strokes: []}, box = $('#check'); box.classList.remove('hidden'); cv.classList.add('placing');
+  const paint = () => {
+    $('#ldCount').textContent = t('land.count', L.strokes.length);
+    $('#ldDo').disabled = $('#ldBack').disabled = !L.strokes.length;
+    $$('#ldKinds button').forEach(b => b.classList.toggle('on', b.dataset.w === L.what));
+    $('#ldOwn').classList.toggle('on', !S.landCat.some(k => k.id === L.what) && L.what !== 'erase');
+    $('#ldRow').classList.toggle('hidden', L.shape === 'area');
+    redraw();
+  };
+  box.innerHTML = t('land.form', S.landCat.map(k => `<button data-w="${k.id}"><i class="chip" style="background:${k.color}"></i>${esc(nm(k))}</button>`).join(''), L.radius * 2 - 1, L.radius);
+  L.at = p => {
+    const last = L.strokes[L.strokes.length - 1];
+    if (!S.brush.last) { S.brush.last = p; L.strokes.push(L.shape === 'area' ? {what: L.what, shape: 'area', from: p, rect: [...p, 1, 1]} : {what: L.what, shape: 'brush', radius: L.radius, points: [p]}); }
+    else if (last.shape === 'area') last.rect = dragRect(last.from, p);
+    else { const q = last.points[last.points.length - 1]; if (q[0] !== p[0] || q[1] !== p[1]) last.points.push(p); }
+    paint();
+  };
+  S.brush = {land: L};
+  $('#ldShape').value = L.shape; $('#ldShape').onchange = e => { L.shape = e.target.value; paint(); };
+  $('#ldSize').oninput = e => { L.radius = +e.target.value; $('#ldSizeV').textContent = `${L.radius * 2 - 1}`; redraw(); };
+  $$('#ldKinds button').forEach(b => b.onclick = () => { L.what = b.dataset.w; paint(); });
+  $('#ldOwn').onclick = () => floorDialog(q => { L.what = q; paint(); });
+  $('#ldBack').onclick = () => { L.strokes.pop(); paint(); };
+  $('#ldCancel').onclick = stopPlacing;
+  $('#ldDo').onclick = async () => {
+    $('#ldCount').innerHTML = t('dens.writing'); $('#ldDo').disabled = true;
+    try {
+      const r = await api('ground_paint', {mod_id: S.project.mod_id, strokes: L.strokes.map(({from, ...s}) => s)});
+      S.landLast = {what: L.what, radius: L.radius, shape: L.shape}; stopPlacing(); setProject(r.project); loadProjects(S.project.mod_id); tab('project');
+      const c = r.result.changed; msg(t('land.done', c.painted) + (c.skipped ? ' ' + t('land.dry', c.skipped) : ''), 'ok');
+    } catch (e) { $('#ldCount').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; $('#ldDo').disabled = false; }
+  };
+  paint();
+}
+// pictures from the server page by page: floors, trees, things
+function pagedPicker(box, call, picked, cats) {
+  let rows = [], total = 0, sel = null, cat = cats ? cats[0].id : '', run = 0;
+  box.innerHTML = (cats ? `<select class="pgcat">${cats.map(c => `<option value="${c.id}">${esc(nm(c))}</option>`).join('')}</select>` : '')
+    + `<input type="search" placeholder="${esc(t('land.search'))}"><div class="tilepick"></div>`;
+  const grid = box.querySelector('.tilepick'), inp = box.querySelector('input');
+  const load = async more => {
+    const me = ++run; if (!more) rows = [];
+    const r = await api(`${call}?search=${encodeURIComponent(inp.value.trim())}&offset=${rows.length}` + (cats ? `&cat=${inp.value.trim() ? '' : cat}` : '') + modQ());
+    if (me !== run) return;
+    rows = rows.concat(r.items); total = r.total; draw();
+  };
+  const draw = () => {
+    grid.innerHTML = rows.map((q, i) => { const n = (q.tiles || [q.tile]); return `<button data-i="${i}" class="${q === sel ? 'on' : ''}" title="${esc(nm(q))}"><img loading="lazy" src="${spriteUrl(n[n.length > 4 ? 3 : 0])}"><small>${esc(nm(q))}</small></button>`; }).join('')
+      + (rows.length < total ? `<button data-more="1">${esc(t('land.more', total - rows.length))}</button>` : rows.length ? '' : `<small class="muted">${esc(t('land.none'))}</small>`);
+    grid.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { sel = rows[+b.dataset.i]; grid.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); picked(sel); });
+    const m = grid.querySelector('[data-more]'); if (m) m.onclick = () => load(true);
+  };
+  let wait; inp.oninput = () => { clearTimeout(wait); wait = setTimeout(() => load(), 220); };
+  if (cats) box.querySelector('.pgcat').onchange = e => { cat = e.target.value; inp.value = ''; load(); };
+  load().catch(e => { grid.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; });
+}
+function floorDialog(done) {
+  modal(t('land.floors') + '<div id="flBox"></div>');
+  pagedPicker($('#flBox'), 'floors', q => { closeModal(); done(q.tile); });
+}
+
+// ------------------------------------------------------------------ trees and things on the map
+async function startDecor() {
+  if (!(await ensureProject())) return;
+  if (!S.decorCats) S.decorCats = (await api('decor?cat=trees')).cats;
+  stopPlacing(); S.hidden.delete('decor'); if (S.view === '3d') setView('terrain'); if (S.s < 4) S.s = 6;
+  const box = $('#check'); box.classList.remove('hidden'); cv.classList.add('placing');
+  S.decoring = {item: null, v: 0, how: 'one', pending: []};
+  box.innerHTML = t('decor.form');
+  pagedPicker($('#dcBox'), 'decor', q => { S.decoring.item = q; S.decoring.v = q.tiles.length > 4 ? 3 : 0; decorShow(); }, S.decorCats);
+  $('#dcHow').onchange = e => { S.decoring.how = e.target.value; redraw(); };
+  $('#dcBack').onclick = () => { S.decoring.pending.splice(S.decoring.lastAt || 0); S.decoring.lastAt = 0; decorShow(); };
+  $('#dcCancel').onclick = stopPlacing;
+  $('#dcDo').onclick = async () => {
+    const d = S.decoring; $('#dcState').innerHTML = t('dens.writing'); $('#dcDo').disabled = true;
+    try {
+      const r = await api('decor_add', {mod_id: S.project.mod_id, items: d.pending.map(({x, y, z, tile}) => ({x, y, z, tile}))});
+      stopPlacing(); setProject(r.project); loadProjects(S.project.mod_id); tab('project'); msg(t('decor.done', r.result.changed), 'ok');
+    } catch (e) { $('#dcState').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; $('#dcDo').disabled = false; }
+  };
+  decorShow();
+}
+function decorShow() {
+  const d = S.decoring, q = d.item;
+  $('#dcCur').innerHTML = q ? `<span>${esc(nm(q))}${q.size[0] * q.size[1] > 1 ? ` · ${q.size[0]}×${q.size[1]}` : ''}</span>`
+    + (q.tiles.length > 1 ? `<button id="dcTurn" title="R">↻ ${d.v + 1}/${q.tiles.length}</button>` : '') + d.item.parts[d.v].slice(0, 4).map(v => `<img src="${spriteUrl(v[3])}">`).join('') : '';
+  if ($('#dcTurn')) $('#dcTurn').onclick = decorTurn;
+  $('#dcState').textContent = d.pending.length ? t('decor.count', d.pending.length) : t(q ? 'decor.click' : 'decor.choose');
+  $('#dcDo').disabled = $('#dcBack').disabled = !d.pending.length; redraw();
+}
+function decorTurn() { const d = S.decoring; if (d.item) { d.v = (d.v + 1) % d.item.tiles.length; decorShow(); } }
+function decorSpots(x, y) {   // one, three in a row, four corners of a yard: the step is the size of the thing and three squares
+  const d = S.decoring, w = d.item.size[0] + 2, h = d.item.size[1] + 2;
+  return {one: [[x, y]], row: [0, 1, 2].map(i => [x + i * w, y]), col: [0, 1, 2].map(i => [x, y + i * h]), corners: [[x, y], [x + 2 * w, y], [x, y + 2 * h], [x + 2 * w, y + 2 * h]]}[d.how];
+}
+async function decorClick(X, Y) {
+  const d = S.decoring; if (!d.item) return;
+  const items = decorSpots(X, Y).map(([x, y]) => ({x, y, z: 0, tile: d.item.tiles[d.v]}));
+  try {
+    const r = await api('decor_check', {mod_id: S.project.mod_id, items, pending: d.pending.map(({x, y, z, tile}) => ({x, y, z, tile}))});
+    if (S.decoring !== d) return;
+    if (r.status === 'block') { $('#dcState').innerHTML = `<span class="msg bad">${r.problems.map(esc).join(' ')}</span>`; return; }
+    d.lastAt = d.pending.length; d.pending.push(...r.objects); decorShow();
+    if (r.warnings.length) $('#dcState').textContent += ' ' + r.warnings.join(' ');
+  } catch (e) { $('#dcState').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; }
+}
+function startDecorPick() {   // drag over placed things: take them away or move them together
+  stopPlacing(); S.hidden.delete('decor'); if (S.view === '3d') setView('terrain'); if (S.s < 2) S.s = 4;
+  const box = $('#check'), L = {strokes: [], rect: null}; let ids = [];
+  box.classList.remove('hidden'); cv.classList.add('placing'); box.innerHTML = t('decor.pick');
+  const show = () => { $('#dcState').textContent = t('decor.picked', ids.length); $$('#check [data-m]').forEach(b => b.disabled = !ids.length); S.pickedDecor = ids; redraw(); };
+  L.at = p => {
+    if (!S.brush.last) S.brush.last = p;
+    const [x, y, w, h] = dragRect(S.brush.last, p); L.strokes = [{what: 'erase', shape: 'area', rect: [x, y, w, h]}];
+    ids = (S.project.decor || []).flatMap((q, i) => q.parts.some(v => q.x + v[0] >= x && q.x + v[0] < x + w && q.y + v[1] >= y && q.y + v[1] < y + h) ? [i] : []); show();
+  };
+  S.brush = {land: L};
+  const run = async (call, extra, done) => {
+    $('#dcState').innerHTML = t('dens.writing');
+    try { const r = await api(call, {mod_id: S.project.mod_id, index: ids, ...extra}); S.pickedDecor = null; stopPlacing(); setProject(r.project); msg(t(done, ids.length), 'ok'); }
+    catch (e) { $('#dcState').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; }
+  };
+  $('#dcDel').onclick = () => run('decor_remove', {}, 'decor.removed');
+  $('#dcMove').onclick = () => run('decor_move', {dx: Math.round(+$('#dcDx').value || 0), dy: Math.round(+$('#dcDy').value || 0)}, 'decor.moved');
+  $('#dcCancel').onclick = () => { S.pickedDecor = null; stopPlacing(); };
+  show();
+}
+function renderLand() {
+  const p = S.project, cells = Object.keys((p.ground || {}).cells || {}), n = (p.decor || []).length;
+  $('#projLand').innerHTML = t('land.head', (cells.length ? t('land.item', cells.length) : '') + (n ? t('decor.item', n) : ''));
+  $('#ldStart').onclick = () => startLand().catch(e => alert(e.message)); $('#dcStart').onclick = () => startDecor().catch(e => alert(e.message));
+  $$('#projLand .item button').forEach(b => b.onclick = () => {
+    const k = cells[0] && cells[0].split(',').map(v => v * 256 + 128), q = (p.decor || [])[0];
+    if (b.dataset.act === 'pick') return startDecorPick();
+    if (S.view === '3d') setView('terrain');
+    b.dataset.act === 'goLand' ? goTo(k[0], k[1], 2) : goTo(q.x, q.y, 6);
+  });
+}
+
+// ------------------------------------------------------------------ room names: a building or an area
+async function roomNames() { return S.roomNames || (S.roomNames = (await api('room_names')).rooms); }
+const roomTitle = id => { const r = (S.roomNames || []).find(x => x.id === id); return r && nm(r) !== id ? `${nm(r)} (${id})` : id; };
+const roomOptions = (list, first) => `<option value="">${esc(first)}</option>` + list.filter(r => r.id !== 'emptyoutside')
+  .map(r => `<option value="${esc(r.id)}">${esc(roomTitle(r.id))}${r.loot ? '' : ' · ' + esc(t('rooms.noLoot'))}</option>`).join('');
+async function roomsDialog(X, Y) {
+  modal(t('common.reading'));
+  try {
+    const [list, b] = await Promise.all([roomNames(), api(`building_rooms?x=${X}&y=${Y}` + modQ())]);
+    const rows = b.rooms.filter(r => r.id !== 'emptyoutside');
+    modal(t('rooms.dlg', rows.map(r => `<label class="zn"><span>${esc(roomTitle(r.id))}${r.count > 1 ? ' ×' + r.count : ''}</span><select data-from="${esc(r.id)}">${roomOptions(list.filter(x => x.id !== r.id), t('rooms.same'))}</select></label>`).join('')));
+    $$('#modal select[data-from]').forEach((s, i) => { s.value = rows[i].to || ''; });
+    $('#rmOk').onclick = async () => {
+      const names = Object.fromEntries($$('#modal select[data-from]').filter(s => s.value).map(s => [s.dataset.from, s.value]));
+      if (!S.project.mod_id && !Object.keys(names).length) return closeModal();
+      if (!S.project.mod_id && !(await newProject())) return;
+      $('#rmMsg').innerHTML = t('dens.writing'); $('#rmOk').disabled = true;
+      try {
+        const r = await api('room_rename', {mod_id: S.project.mod_id, names, at: [X, Y]});
+        closeModal(); setProject(r.project); loadProjects(S.project.mod_id); await showObject(X, Y);
+        $('#status').textContent = t('rooms.done', r.result.rooms_renamed);
+      } catch (e) { $('#rmMsg').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; $('#rmOk').disabled = false; }
+    };
+  } catch (e) { modal(`<p class="msg bad">${esc(e.message)}</p>`); }
+}
+async function roomsArea(shape) {
+  const list = await roomNames(), f = {type: 'rooms', from: '', to: '', level: '', mode: 'intersects'};
+  const args = () => ({names: {[f.from || '*']: f.to}, level: f.level === '' ? null : +f.level, mode: f.mode, ...zoneShape(), mod_id: S.project.mod_id || null});
+  const own = {title: t('rooms.title'), f, no: 0,
+    async check() {
+      const z = S.zoning, no = ++own.no; $('#rmDo').disabled = true;
+      if (!f.to) { $('#rmState').textContent = t('rooms.pickNew'); return; }
+      try {
+        const r = await api('room_rename_check', args());
+        if (S.zoning !== z || own.no !== no) return;
+        const by = {}; r.rooms.forEach(q => { by[q.name] = (by[q.name] || 0) + 1; });
+        $('#rmState').innerHTML = r.total ? t('rooms.found', r.total, Object.entries(by).map(([n, c]) => `${esc(roomTitle(n))} ×${c}`).join(', ')) : t('rooms.none');
+        own.rooms = r.rooms; $('#rmDo').disabled = !r.total; redraw();
+      } catch (e) { if (S.zoning === z) $('#rmState').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; }
+    },
+    form() {
+      const box = $('#check'); box.classList.remove('hidden');
+      box.innerHTML = t('rooms.form', roomOptions(list, t('rooms.any')), roomOptions(list, t('rooms.choose')));
+      $('#rmFrom').onchange = e => { f.from = e.target.value; own.check(); };
+      $('#rmTo').onchange = e => { f.to = e.target.value; own.check(); };
+      $('#rmLevel').onchange = e => { f.level = e.target.value; own.check(); };
+      $('#rmMode').onchange = e => { f.mode = e.target.checked ? 'contained' : 'intersects'; own.check(); };
+      $('#rmCancel').onclick = stopPlacing;
+      $('#rmDo').onclick = async () => {
+        if (!S.project.mod_id && !(await newProject())) return;
+        const a = args(); $('#rmState').innerHTML = t('dens.writing'); $('#rmDo').disabled = true;
+        try {
+          const r = await api('room_rename', a);
+          stopPlacing(); setProject(r.project); loadProjects(S.project.mod_id); tab('project'); msg(t('rooms.done', r.result.rooms_renamed), 'ok');
+        } catch (e) { $('#rmState').innerHTML = `<span class="msg bad">${esc(e.message)}</span>`; $('#rmDo').disabled = false; }
+      };
+    }};
+  startZone(shape, undefined, own);
+}
+function renderRooms() {
+  const p = S.project, qs = p.room_names || [];
+  $('#projRooms').innerHTML = t('rooms.head', qs.length, qs.map((q, i) => {
+    const b = q.at ? q.bbox : zoneBox(q.rects);
+    return t('rooms.item', i, i + 1, q.from ? esc(roomTitle(q.from)) : esc(t('rooms.any')), esc(roomTitle(q.to)), (q.at ? t('rooms.building') : `${b[2]}×${b[3]}`) + ` · ${b[0]}, ${b[1]}`);
+  }).join(''));
+  $$('#projRooms [data-draw]').forEach(b => b.onclick = () => roomsArea(b.dataset.draw));
+  $$('#projRooms .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const i = +el.dataset.i, q = qs[i], r = q.at ? q.bbox : zoneBox(q.rects);
+    if (b.dataset.act === 'go') { if (S.view === '3d') setView('terrain'); return goTo(r[0] + r[2] / 2, r[1] + r[3] / 2, Math.max(S.s, 3)); }
+    msg(t('dens.writing'));
+    try { const x = await api('room_rename_remove', {mod_id: p.mod_id, index: i}); setProject(x.project); gone(t('rooms.removed')); } catch (e) { msg(esc(e.message), 'bad'); }
+  }));
+  if (qs.length && !S.roomNames) roomNames().then(renderRooms);
+}
 const EMPTY = () => ({mod_id: '', name: '', map: 'Muldraugh, KY', placements: [], mtime: 0});
+// ------------------------------------------------------------------ spawn points: where a new player can appear
+const SPAWN_COL = '#c9a2ff';
+async function spawnsCat() { return S.spawnsCat || (S.spawnsCat = await api('spawns')); }
+const spawnWho = q => (q.professions || []).map(k => S.spawnsCat ? nm(S.spawnsCat.professions.find(x => x.id === k) || {uk: k}) : k).join(', ') || t('spawn.all');
+async function startSpawn(index) {
+  if (!(await ensureProject())) return;
+  stopPlacing(); if (S.view === '3d') setView('terrain');
+  S.spawning = {index}; cv.classList.add('placing');
+  $('#placingName').textContent = t('spawn.placing'); $('#placingHint').textContent = t('spawn.hint'); $('#placing').classList.remove('hidden');
+}
+async function spawnDialog(X, Y, index) {
+  if (!(await ensureProject())) return;
+  const c = await spawnsCat(), old = index === undefined ? null : S.project.spawn_points[index], on = new Set(old && old.professions || []);
+  const ask = z => api('spawn_check', {mod_id: S.project.mod_id, x: X, y: Y, z, index});
+  let z = old ? old.z : 0, r = await ask(z);
+  if (z && r.status === 'block' && !r.levels.includes(z)) r = await ask(z = 0);   // moved to where there is no such floor
+  modal(t('spawn.dlg', r.levels.length > 1 ? t('spawn.floor', r.levels.map(l => `<option value="${l}" ${l === z ? 'selected' : ''}>${l}</option>`).join('')) : '',
+    c.professions.map(k => `<label><input type="checkbox" value="${k.id}" ${on.has(k.id) ? 'checked' : ''}><span>${esc(nm(k))}</span></label>`).join(''),
+    t(old ? 'spawn.save' : 'spawn.add')));
+  const show = () => {
+    const q = r.point || {x: X, y: Y};
+    $('#spState').innerHTML = `<p class="msg ${r.status === 'ok' ? 'ok' : r.status === 'warn' ? '' : 'bad'}">${esc([`${q.x}, ${q.y}` + (q.room ? ' · ' + t('spawn.room', q.room) : ''), ...r.problems, ...r.warnings].join(' · '))}</p>`;
+    $('#spOk').disabled = r.status === 'block';
+  };
+  show();
+  if ($('#spZ')) $('#spZ').onchange = async e => { z = +e.target.value; r = await ask(z); show(); };
+  $('#spOk').onclick = async () => {
+    const a = {mod_id: S.project.mod_id, x: X, y: Y, z, professions: [...document.querySelectorAll('.kits input:checked')].map(i => i.value)};
+    if (old) a.index = index;
+    try {
+      setProject(await api(old ? 'spawn_edit' : 'spawn_add', a)); closeModal(); tab('project');
+      msg(esc(t(old ? 'spawn.saved' : 'spawn.added')) + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'), 'ok');
+    } catch (e) { $('#spState').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+  };
+}
+function renderSpawns() {
+  const p = S.project, qs = p.spawn_points || [];
+  $('#projSpawns').innerHTML = t('spawn.head', qs.length, qs.map((q, i) => t('spawn.item', i, SPAWN_COL, i + 1,
+    esc(q.room ? t('spawn.house', q.room) : t('spawn.outdoors')), esc(`${q.x}, ${q.y}${q.z ? t('extras.dotLevel', q.z) : ''} · ${spawnWho(q)}`))).join(''),
+    qs.length ? t('spawn.region', esc(p.name || p.mod_id)) : '');
+  $('#projSpawns [data-new]').onclick = () => startSpawn();
+  $$('#projSpawns .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const i = +el.dataset.p, q = qs[i];
+    if (S.view === '3d') setView('terrain');
+    if (b.dataset.act === 'go') goTo(q.x, q.y, Math.max(S.s, 4));
+    if (b.dataset.act === 'edit') spawnDialog(q.x, q.y, i);
+    if (b.dataset.act === 'move') { goTo(q.x, q.y, Math.max(S.s, 4)); startSpawn(i); }
+    if (b.dataset.act === 'del') { stopPlacing(); takeOut('spawn_remove', {mod_id: p.mod_id, index: i}); }
+  }));
+  if (!S.spawnsCat && qs.some(q => q.professions)) spawnsCat().then(renderSpawns);
+}
+function drawSpawns() {
+  if (!layerOn('spawns')) return;
+  (S.project.spawn_points || []).forEach((q, i) => {
+    const [x, y] = toScreen(q.x + 0.5, q.y + 0.5), r = Math.max(5, Math.min(10, S.s * 2.5));
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = SPAWN_COL; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+    if (S.s < 0.4) return;
+    ctx.font = '600 12px Segoe UI'; ctx.lineWidth = 3; ctx.strokeText(t('spawn.label', i + 1), x + r + 3, y + 4);
+    ctx.fillStyle = SPAWN_COL; ctx.fillText(t('spawn.label', i + 1), x + r + 3, y + 4);
+  });
+}
+// ------------------------------------------------------------------ objects: doors and keys, containers, lights, obstacles
+const OBJ_COL = {model: '#c79bff', door: '#ff9f43', key: '#ffd76e', container: '#8fd3c8', light: '#fff3b0', obstacle: '#b0b6c2'};
+const LIGHTS = [['#ffffff', 'white'], ['#ffd9a0', 'warm'], ['#ff5a4a', 'red'], ['#5aff7a', 'green'], ['#6fa8ff', 'blue']];
+async function objectsCat() { return S.objectsCat || (S.objectsCat = await api('objects')); }
+const ownGroups = kind => ((S.project && S.project.own_tiles || {}).things || []).filter(q => q.kind === kind)
+  .map(q => ({uk: q.name, en: q.name, type: '', own: true, tiles: q.files.slice(0, kind === 'door' ? 1 : 99).map((_, i) => `${S.project.own_tiles.set}_${q.at + i}`)}));
+const objTile = (kind, tile) => {
+  const g = [...(S.objectsCat ? S.objectsCat.tiles[kind] : []), ...ownGroups(kind), ...Object.values(S.modTiles || {}).flatMap(m => m.tiles[kind])].find(q => q.tiles.includes(tile));
+  return g ? nm(g) : tile;
+};
+async function tileMods() { return S.tileMods || (S.tileMods = (await api('own_tiles')).mods); }
+async function modTiles(id) { S.modTiles = S.modTiles || {}; return S.modTiles[id] || (S.modTiles[id] = await api('mod_tiles?id=' + encodeURIComponent(id))); }
+async function tileSource(box, kind, tile, mod, none, changed) {   // the picker with a choice where the tiles come from
+  const mods = await tileMods(), own = ownGroups(kind);
+  box.innerHTML = `<label>${esc(t('own.from'))}<select data-src="1"><option value="">${esc(t('own.fromGame'))}</option>${mods.map(m => `<option value="${esc(m.id)}" ${m.id === mod ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label><div></div>`;
+  const src = box.querySelector('select'), inner = box.lastElementChild;
+  const show = async () => {
+    let g;
+    try { g = src.value ? (await modTiles(src.value)).tiles[kind] : own.concat(S.objectsCat.tiles[kind]); } catch (e) { inner.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; return; }
+    if (!g.length) inner.innerHTML = `<p class="muted">${esc(t('own.noneInMod'))}</p>`; else tilePicker(inner, g, tile, none, changed);
+  };
+  src.onchange = e => { e.stopPropagation(); show(); };
+  if (!mods.length) src.parentElement.classList.add('hidden');
+  await show();
+}
+const spriteUrl = name => 'sprite?name=' + encodeURIComponent(name);
+const doorsOf = p => (p.objects || []).map((o, i) => ({o, i})).filter(q => q.o.kind === 'door');
+const rgbHex = c => '#' + c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+async function startObject(kind, index) {
+  if (!(await ensureProject())) return;
+  stopPlacing(); if (S.view === '3d') setView('terrain');
+  S.objecting = {kind, index}; cv.classList.add('placing');
+  $('#placingName').textContent = t(`obj.kind.${kind}`); $('#placingHint').textContent = t(kind === 'door' ? 'obj.hintDoor' : 'obj.hint');
+  $('#placing').classList.remove('hidden');
+}
+async function moveObject(X, Y, index) {
+  const o = S.project.objects[index];
+  if (o.kind === 'door') return objectDialog('door', X, Y, index);   // which edge: ask again
+  try { setProject(await api('object_edit', {mod_id: S.project.mod_id, index, x: X, y: Y})); } catch (e) { alert(e.message); }
+}
+function tilePicker(box, groups, tile, none, changed) {   // things with pictures, a search and ↻ for the turned variants
+  let g = groups.find(q => q.tiles.includes(tile)) || null;
+  box.innerHTML = `<input type="search" placeholder="${esc(t('obj.search', groups.length))}"><div class="tilepick"></div><div class="row tilecur"></div>`;
+  const grid = box.querySelector('.tilepick'), cur = box.querySelector('.tilecur');
+  const list = () => {
+    const w = box.querySelector('input').value.trim().toLowerCase();
+    const hit = groups.filter(q => !w || (q.uk + ' ' + q.en + ' ' + q.type + ' ' + q.tiles[0]).toLowerCase().includes(w));
+    grid.innerHTML = (none && !w ? `<button data-g="-1" class="${g ? '' : 'on'}">${esc(none)}</button>` : '')
+      + hit.slice(0, 80).map(q => `<button data-g="${groups.indexOf(q)}" class="${q === g ? 'on' : ''}" title="${esc(nm(q))}"><img loading="lazy" src="${spriteUrl(q.tiles[0])}"><small>${esc(nm(q))}</small></button>`).join('')
+      + (hit.length > 80 ? `<small class="muted">${esc(t('obj.more', hit.length - 80))}</small>` : '');
+    grid.querySelectorAll('button').forEach(b => b.onclick = () => { g = groups[+b.dataset.g] || null; tile = g ? g.tiles[0] : ''; list(); show(); changed(tile); });
+  };
+  const show = () => {
+    cur.innerHTML = g ? `<span>${esc(nm(g))}</span>` + (g.tiles.length > 1 ? `<button data-turn="1">↻ ${g.tiles.indexOf(tile) + 1}/${g.tiles.length}</button><img src="${spriteUrl(tile)}">` : '') : '';
+    const b = cur.querySelector('[data-turn]');
+    if (b) b.onclick = () => { tile = g.tiles[(g.tiles.indexOf(tile) + 1) % g.tiles.length]; show(); changed(tile); };
+  };
+  box.querySelector('input').oninput = list; list(); show();
+}
+async function objectDialog(kind, X, Y, index, keyNo, start) {   // start: what is chosen already when the kind was changed inside
+  if (!(await ensureProject())) return;
+  const c = await objectsCat(), p = S.project, old = index === undefined ? null : p.objects[index];
+  const moved = !!old && (old.x !== X || old.y !== Y);
+  const f = {...(old && !start ? {} : {locked: true, open: false, fill: 'kits', kits: ['food', 'water'], color: [1, 0.85, 0.63], radius: 8, power: 'always', key: keyNo}), ...(old || {}), ...(start || {}), kind};
+  let skin = f.look || kind === 'model' ? 'model' : 'tile', use = f.use || 'scenery', models = null;
+  let z = old ? old.z : 0, at = [X, Y], r = null, timer = 0;
+  const probe = await api('object_check', {kind, x: X, y: Y, z, fields: {}, mod_id: p.mod_id, index});
+  if (!$('#modal')) return;
+  let doors = probe.here.doors, hasBox = probe.here.container;
+  let mode = start || kind === 'model' ? 'new' : old ? (old.tile || old.look ? 'new' : 'map') : kind === 'container' ? (hasBox ? 'map' : 'new') : kind === 'door' ? (doors.some(d => d.what === 'door') ? 'map' : 'new') : 'new';
+  if (kind === 'door' && old && !moved) at = [old.x, old.y]; else delete f.dir;
+  const others = doorsOf(p).filter(q => q.i !== index);
+  const sel = (id, rows, v) => `<select id="${id}">${rows.map(([k, s]) => `<option value="${esc(String(k))}" ${String(k) === String(v) ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+  const lab = (s, h) => `<label>${esc(s)}${h}</label>`;
+  const chk = (id, s, on) => `<label class="chk"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span>${esc(s)}</span></label>`;
+  let h = kind === 'model' || start ? lab(t('mdl.use'), sel('obUse', ['scenery', 'item', 'obstacle', 'container', 'light', 'door'].map(k => [k, t(`mdl.use.${k}`)]), kind === 'model' ? use : kind)) : '';
+  const skins = `<div id="obSkins">${lab(t('mdl.skin'), sel('obSkin', [['tile', t('mdl.skin.tile')], ['model', t('mdl.skin.model')]], skin))}</div><div id="obTile"></div>`;
+  if (kind === 'model') h += '<div id="obTile"></div>';
+  if (probe.levels.length > 1 && !(kind === 'door')) h += lab(t('obj.level'), sel('obZ', probe.levels.map(l => [l, l]), z));
+  if (kind === 'door') {
+    h += `<div id="obDoors"></div>${skins}` + chk('obLocked', t('obj.locked'), f.locked) + chk('obOpen', t('obj.open'), f.open)
+      + (others.length ? lab(t('obj.whichKey'), sel('obKey', [['', t('obj.ownKey')], ...others.map(q => [q.o.key, t('obj.keyAs', q.i + 1)])], others.some(q => q.o.key === f.key) ? f.key : '')) : '');
+  }
+  if (kind === 'key') h += lab(t('obj.keyFor'), sel('obKey', doorsOf(p).map(q => [q.o.key, t('obj.doorN', q.i + 1, `${q.o.x}, ${q.o.y}`)]), f.key)) + `<p class="muted">${esc(t(hasBox ? 'obj.keyBox' : 'obj.keyFloor'))}</p>`;
+  if (kind === 'container') {
+    h += (hasBox ? lab(t('obj.which'), sel('obMode', [['map', t('obj.mapBox', objTile('container', hasBox))], ['new', t('obj.newBox')]], mode)) : '') + skins
+      + lab(t('obj.fill'), sel('obFill', [['kits', t('obj.fillKits')], ['loot', t('obj.fillLoot')], ['empty', t('obj.fillEmpty')]], f.fill))
+      + `<div class="kits" id="obKits">${c.kits.map(k => `<label><input type="checkbox" value="${k.id}" ${(f.kits || []).includes(k.id) ? 'checked' : ''}><span>${esc(nm(k))}</span></label>`).join('')}</div>`
+      + `<div id="obLoot"><input id="obLootName" list="obLootList" value="${esc(f.loot || '')}" placeholder="${esc(t('obj.lootHint', c.loot.length))}"><datalist id="obLootList">${c.loot.map(q => `<option value="${q.id}">${esc((q.uk ? nm(q) : '') + (q.mod ? ' [' + q.mod + ']' : ''))}</option>`).join('')}</datalist></div>`
+      + lab(t('obj.capacity'), `<input type="number" id="obCap" min="${c.capacity[0]}" max="${c.capacity[1]}" value="${f.capacity || ''}" placeholder="${esc(t('obj.asGame'))}">`);
+  }
+  if (kind === 'light') h += lab(t('obj.color'), `<div class="row"><input type="color" id="obColor" value="${rgbHex(f.color)}">${LIGHTS.map(([v, n]) => `<button data-col="${v}" title="${esc(t(`obj.col.${n}`))}" style="background:${v};flex:none;width:28px;height:28px"></button>`).join('')}</div>`)
+    + lab(t('obj.radius'), `<div class="row"><input type="range" id="obRadius" min="${c.radius[0]}" max="${c.radius[1]}" value="${f.radius}"><b id="obRadiusV">${f.radius}</b></div>`)
+    + lab(t('obj.power'), sel('obPower', [['always', t('obj.powerAlways')], ['grid', t('obj.powerGrid')]], f.power)) + `<p>${esc(t('obj.lamp'))}</p>${skins}`;
+  if (kind === 'obstacle') h += skins;
+  if (kind === 'container' || kind === 'obstacle' || kind === 'door') h += lab(t('obj.hp'), `<input type="number" id="obHp" min="1" max="${c.hp_max}" value="${f.hp || ''}" placeholder="${esc(t(kind === 'door' ? 'obj.hpDoor' : 'obj.hpNone'))}">`);
+  modal(t('obj.dlg', esc(t(`obj.kind.${kind}`)), h, t(old ? 'spawn.save' : 'spawn.add')));
+  const fields = () => {
+    const v = id => $(id) ? $(id).value : '', num = id => v(id) ? +v(id) : undefined, a = {};
+    const tile = mode === 'new' && skin === 'tile' ? f.tile : undefined;
+    if (skin === 'model' && (mode === 'new' || kind === 'light')) { a.look = f.look; if (kind === 'container' || kind === 'obstacle') a.cells = f.cells; }
+    if (kind === 'model') a.use = use;
+    if (kind === 'door') Object.assign(a, {dir: f.dir, tile, locked: $('#obLocked').checked, open: $('#obOpen').checked, key: v('#obKey') ? +v('#obKey') : old && !others.some(q => q.o.key === old.key) ? old.key : undefined});
+    if (kind === 'key') a.key = +v('#obKey');
+    if (kind === 'container') {
+      Object.assign(a, {tile, fill: v('#obFill'), capacity: num('#obCap')});
+      if (a.fill === 'kits') a.kits = [...document.querySelectorAll('#obKits input:checked')].map(i => i.value);
+      if (a.fill === 'loot') a.loot = v('#obLootName').trim();
+    }
+    if (kind === 'light') Object.assign(a, {tile: skin === 'tile' ? f.tile : undefined, power: v('#obPower'), radius: +v('#obRadius'), color: [1, 3, 5].map(i => Math.round(parseInt(v('#obColor').slice(i, i + 2), 16) / 255 * 1000) / 1000)});
+    if (kind === 'obstacle') a.tile = tile;
+    if (mode === 'new' && num('#obHp')) a.hp = num('#obHp');
+    return a;
+  };
+  const say = (cls, s) => { $('#obState').innerHTML = `<p class="msg ${cls}">${esc(s)}</p>`; };
+  const check = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    if (!$('#obState')) return;
+    if (skin === 'model' && !f.look && (mode === 'new' || kind === 'light')) { $('#obOk').disabled = true; return say('', t('mdl.pick')); }
+    if (kind === 'door' && !f.dir || mode === 'new' && skin === 'tile' && !f.tile && kind !== 'light' && kind !== 'key') { $('#obOk').disabled = true; return say('', t(kind === 'door' && !f.dir ? 'obj.pickDoor' : 'obj.pickTile')); }
+    try { r = await api('object_check', {kind, x: at[0], y: at[1], z, fields: fields(), mod_id: p.mod_id, index}); } catch (e) { r = {status: 'block', problems: [e.message], warnings: []}; }
+    if (!$('#obState')) return;
+    say(r.status === 'ok' ? 'ok' : r.status === 'warn' ? '' : 'bad', [`${at[0]}, ${at[1]}`, ...r.problems, ...r.warnings].join(' · ')); $('#obOk').disabled = r.status === 'block';
+  }, 150); };
+  const parts = () => {   // show only what the choices need
+    if ($('#obKits')) { const m = $('#obFill').value; $('#obKits').classList.toggle('hidden', m !== 'kits'); $('#obLoot').classList.toggle('hidden', m !== 'loot'); }
+    for (const k of ['#obTile', '#obSkins']) if ($(k)) $(k).classList.toggle('hidden', mode === 'map' && kind !== 'light');
+    if ($('#obHp')) $('#obHp').closest('label').classList.toggle('hidden', mode === 'map');
+  };
+  const drawDoors = () => {
+    const rows = doors.filter(d => d.what === 'door').map(d => ({...d, m: 'map'})).concat(doors.filter(d => d.what === 'frame').map(d => ({...d, m: 'new'})));
+    for (const dir of ['N', 'W']) if (!doors.some(d => d.x === X && d.y === Y && d.dir === dir)) rows.push({x: X, y: Y, dir, m: 'new', what: 'open'});
+    const mine = d => d.x === at[0] && d.y === at[1] && d.dir === f.dir;
+    if (!f.dir && rows.length && rows[0].what !== 'open') { at = [rows[0].x, rows[0].y]; f.dir = rows[0].dir; mode = rows[0].m; }
+    $('#obDoors').innerHTML = rows.map((d, i) => `<label class="chk"><input type="radio" name="obDoor" value="${i}" ${mine(d) ? 'checked' : ''}><span>${esc(t(`obj.edge.${d.what}`, `${d.x}, ${d.y}`, t(`obj.side${d.dir}`)))}</span></label>`).join('');
+    $$('#obDoors input').forEach(e => e.onchange = () => { const d = rows[+e.value]; at = [d.x, d.y]; f.dir = d.dir; mode = d.m; parts(); check(); });
+  };
+  if (kind === 'door') drawDoors();
+  const skinBox = () => skin === 'model' ? (models = modelPicker($('#obTile'), f.look, f.cells, kind === 'container' || kind === 'obstacle', (v, c) => { f.look = v || undefined; f.cells = c && c.length ? c : undefined; check(); })).item(use === 'item' && kind === 'model')
+    : tileSource($('#obTile'), kind === 'light' ? 'lamp' : kind, f.tile, f.tile_mod, kind === 'light' ? t('obj.noLamp') : '', v => { f.tile = v || undefined; check(); });
+  if ($('#obTile')) skinBox();
+  if ($('#obSkin')) $('#obSkin').onchange = e => { skin = e.target.value; skinBox(); };
+  if ($('#obUse')) $('#obUse').onchange = e => {
+    const k = e.target.value;
+    if (kind === 'model' && (k === 'scenery' || k === 'item')) { use = k; models.item(k === 'item'); return; }
+    e.stopPropagation(); clearTimeout(timer);
+    objectDialog(k === 'scenery' || k === 'item' ? 'model' : k, X, Y, index, keyNo, {look: f.look, cells: f.cells, use: k, tile: undefined});
+  };
+  if ($('#obMode')) $('#obMode').onchange = e => { mode = e.target.value; parts(); };
+  if ($('#obZ')) $('#obZ').addEventListener('change', e => { z = +e.target.value; });
+  if ($('#obRadius')) $('#obRadius').oninput = e => { $('#obRadiusV').textContent = e.target.value; };
+  $$('#modal [data-col]').forEach(b => b.onclick = () => { $('#obColor').value = b.dataset.col; check(); });
+  if ($('#obFill')) $('#obFill').addEventListener('change', parts);
+  $('#obForm').addEventListener('change', check); if ($('#obLootName')) $('#obLootName').oninput = check;
+  parts(); check();
+  $('#obOk').onclick = async () => {
+    const a = {mod_id: p.mod_id, x: at[0], y: at[1], z, fields: fields()};
+    a.kind = kind; if (old) a.index = index;
+    try {
+      setProject(await api(old ? 'object_edit' : 'object_add', a)); closeModal(); tab('project');
+      msg(esc(t(old ? 'obj.saved' : 'obj.added') + (kind === 'door' && !old && a.fields.locked ? ' ' + t('obj.needKey') : '')) + t(EMBEDDED ? 'extras.saveHintHost' : 'extras.saveHint'), 'ok');
+    } catch (e) { say('bad', e.message); }
+  };
+}
+function objLine(o) {
+  const doors = doorsOf(S.project), s = [`${o.x}, ${o.y}${o.z ? t('extras.dotLevel', o.z) : ''}`];
+  if (o.kind === 'door') s.push(t(o.locked ? 'obj.sLocked' : 'obj.sFree'), ...(o.open ? [t('obj.sOpen')] : []), t(o.tile || o.look ? 'obj.sNew' : 'obj.sMap'),
+    ...(o.locked && !(S.project.objects || []).some(q => q.kind === 'key' && q.key === o.key) ? [t('obj.sNoKey')] : []));
+  if (o.kind === 'key') { const n = doors.filter(q => q.o.key === o.key).map(q => q.i + 1); s.push(n.length ? t('obj.sFor', n.join(', ')) : t('obj.sForNone')); }
+  if (o.look) s.push(lookName(o.look));
+  if (o.kind === 'model') s.push(t(`mdl.s.${o.use}`)); else if (o.look && o.kind !== 'door') { /* named above */ }
+  else if (o.tile && o.kind !== 'door') s.push(objTile(o.kind === 'light' ? 'lamp' : o.kind, o.tile)); else if (o.kind === 'container') s.push(t('obj.sMap'));
+  if (o.kind === 'container') s.push(o.fill === 'loot' ? o.loot : o.fill === 'kits' ? o.kits.map(k => S.objectsCat ? nm(S.objectsCat.kits.find(q => q.id === k) || {uk: k}) : k).join(', ') : t('obj.fillEmpty'));
+  if (o.kind === 'light') s.push(t('obj.sRadius', o.radius));
+  if (o.hp) s.push(t('obj.sHp', o.hp));
+  return s.join(' · ');
+}
+function lookName(q) {   // the name of a model; asked for once, until then its id
+  const k = q.model + '|' + (q.mod || ''), all = S.lookNames || (S.lookNames = {});
+  if (all[k] === undefined) { all[k] = null; api(modelUrl('model_info', q)).then(r => { all[k] = r; renderObjects(); }, () => {}); }
+  return all[k] ? nm(all[k]) : q.model.split('.').pop().replace(/_/g, ' ');
+}
+function renderObjects() {
+  const p = S.project, os = p.objects || [];
+  $('#projObjects').innerHTML = t('obj.head', os.length, os.map((o, i) => t('obj.item', i, OBJ_COL[o.kind], i + 1, esc(t(`obj.kind.${o.kind}`)), esc(objLine(o)),
+    o.kind === 'door' ? t('obj.keyBtn') : '')).join(''));
+  $$('#projObjects [data-obj]').forEach(b => b.onclick = () => startObject(b.dataset.obj));
+  $$('#projObjects .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const i = +el.dataset.p, o = os[i];
+    if (S.view === '3d') setView('terrain');
+    if (b.dataset.act === 'go') goTo(o.x, o.y, Math.max(S.s, 4));
+    if (b.dataset.act === 'edit') objectDialog(o.kind, o.x, o.y, i);
+    if (b.dataset.act === 'move') { goTo(o.x, o.y, Math.max(S.s, 4)); startObject(o.kind, i); }
+    if (b.dataset.act === 'key') { goTo(o.x, o.y, Math.max(S.s, 4)); await startObject('key'); S.objecting.key = o.key; }
+    if (b.dataset.act === 'del') { stopPlacing(); takeOut('object_remove', {mod_id: p.mod_id, index: i}); }
+  }));
+  if (!S.objectsCat && os.length) objectsCat().then(renderObjects);
+  const mod = (os.find(o => o.tile_mod && !(S.modTiles || {})[o.tile_mod]) || {}).tile_mod;
+  if (mod && !(S.modMissing || (S.modMissing = {}))[mod]) modTiles(mod).then(renderObjects, () => { S.modMissing[mod] = true; });
+}
+
+// ------------------------------------------------------------------ own tiles
+const TILE_KINDS = ['container', 'obstacle', 'lamp', 'door'];
+function renderOwnTiles() {
+  const o = S.project.own_tiles, things = o ? o.things : [];
+  $('#projTiles').innerHTML = t('own.head', things.length, things.map((q, i) => `<div class="item tileitem" data-p="${i}"><img src="${spriteUrl(`${o.set}_${q.at}`)}&v=${q.files[0]}"><div><b>${esc(q.name)}</b><small>${esc(t(`own.kind.${q.kind}`))}${q.kind !== 'door' && q.files.length > 1 ? ' · ' + esc(t('own.turns', q.files.length)) : ''}</small>
+    <div class="row"><button data-act="edit">${esc(t('own.edit'))}</button><button data-act="del">${esc(t('own.del'))}</button></div></div></div>`).join(''));
+  $('#projTiles [data-new]').onclick = () => tileDialog();
+  $$('#projTiles .item button').forEach(b => b.onclick = async () => {
+    const i = +b.closest('.item').dataset.p;
+    if (b.dataset.act === 'edit') return tileDialog(i);
+    try { setProject(await api('own_tile_remove', {mod_id: S.project.mod_id, index: i})); gone(t('proj.takenOut')); } catch (e) { alert(e.message); }
+  });
+}
+async function shrink(file) {   // a big photo is made smaller here; a small file goes as it is, so a ready frame stays exact
+  const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+  const im = new Image(); im.src = url;
+  try { await im.decode(); } catch (e) { throw new Error(t('own.notPicture', file.name)); }
+  if (im.width <= 512 && im.height <= 512 && url.length < 700000) return url;
+  const k = Math.min(1, 480 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png');
+}
+async function tileDialog(index) {
+  if (!(await ensureProject())) return;
+  await objectsCat();
+  const p = S.project, cat = await api('own_tiles?mod_id=' + encodeURIComponent(p.mod_id)), old = index === undefined ? null : p.own_tiles.things[index];
+  let kind = old ? old.kind : 'container', copy = old ? old.copy : cat.default[kind], src = [], frames = [], timer = 0, run = 0;
+  const oldPics = old ? old.files.map((f, i) => spriteUrl(`${p.own_tiles.set}_${old.at + i}`) + '&v=' + f) : [];
+  const need = () => old ? old.files.length : kind === 'door' ? 4 : 0;
+  modal(t('own.dlg', esc(t(old ? 'own.titleEdit' : 'own.title')), old ? '' : TILE_KINDS.map(k => `<option value="${k}">${esc(t(`own.kind.${k}`))}</option>`).join(''), old ? esc(old.name) : '', esc(t(old ? 'spawn.save' : 'own.add'))));
+  if (old) $('#owKind').closest('label').classList.add('hidden');
+  const say = (cls, s) => { $('#owState').innerHTML = s ? `<p class="msg ${cls}">${esc(s)}</p>` : ''; };
+  const show = () => {
+    const pics = frames.length ? frames : oldPics;
+    $('#owPics').innerHTML = pics.map((u, i) => `<figure><img class="${frames.length ? 'frame' : ''}" src="${u}"><small>${esc(kind === 'door' ? t(`own.door${i}`) : pics.length > 1 ? t('own.turn', i + 1) : '')}</small></figure>`).join('');
+    $('#owHint').textContent = old ? t('own.hintSame', need()) : t(kind === 'door' ? 'own.hintDoor' : 'own.hint');
+    const wrong = src.length && need() && src.length !== need();
+    if (wrong) say('bad', t('own.count', need(), src.length));
+    $('#owOk').disabled = !!wrong || !old && !frames.length || !$('#owName').value.trim();
+    $('#owFit').classList.toggle('hidden', !src.length);
+  };
+  const fit = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    const mine = ++run, out = [];
+    try { for (const data of src) out.push((await api('own_tile_fit', {data, size: +$('#owSize').value, up: +$('#owUp').value})).frame); } catch (e) { if ($('#owState')) say('bad', e.message); return; }
+    if (mine !== run || !$('#owState')) return;
+    frames = out; say('', ''); show();
+  }, 150); };
+  const picker = () => tilePicker($('#owCopy'), S.objectsCat.tiles[kind], copy, '', v => { copy = v; });
+  $('#owFiles').onchange = async e => {
+    try { src = []; frames = []; for (const f of [...e.target.files].slice(0, cat.pictures_max)) src.push(await shrink(f)); fit(); } catch (x) { src = []; show(); say('bad', x.message); }
+  };
+  $('#owKind').onchange = e => { kind = e.target.value; copy = cat.default[kind]; picker(); show(); };
+  $('#owSize').oninput = fit; $('#owUp').oninput = fit; $('#owName').oninput = show;
+  picker(); show();
+  $('#owOk').onclick = async () => {
+    const a = {mod_id: p.mod_id, name: $('#owName').value, copy};
+    if (frames.length) a.frames = frames;
+    if (old) a.index = index; else a.kind = kind;
+    try {
+      setProject(await api(old ? 'own_tile_edit' : 'own_tile_add', a)); closeModal(); tab('project');
+      msg(esc(t(old ? 'own.saved' : 'own.added')), 'ok');
+    } catch (e) { say('bad', e.message); }
+  };
+}
+function drawObjects() {
+  if (!layerOn('objects')) return;
+  (S.project.objects || []).forEach((o, i) => {
+    const col = OBJ_COL[o.kind], r = Math.max(4, Math.min(9, S.s * 2)), k = S.s;
+    const [x, y] = toScreen(o.x + 0.5, o.y + 0.5);
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.fillStyle = col; ctx.beginPath();
+    if (o.kind === 'door') {   // a bar on the edge it stands on
+      const [a, b] = toScreen(o.x, o.y), w = Math.max(3, k * 0.35), l = Math.max(10, k);
+      if (o.dir === 'N') ctx.rect(a, b - w / 2, l, w); else ctx.rect(a - w / 2, b, w, l);
+    } else if (o.kind === 'key') { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); }
+    else if (o.kind === 'light') {
+      ctx.arc(x, y, o.radius * k, 0, 7); ctx.save(); ctx.globalAlpha = 0.13; ctx.fillStyle = rgbHex(o.color); ctx.fill(); ctx.restore();
+      ctx.beginPath(); ctx.fillStyle = rgbHex(o.color); ctx.arc(x, y, r, 0, 7);
+    } else {
+      (o.cells || []).forEach(([a, b]) => { ctx.save(); ctx.globalAlpha = 0.35; ctx.fillRect(...toScreen(o.x + a, o.y + b), k, k); ctx.restore(); });
+      if (o.kind === 'model') { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r); ctx.lineTo(x - r, y + r); ctx.closePath(); } else ctx.rect(x - r, y - r, 2 * r, 2 * r);
+    }
+    ctx.fill(); ctx.stroke();
+    if (k < 3) return;
+    ctx.font = '600 11px Segoe UI'; ctx.lineWidth = 3; ctx.strokeText(String(i + 1), x + r + 2, y + 4); ctx.fillStyle = col; ctx.fillText(String(i + 1), x + r + 2, y + 4);
+  });
+}
+// ------------------------------------------------------------------ the project looked over, and the way to a place
+const DOC_COL = {ok: '#4cc38a', warn: '#ffcf5a', error: '#ff6b5e', part: '#ffcf5a', none: '#7d8698', info: '#8ab4ff'};
+async function runDoctor() {
+  const p = S.project; if (!p) return;
+  modal(t('doc.wait'));
+  let r; try { r = await api('doctor?mod_id=' + encodeURIComponent(p.mod_id)); } catch (e) { return modal(`<p class="msg bad">${esc(e.message)}</p>`); }
+  const dot = c => `<i class="mark" role="img" title="${esc(t(`doc.mark.${c}`))}" aria-label="${esc(t(`doc.mark.${c}`))}" style="background:${DOC_COL[c]}">${{ok: '✓', warn: '!', error: '✕', part: '!', none: '–', info: 'i'}[c]}</i>`;
+  const order = {error: 0, warn: 1, info: 2}, fs = r.findings.slice().sort((a, b) => order[a.level] - order[b.level]);
+  modal(t('doc.dlg', t(`doc.st.${r.status}`), r.checks.map(c => `<div class="docrow">${dot(c.status)}<b>${esc(c.label)}</b> <span class="muted">${esc(c.text)}</span></div>`).join(''),
+    fs.map((f, i) => `<div class="docrow">${dot(f.level)}<span>${esc(f.text)}</span>${f.x === undefined ? '' : `<button data-f="${i}">${esc(t('doc.go'))}</button>`}</div>`).join('')
+    + (r.total > fs.length ? `<p class="muted">${esc(t('obj.more', r.total - fs.length))}</p>` : '')));
+  $$('#modal [data-f]').forEach(b => b.onclick = () => { const f = fs[+b.dataset.f]; closeModal(); if (S.view === '3d') setView('terrain'); goTo(f.x, f.y, Math.max(S.s, 6)); });
+}
+async function showReach(X, Y, Z, out) {
+  out.textContent = t('doc.walking'); out.className = 'way msg';
+  try {
+    const r = await api(`reach?x=${X}&y=${Y}&z=${Z}&mod_id=${S.project ? encodeURIComponent(S.project.mod_id) : ''}`);
+    S.route = r.ok ? r.path : null; out.textContent = r.text; out.className = 'way msg ' + (r.ok ? 'ok' : 'bad'); redraw();
+  } catch (e) { out.textContent = e.message; out.className = 'way msg bad'; }
+}
+function drawRoute() {
+  if (!S.route) return;
+  ctx.save(); ctx.lineWidth = 3; ctx.lineJoin = 'round';
+  for (let i = 1; i < S.route.length; i++) {   // upstairs and downstairs parts are dashed
+    const a = S.route[i - 1], b = S.route[i], [x, y] = toScreen(a[0] + .5, a[1] + .5), [u, v] = toScreen(b[0] + .5, b[1] + .5);
+    ctx.setLineDash(b[2] ? [6, 5] : []); ctx.strokeStyle = '#2fe0d0'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(u, v); ctx.stroke();
+  }
+  ctx.restore();
+}
 function setProject(p) {
-  if (S.zoning && S.zoning.index !== undefined) stopPlacing();   // the zone being changed may have another number now
-  S.project = p || EMPTY(); refreshProject(); refreshHistory();
+  if (S.zoning && S.zoning.index !== undefined || S.spawning && S.spawning.index !== undefined || S.objecting && S.objecting.index !== undefined || S.lining && S.lining.index !== undefined) stopPlacing();   // the zone being changed may have another number now
+  if ((p || {}).mod_id !== S.project.mod_id) msg(S.testing ? t('test.going', esc(S.testing)) : ''); else if ($('#projMsg [data-undo]')) msg('');
+  lightStale(); S.project = p || EMPTY(); S.dens = {}; S.landImg = {}; refreshProject(); refreshHistory();
 }
 async function refreshHistory() {
   const id = S.project.mod_id;
@@ -1454,10 +2403,24 @@ async function undoRedo(redo) {
 $('#projUndo').onclick = () => undoRedo(false);
 $('#projRedo').onclick = () => undoRedo(true);
 async function newProject() {
-  const id = prompt(t('proj.newPrompt'), 'MyBunkers');
-  if (!id) return false;
-  try { setProject(await api('project_new', {mod_id: id.trim(), name: id.trim()})); await loadProjects(id.trim()); return true; }
-  catch (e) { alert(e.message); return false; }
+  const d = document.createElement('dialog'); d.id = 'ask'; d.innerHTML = t('proj.newForm'); document.body.append(d);
+  const name = d.querySelector('[name=name]'), id = d.querySelector('[name=id]'), out = d.querySelector('.msg'); let own = false, ok = false;
+  const fill = () => { if (!own) id.value = latin(name.value) || 'MyMod'; };
+  name.oninput = fill; id.oninput = () => { own = true; }; fill();
+  d.querySelector('[data-no]').onclick = () => d.close();
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const k = id.value.trim(), fresh = d.querySelector('[name=fresh]').checked;
+    if (!/^[A-Za-z0-9_-]+$/.test(k)) { out.textContent = t('proj.newBad'); id.focus(); return; }
+    try { setProject(await api('project_new', {mod_id: k, name: name.value.trim() || k})); await loadProjects(k); ok = true; d.close(); if (fresh) setTimeout(() => mapDialog().catch(er => alert(er.message))); }
+    catch (er) { out.textContent = er.message; id.focus(); }
+  };
+  d.showModal(); name.select();
+  await new Promise(r => { d.onclose = r; }); d.remove();
+  return ok;
+}
+function latin(s) {   // a folder name out of a name in Ukrainian
+  const m = {а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ie', ж: 'zh', з: 'z', и: 'y', і: 'i', ї: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ю: 'iu', я: 'ia', ы: 'y', э: 'e', ё: 'io'};
+  return s.split(/[^\p{L}\p{N}]+/u).map(w => { const v = [...w.toLowerCase()].map(c => m[c] ?? (/[a-z0-9]/.test(c) ? c : '')).join(''); return v.charAt(0).toUpperCase() + v.slice(1); }).join('').slice(0, 40);
 }
 async function addPlacement(name, x, y) {
   if (!S.project.mod_id && !(await newProject())) return;
@@ -1466,11 +2429,13 @@ async function addPlacement(name, x, y) {
 }
 async function refreshProject() {
   const p = S.project;
+  renderLayers(); renderMap(); renderDistricts(); renderLand(); renderLines(); renderPlans();
   $('#projId').value = p.mod_id || ''; $('#projName').value = p.name || '';
   $('#projId').disabled = true;
   const moved = p.moved || [], gone = p.demolished || [], cut = p.cleared || [];
-  $('#projCount').textContent = p.placements.length + moved.length + gone.length + cut.length
-    + (p.stashes || []).length + (p.vehicles || []).length + (p.safe_zones || []).length + (p.spawn ? 1 : 0) + (p.game_zones || []).length;
+  const count = p.placements.length + moved.length + gone.length + cut.length
+    + (p.stashes || []).length + (p.vehicles || []).length + (p.safe_zones || []).length + (p.spawn ? 1 : 0) + (p.game_zones || []).length + (p.decor || []).length + (p.ground ? 1 : 0) + (p.spawn_points || []).length + (p.objects || []).length;
+  $('#projCount').textContent = count; $('#projCount').classList.toggle('hidden', !count);
   S.projChecks = p.placements.length && p.mod_id
     ? (await api('project_checks?mod_id=' + encodeURIComponent(p.mod_id)).catch(() => ({checks: []}))).checks : [];
   $('#projList').innerHTML = p.placements.map((q, i) => {
@@ -1478,8 +2443,9 @@ async function refreshProject() {
     const c = S.projChecks[i] || {}, st = c.status || 'unk';
     const why = [...(c.problems || []), ...(c.warnings || [])].map(esc).join('<br>');
     return t('proj.placement', i, st, i + 1, esc(it.title), q.x, q.y, esc(q.basement), why ? `<div class="s">${why}</div>` : '');
-  }).join('') || (moved.length || gone.length || cut.length || hasExtras(p) ? '' : t('proj.empty'));
-  $('#projMoved').innerHTML = moved.length ? t('proj.movedHead', moved.length, moved.map((m, i) => t('proj.movedItem', i, MOVE_COL, i + 1, esc((S.types[m.type] || {}).label || m.type), m.floors, m.rooms, m.bbox[2], m.bbox[3], m.to[0], m.to[1], m.source ? t('proj.fromMod', esc(m.source.mod)) : t('proj.takenFrom', m.src[0], m.src[1]))).join('')) : '';
+  }).join('') || (moved.length || gone.length || cut.length || hasExtras(p) || (p.lines || []).length || (p.decor || []).length || p.ground || p.density || p.new_map || (p.room_names || []).length ? '' : t('proj.empty'));
+  const single = moved.filter(m => !m.group).length;   // the houses of districts have a part of their own
+  $('#projMoved').innerHTML = single ? t('proj.movedHead', single, moved.map((m, i) => m.group ? '' : t('proj.movedItem', i, MOVE_COL, i + 1, esc((S.types[m.type] || {}).label || m.type), m.floors, m.rooms, m.bbox[2], m.bbox[3], m.to[0], m.to[1], m.source ? (m.source.plan ? esc(m.source.name) : t('proj.fromMod', esc(m.source.mod))) : t('proj.takenFrom', m.src[0], m.src[1]))).join('')) : '';
   $('#projMoved').innerHTML += gone.length ? t('proj.demHead', gone.length, gone.map((d, i) => t('proj.demItem', i, GONE_COL, i + 1, esc((S.types[d.type] || {}).label || d.type), d.floors, d.rooms, d.bbox[2], d.bbox[3], d.bbox[0], d.bbox[1])).join('')) : '';
   $('#projMoved').innerHTML += cut.length ? t('proj.clearHead', cut.length, cut.map((a, i) => t('proj.clearItem', i, CLEAR_COL, i + 1, a.rect[2], a.rect[3], a.what === 'trees' ? t('clear.treesOnly') : t('clear.everything'), a.counts.trees, a.rect[0], a.rect[1])).join('')) : '';
   $$('#projMoved .item[data-c]').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = ev => {
@@ -1500,11 +2466,14 @@ async function refreshProject() {
   $$('#projList .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async ev => {
     ev.stopPropagation(); const i = +el.dataset.i, q = p.placements[i];
     if (b.dataset.act === 'go') goTo(q.x + 20, q.y, Math.max(S.s, 2));
-    if (b.dataset.act === 'del') setProject(await api('project_remove', {mod_id: p.mod_id, index: i}));
+    if (b.dataset.act === 'del') takeOut('project_remove', {mod_id: p.mod_id, index: i});
     if (b.dataset.act === 'furnish') furnishDialog(i);
+    if (b.dataset.act === 'edit') editGameBuilding({basement: q.basement, x: q.x, y: q.y});
   }));
   renderExtras();
-  renderZones();
+  renderZones(); renderDensity(); renderRooms();
+  renderSpawns();
+  renderObjects(); renderOwnTiles(); phLoad();
   redraw();
 }
 async function loadProjects(select) {
@@ -1524,55 +2493,135 @@ $('#projNew').onclick = newProject;
 $('#projName').onchange = async e => {
   if (S.project.mod_id) setProject(await api('project_set', {mod_id: S.project.mod_id, name: e.target.value}));
 };
+function gone(text) { msg(text + t('proj.undoBtn'), 'ok'); $('#projMsg [data-undo]').onclick = () => undoRedo(false); }
+async function takeOut(route, body) {   // removing from the project: always said, always one click to undo
+  try { const r = await api(route, body); setProject(r.project || r); gone(t('proj.takenOut')); }
+  catch (e) { msg(esc(e.message), 'bad'); }
+}
+// parts of the project tab fold; empty ones are folded until the person opens them
+const folds = {};   // also works when the browser keeps nothing
+const FEW = 8, longer = new Set();
+function shortLists() {   // a long list shows its first rows; the rest come with one press and stay until another project is opened
+  $$('#tab-project .tabbody > div[id]').forEach(part => part.querySelectorAll('.list').forEach(list => {
+    const rows = [...list.children].filter(e => e.classList.contains('item')), old = list.querySelector(':scope > .morerows');
+    if (rows.length <= FEW + 2) { if (old) old.remove(); return; }
+    const all = longer.has(part.id) || !!S.find, text = all ? t('proj.fewer') : t('proj.more', rows.length - FEW);
+    rows.forEach((e, i) => e.classList.toggle('beyond', !all && i >= FEW));
+    if (S.find) { if (old) old.remove(); return; }
+    if (old && old.textContent === text) return;
+    if (old) old.remove();
+    const b = document.createElement('button'); b.className = 'morerows'; b.textContent = text; b.setAttribute('aria-expanded', String(all));
+    b.onclick = () => { if (all) longer.delete(part.id); else longer.add(part.id); shortLists(); part.querySelector('.morerows').focus(); };
+    list.append(b);
+  }));
+}
+function foldParts() {
+  shortLists();
+  let mine = {}; try { mine = JSON.parse(localStorage.getItem('pzwe_fold') || '{}'); } catch { /* no storage */ }
+  Object.assign(mine, folds);
+  $$('.tabbody h4').forEach(h => {
+    const key = (h.firstChild ? h.firstChild.textContent : '').trim(), part = h.parentElement.id;
+    const shut = !S.find && (mine[key] ?? (/\(0\)\s*$/.test(h.textContent) || part === 'projLayers'));
+    h.setAttribute('aria-expanded', String(!shut)); h.tabIndex = 0; h.setAttribute('role', 'button');
+    h.onclick = () => { folds[key] = !shut; try { localStorage.setItem('pzwe_fold', JSON.stringify({...mine, ...folds})); } catch { /* no storage */ } foldParts(); };
+    for (let e = h.nextElementSibling; e && e.tagName !== 'H4'; e = e.nextElementSibling) e.classList.toggle('folded', shut);
+  });
+  navParts();
+}
+// the project by kinds of work, and a search through everything in it
+const PARTS = {build: ['projList', 'projPlans', 'projMoved', 'projDist'], map: ['projMap', 'projLand', 'projLines', 'projLayers'],
+  game: ['projExtras', 'projZones', 'projDensity', 'projRooms', 'projSpawns', 'projObjects'], more: ['projTiles', 'projPhotos']};
+S.part = 'all'; S.find = ''; let partHad = {};
+function navParts() {
+  const rows = id => id === 'projLayers' ? [] : $$(`#${id} .item`), n = {all: 0};
+  for (const [k, ids] of Object.entries(PARTS)) n.all += n[k] = ids.reduce((a, id) => a + rows(id).length, 0);
+  // something new came into a part that is out of sight: show everything again
+  if (partHad.mod === S.project.mod_id && S.part !== 'all' && Object.keys(PARTS).some(k => k !== S.part && n[k] > partHad[k])) S.part = 'all';
+  partHad = {...n, mod: S.project.mod_id};
+  const chips = ['all', ...Object.keys(PARTS)].map(k => `<button data-p="${k}" class="${S.part === k ? 'on' : ''}" aria-pressed="${S.part === k}">${t(`proj.part.${k}`)}${n[k] ? ` <small>${n[k]}</small>` : ''}</button>`).join('');
+  if ($('#projParts').dataset.now !== chips) {
+    const had = document.activeElement && document.activeElement.closest('#projParts button');
+    $('#projParts').dataset.now = chips; $('#projParts').innerHTML = chips;
+    $$('#projParts button').forEach(b => b.onclick = () => { S.part = b.dataset.p; foldParts(); $('.tabbody').scrollTop = 0; });
+    if (had) $(`#projParts [data-p="${had.dataset.p}"]`).focus();
+  }
+  $('#projFind').classList.toggle('hidden', n.all <= FEW && !S.find);
+  let found = 0;
+  for (const [k, ids] of Object.entries(PARTS)) for (const id of ids) {
+    let hits = 0;
+    rows(id).forEach(e => { const ok = !S.find || [...e.querySelectorAll('.t,.s')].map(x => x.textContent).join(' ').toLowerCase().includes(S.find); e.classList.toggle('nomatch', !ok); hits += ok; });
+    const off = (S.part !== 'all' && S.part !== k) || (!!S.find && !hits);
+    $('#' + id).classList.toggle('offpart', off); if (!off) found += hits;
+  }
+  $('.tabbody').classList.toggle('finding', !!S.find);
+  const said = S.find ? t('proj.found', found) : ''; if ($('#projFound').textContent !== said) $('#projFound').textContent = said;
+}
+$('#projFind').oninput = e => { S.find = e.target.value.trim().toLowerCase(); foldParts(); };
+new MutationObserver(foldParts).observe($('.tabbody'), {childList: true, subtree: true});
+function busyMod(on) { ['#projSave', '#projTest', '#projGame'].forEach(k => { $(k).disabled = on; }); }
 function msg(t, cls) { const m = $('#projMsg'); m.className = 'msg ' + (cls || ''); m.innerHTML = t; }
 $('#projSave').onclick = async () => {
   if (!S.project.mod_id) return msg(t('proj.needMod'), 'bad');
-  msg(t('proj.building'));
+  msg(t('proj.building')); busyMod(true);
   try {
     const r = await api('build', {mod_id: S.project.mod_id});
     msg(t('proj.built', esc(r.mod), r.warnings.length ? '\n' + r.warnings.map(esc).join('\n') : ''), 'ok');
     loadProjects(S.project.mod_id);
-  } catch (e) { msg(esc(e.message), 'bad'); }
+  } catch (e) { msg(esc(e.message), 'bad'); } finally { busyMod(false); }
 };
 $('#projGame').onclick = async () => {
   if (!S.project.mod_id) return msg(t('proj.needMod'), 'bad');
   if (EMBEDDED) return sendToHost();
-  msg(t('proj.installing'));
+  msg(t('proj.installing')); busyMod(true);
   try {
     const r = await api('install_game', {mod_id: S.project.mod_id});
     msg(t('proj.installed', esc(r.name)) + r.steps.map(t => '• ' + esc(t)).join('\n'), 'ok');
     loadProjects(S.project.mod_id);
-  } catch (e) { msg(esc(e.message), 'bad'); }
+  } catch (e) { msg(esc(e.message), 'bad'); } finally { busyMod(false); }
 };
+$('#projDoctor').onclick = runDoctor;
+function testClock() {   // how long the check in the game has been going
+  const from = Date.now(), tick = setInterval(() => {
+    if (!S.testing) return clearInterval(tick);
+    const s = Math.round((Date.now() - from) / 1000), box = $('#projMsg'); if (!box.querySelector('.spin')) return;
+    if (!box.querySelector('.clk')) box.insertAdjacentHTML('beforeend', '<span class="clk" aria-hidden="true"></span>');
+    box.querySelector('.clk').textContent = ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 1000);
+}
 $('#projTest').onclick = async () => {
-  const pp = S.project, mapEdits = (pp.cleared || []).length + (pp.demolished || []).length + (pp.moved || []).length;
+  const pp = S.project, mapEdits = (pp.cleared || []).length + (pp.demolished || []).length + (pp.moved || []).length + (pp.lines || []).length + (pp.decor || []).length + (pp.ground ? 1 : 0);
   if (!pp.mod_id || (!pp.placements.length && !mapEdits && !hasExtras(pp)))
     return msg(t('test.needContent'), 'bad');
-  msg(t('test.starting'));
+  const mod = pp.mod_id, say = (text, cls) => { S.testing = null; busyMod(false); msg((S.project.mod_id === mod ? '' : `<b>${esc(mod)}</b>: `) + text, cls); };
+  msg(t('test.starting')); busyMod(true); S.testing = mod; let miss = 0; testClock();
   try {
     const job = await api('test', {mod_id: S.project.mod_id});
     const poll = async () => {
-      const s = await api('test?id=' + encodeURIComponent(job.id));
+      let s;
+      try { s = await api('test?id=' + encodeURIComponent(job.id)); miss = 0; }
+      catch (e) { if (++miss < 5) return setTimeout(poll, 3000); return say(esc(e.message), 'bad'); }
       if (s.state === 'running') return setTimeout(poll, 3000);
-      if (s.state === 'error') return msg(esc(s.error), 'bad');
+      if (s.state === 'unknown') return say(t('test.lost'), 'bad');
+      if (s.state === 'error') return say(esc(s.error), 'bad');
       const v = s.result || {};
       if (s.kind) {
         const txt = {cleared: s.ok ? t('test.clearOk', 2 * s.radius + 1, 2 * s.radius + 1) : t('test.clearBad', s.trees),
           demolished: s.ok ? t('test.demOk') : t('test.demBad', esc(s.rooms.join(', '))),
           moved: s.ok ? t('test.moveOk', esc(s.rooms.join(', '))) : t('test.moveBad'),
-          extras: (s.extras.lines || []).map(esc).join('\n')}[s.kind];
-        msg(txt, s.ok ? 'ok' : 'bad');
+          drawn: s.kind === 'drawn' ? [t(s.right >= .9 * s.squares && s.squares ? 'test.drawnOk' : 'test.drawnBad', s.right, s.squares), ...s.extras.lines.map(esc)].join('\n') : '',
+          extras: s.extras ? (s.extras.lines || []).map(esc).join('\n') : ''}[s.kind];
+        say(txt, s.ok ? 'ok' : 'bad');
         if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);
         return;
       }
-      msg((s.bunker_found ? t('test.ok', esc(s.rooms.join(', '))) : t('test.bad')) +
+      say((s.bunker_found ? t('test.ok', esc(s.rooms.join(', '))) : t('test.bad')) +
         t('test.floors', esc(v.floor_squares_by_level || '?')) +
         (s.extras && s.extras.lines.length ? '\n' + s.extras.lines.map(esc).join('\n') : ''),
         s.bunker_found && (!s.extras || s.extras.ok) ? 'ok' : 'bad');
       if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);
     };
     poll();
-  } catch (e) { msg(esc(e.message), 'bad'); }
+  } catch (e) { say(esc(e.message), 'bad'); }
 };
 
 // changes made by Claude (MCP) land in the same file: pick them up
@@ -1587,9 +2636,9 @@ async function syncLoop() {
     }
   } catch (e) { /* server busy or project missing */ }
   try {
-    if (S.project.mod_id) {
-      const r = await api('project_mtime?mod_id=' + encodeURIComponent(S.project.mod_id));
-      if (r.mtime && r.mtime !== S.project.mtime) {
+    if (S.project.mod_id && !writing) {
+      const n = wrote, r = await api('project_mtime?mod_id=' + encodeURIComponent(S.project.mod_id));
+      if (!writing && n === wrote && r.mtime && r.mtime !== S.project.mtime) {
         await openProject(S.project.mod_id, false);
         $('#status').textContent = t('proj.changedOutside'); setTimeout(status, 4000);
       }
@@ -1703,13 +2752,13 @@ function langButton() {
   }
   addEventListener('resize', resize); resize();
   await ensureSetup();
+  const slow = setTimeout(() => { $('#mapWait').innerHTML = t('map.firstTime'); $('#mapWait').classList.remove('hidden'); }, 1200);   // the first start reads the whole map of the game
   S.info = await api('info'); S.types = S.info.types;
   $('#legend').innerHTML = Object.entries(S.types).map(([k, t]) => `<div><i style="background:${t.color}"></i>${esc(t.label)}</div>`).join('');
   const tw = await api('towns');
   $('#towns').innerHTML += tw.towns.map(x => `<option data-x="${x.x}" data-y="${x.y}">${esc(x.name)}</option>`).join('');
-  const b = await api('buildings'); S.buildings = b.buildings; buildBuckets();
-  const W0 = S.info.size[0], H0 = S.info.size[1];
-  goTo(W0 / 2, H0 / 2, Math.min(W / W0, H / H0) * 0.95);
+  const b = await api('buildings'); S.buildings = b.buildings; buildBuckets(); clearTimeout(slow); $('#mapWait').classList.add('hidden');
+  S.whole = true; wholeMap();
   loop();
   await loadCatalog(); await loadProjects();
   checkWorkshopUpdates();

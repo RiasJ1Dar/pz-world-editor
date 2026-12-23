@@ -12,9 +12,13 @@ mods; a debug scenario: world "<mod_id>;Muldraugh, KY"), so the mod's cell repla
 """
 from __future__ import annotations
 
-from . import lotsrc, placement
+import copy
+import json
+from functools import lru_cache
+
+from . import atlas, basecell, biome, cellrules, decor, district, gamebasements, ground, lotbin, lotsrc, newmap, placement, roads, tileprops
 from .backup import backup_files, new_stamp
-from .config import check_writable
+from .config import GAME_MAPS, check_writable
 from .placement import MODS_DIR
 
 C = lotsrc.CELL
@@ -58,11 +62,24 @@ def _set(p: lotsrc.Pack, lx: int, ly: int, z: int, v) -> None:
         ch[k] = v
 
 
-def _source_building(source: dict) -> dict:
-    """The building of an opened mod (modimport catalog record) in the shape building_at gives."""
+def _source_building(source: dict, mod_id: str | None = None) -> dict:
+    """The building of an opened mod (modimport catalog record) or a plan of the project in the shape building_at gives."""
+    if source.get("plan"):
+        from . import planstore, plans
+        r = planstore.record(placement.open_project(mod_id), source["plan"])
+        pl = planstore.load(mod_id, r["file"])
+        chk = plans.check(pl)
+        if chk["status"] == "block":
+            raise ValueError(chk["problems"][0])
+        return planstore.building(pl)
     from . import modimport
     b, _ = modimport.find(source["import"], source["key"])
     return {**b, "rooms": dict(b["rooms"])}
+
+
+def _under(b: dict, x: int, y: int) -> list[int]:
+    from . import planstore
+    return planstore.under_of(b, x, y)
 
 
 def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear: int = 3,
@@ -72,13 +89,21 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
     source {"import": slug, "key": building key}: the building comes from an opened mod (modimport), not the game."""
     problems, warnings = [], []
     if source:
-        b = _source_building(source)
+        b = _source_building(source, mod_id)
         bx, by, bw, bh = b["bbox"]
         if b["missing_tilesets"]:
             problems.append("Будинок зроблено з тайлів самого мода, яких у грі немає: " + ", ".join(b["missing_tilesets"][:6])
                             + ". Такі будинки поки не переношу")
         if bw > 120 or bh > 120:
             problems.append("Завелика будівля (понад 120 клітинок)")
+        if b.get("deep"):
+            ux, uy, uw, uh = _under(b, dst_x, dst_y)
+            if ux // C != dst_x // C or uy // C != dst_y // C or (ux + uw) // C != dst_x // C or (uy + uh) // C != dst_y // C:
+                problems.append("Підземна частина заходить у сусідню клітинку карти: посуньте будівлю далі від краю")
+            elif [ux, uy, uw, uh] != [dst_x, dst_y, bw, bh] and mod_id and any(
+                    ux < o[0] + o[2] and o[0] < ux + uw and uy < o[1] + o[3] and o[1] < uy + uh
+                    for m in placement.open_project(mod_id).get("moved", []) if m.get("deep") for o in [m["deep"]]):
+                problems.append("Під землею тут уже є частина іншої будівлі")
     else:
         b = placement.building_at(src_x, src_y, map_folder)
         if not b:
@@ -139,49 +164,70 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
             "region": list(region), "dest_cell": [dcx, dcy]}
 
 
-def _apply(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict, map_folder: str) -> dict:
-    """Write one moved house (a project record) into the loaded destination cell, in memory."""
-    if mv.get("source"):
-        return _apply_source(dhdr, dpack, dcx, dcy, mv)
-    src_x, src_y = mv["src"]
-    dst_x, dst_y = mv["to"]
-    margin, clear = mv.get("margin", 6), mv.get("clear", 3)
+@lru_cache(maxsize=600)
+def _cut(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
+    """A house of the game cut out of its cell with the squares round it: {bbox, rooms, zs, squares: {(z, x, y): (room, tiles)}}
+    in world squares; room = number in rooms, -1 outside, None: a room of another building."""
     b = placement.building_at(src_x, src_y, map_folder)
     if not b:
         raise ValueError(f"На {src_x},{src_y} немає будівлі")
     scx, scy = b["cell"]
     shdr, spack = placement._cell(scx, scy, map_folder)
     bx, by, bw, bh = b["bbox"]
+    ids = {ri: n for n, ri in enumerate(shdr.buildings[b["building"]])}
+    rooms = [(r.name, r.level, [(a + scx * C, c + scy * C, w, h) for a, c, w, h in r.rects], [(t, a + scx * C, c + scy * C) for t, a, c in r.objects])
+             for r in (shdr.rooms[ri] for ri in ids)]
+    squares, zs = {}, set()
+    for z in range(spack.min_level, spack.max_level + 1):
+        for X in range(bx - margin, bx + bw + margin):
+            for Y in range(by - margin, by + bh + margin):
+                e = _get(spack, X - scx * C, Y - scy * C, z)
+                if e:
+                    zs.add(z)
+                    if e[1]:
+                        squares[z, X, Y] = (ids.get(e[0], -1), tuple(e[1]))
+    return {"bbox": b["bbox"], "rooms": rooms, "zs": sorted(zs), "levels": (spack.min_level, spack.max_level), "squares": squares}
+
+
+def _apply(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict, map_folder: str,
+           mod_id: str | None = None) -> dict:
+    """Write one moved house (a project record) into the loaded destination cell, in memory."""
+    if (mv.get("source") or {}).get("plan"):
+        return _apply_plan(dhdr, dpack, dcx, dcy, mv, mod_id)
+    if mv.get("source"):
+        return _apply_source(dhdr, dpack, dcx, dcy, mv)
+    dst_x, dst_y = mv["to"]
+    margin, clear = mv.get("margin", 6), mv.get("clear", 3)
+    cut_ = _cut(*mv["src"], margin, map_folder)
+    bx, by, bw, bh = cut_["bbox"]
     sx, sy = dst_x - bx, dst_y - by
     rx, ry, rw, rh = bx - margin, by - margin, bw + 2 * margin, bh + 2 * margin
+    first, ox, oy = len(dhdr.rooms), sx - dcx * C, sy - dcy * C
+    for name, level, rects, objects in cut_["rooms"]:
+        dhdr.rooms.append(lotsrc.Room(name, level, [(a + ox, c + oy, w, h) for a, c, w, h in rects], [(t, a + ox, c + oy) for t, a, c in objects]))
+    dhdr.buildings.append(list(range(first, len(dhdr.rooms))))
 
-    rmap = {}
-    for ri in shdr.buildings[b["building"]]:
-        r = shdr.rooms[ri]
-        nr = lotsrc.Room(r.name, r.level,
-                         [(a + scx * C + sx - dcx * C, c + scy * C + sy - dcy * C, w, h) for (a, c, w, h) in r.rects],
-                         [(t, a + scx * C + sx - dcx * C, c + scy * C + sy - dcy * C) for (t, a, c) in r.objects])
-        rmap[ri] = len(dhdr.rooms)
-        dhdr.rooms.append(nr)
-    dhdr.buildings.append([rmap[ri] for ri in shdr.buildings[b["building"]]])
-
-    zs = [z for z in range(spack.min_level, spack.max_level + 1)
-          if any(_get(spack, X - scx * C, Y - scy * C, z) for X in range(rx, rx + rw) for Y in range(ry, ry + rh))]
-    mn, mx = min([dpack.min_level] + zs), max([dpack.max_level] + zs)
+    mn, mx = min([dpack.min_level] + cut_["zs"]), max([dpack.max_level] + cut_["zs"])
     _relevel(dpack, mn, mx)
     dhdr.min_level, dhdr.max_level = mn, mx
 
-    own = set(shdr.buildings[b["building"]])
     tiles_known = set(dhdr.tiles)
     squares = 0
-    for z in range(spack.min_level, spack.max_level + 1):
+    for z in range(cut_["levels"][0], cut_["levels"][1] + 1):
         for X in range(rx, rx + rw):
             for Y in range(ry, ry + rh):
-                e = _get(spack, X - scx * C, Y - scy * C, z)
-                lx, ly = X + sx - dcx * C, Y + sy - dcy * C
+                e = cut_["squares"].get((z, X, Y))
+                lx, ly = X + ox, Y + oy
+                if mv.get("lot") and z == 0 and not (e and e[0] >= 0 and cut_["rooms"][e[0]][0] != "emptyoutside"):
+                    # a district: the ground of the new place stays, only what belongs to the house comes along
+                    has = _get(dpack, lx, ly, 0)
+                    old = [t for t in has[1] if not t.startswith(TREES)] if has else []
+                    mine = district.made(e[1]) if e else []
+                    if mine and tileprops.is_floor(mine[0]):
+                        old = []
+                    e = (e[0] if e else -1, old + mine)
                 if e and e[1]:
-                    room = rmap.get(e[0], -1) if e[0] in own else -1
-                    _set(dpack, lx, ly, z, (room, list(e[1])))
+                    _set(dpack, lx, ly, z, (first + e[0] if e[0] >= 0 else -1, list(e[1])))
                     for t in e[1]:
                         if t not in tiles_known:
                             dhdr.tiles.append(t)
@@ -200,7 +246,7 @@ def _apply(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict
                     keep = [t for t in e[1] if not t.startswith(TREES)]
                     _set(dpack, X - dcx * C, Y - dcy * C, z, (e[0], keep) if keep or z == 0 else None)
                     cut += 1
-    return {"squares": squares, "trees_cut": cut, "rooms": len(rmap)}
+    return {"squares": squares, "trees_cut": cut, "rooms": len(cut_["rooms"])}
 
 
 def _apply_source(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict) -> dict:
@@ -263,6 +309,74 @@ def _apply_source(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, m
     return {"squares": squares, "trees_cut": cut, "rooms": len(ext["rooms"]), "tiles_left_out": dropped}
 
 
+def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict, mod_id: str) -> dict:
+    """_apply for a building drawn in the editor: the ground around its walls, under its porches without a floor stays."""
+    from . import plans, planstore
+    pl = planstore.load(mod_id, mv["source"]["file"])
+    b = plans.build(pl)
+    x0, y0, w, h = planstore.bounds(pl)
+    ox, oy = mv["to"][0] - x0 - dcx * C, mv["to"][1] - y0 - dcy * C
+    first = len(dhdr.rooms)
+    for name, level, rects, objs in b["rooms"]:
+        dhdr.rooms.append(lotsrc.Room(name, level, [(a + ox, c + oy, rw, rh) for a, c, rw, rh in rects], list(objs)))
+    dhdr.buildings.append(list(range(first, len(dhdr.rooms))))
+    lo, hi = b["levels"]
+    mn, mx = min(dpack.min_level, lo), max(dpack.max_level, hi)
+    _relevel(dpack, mn, mx)
+    dhdr.min_level, dhdr.max_level = mn, mx
+    known = set(dhdr.tiles)
+    shafts = {k[:2] for k in plans.View(pl).shafts() if k[2] == 0}
+    grass = _ground_tile(dpack, x0 + ox, y0 + oy, x0 + ox + w, y0 + oy + h)
+    squares = cut = 0
+    k = mv.get("margin", 1) + mv.get("clear", 2)
+    near = {(lx, ly) for lx in range(max(0, x0 + ox - k), min(C, x0 + ox + w + k)) for ly in range(max(0, y0 + oy - k), min(C, y0 + oy + h + k))}
+    for x, y, z in b["squares"]:  # a bunker wider than its house: nothing above it changes
+        if z < 0 and (x + ox, y + oy) not in near and 0 <= x + ox < C and 0 <= y + oy < C:
+            room, tiles = b["squares"][x, y, z]
+            squares += 1
+            _set(dpack, x + ox, y + oy, z, (first + room if room >= 0 else -1, list(tiles)))
+            for t in tiles:
+                if t not in known:
+                    dhdr.tiles.append(t)
+                    known.add(t)
+    for lx in range(max(0, x0 + ox - k), min(C, x0 + ox + w + k)):
+        for ly in range(max(0, y0 + oy - k), min(C, y0 + oy + h + k)):
+            q = (lx - ox, ly - oy)
+            for z in range(mn, mx + 1):
+                e = _get(dpack, lx, ly, z)
+                new = b["squares"].get((*q, z))
+                if not new and not (e and z >= 0):
+                    continue
+                room, tiles = (first + new[0] if new and new[0] >= 0 else -1), list(new[1]) if new else []
+                if z == 0:
+                    if q in shafts:
+                        under = []
+                    elif new and tiles and plans.tileprops.is_floor(tiles[0]) and "FloorOverlay" not in plans.tileprops.props(tiles[0]):
+                        under = []
+                    else:
+                        under = [t for t in e[1] if not t.startswith(TREES)] if e else [grass]
+                        if new:
+                            under = [t for t in under if t.startswith(NATURAL) and not t.startswith("vegetation_")] or [grass]
+                        cut += bool(e) and len(under) < len(e[1])
+                    tiles = under + tiles
+                    if not new:
+                        room = e[0] if e else -1
+                elif z > 0 and not new:
+                    if x0 <= q[0] <= x0 + w and y0 <= q[1] <= y0 + h:
+                        _set(dpack, lx, ly, z, None)
+                    elif any(t.startswith(TREES) for t in e[1]):
+                        rest = [t for t in e[1] if not t.startswith(TREES)]
+                        _set(dpack, lx, ly, z, (e[0], rest) if rest else None)
+                    continue
+                squares += bool(new)
+                _set(dpack, lx, ly, z, (room, tiles) if tiles or z == 0 else None)
+                for t in tiles:
+                    if t not in known:
+                        dhdr.tiles.append(t)
+                        known.add(t)
+    return {"squares": squares, "trees_cut": cut, "rooms": len(b["rooms"])}
+
+
 # tiles that belong to the ground, not to a house: a demolished house's yard keeps them
 NATURAL = ("blends_natural", "blends_grassoverlays", "blends_street", "floors_exterior_street", "street_",
            "vegetation_", "e_")
@@ -298,7 +412,7 @@ def _demolish(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, recs:
             raise ValueError(f"На {rec['at'][0]},{rec['at'][1]} немає будинку гри")
         gone_buildings.add(b["building"])
         gone_rooms.update(dhdr.buildings[b["building"]])
-        boxes.append((b["bbox"], rec.get("margin", 2)))
+        boxes.append((b["bbox"], rec.get("margin", 2), rec.get("near", False)))
     # squares of the buildings that stay, with one square around (their east and south walls stand there)
     keep_sq: set[tuple[int, int]] = set()
     for bi, rooms in enumerate(dhdr.buildings):
@@ -311,8 +425,8 @@ def _demolish(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, recs:
                         keep_sq.add((X, Y))
     squares = 0
     kept_next_to = 0
-    for (bx, by, bw, bh), margin in boxes:
-        x1, y1 = bx - dcx * C - margin, by - dcy * C - margin
+    for (bx, by, bw, bh), margin, near in boxes:  # near: the yard north and west of the house stays as it is
+        x1, y1 = bx - dcx * C - (0 if near else margin), by - dcy * C - (0 if near else margin)
         x2, y2 = bx - dcx * C + bw + margin, by - dcy * C + bh + margin
         ground = _ground_tile(dpack, x1, y1, x2, y2)
         for X in range(max(0, x1), min(C, x2)):
@@ -482,14 +596,14 @@ def demolish_plan(x: int, y: int, margin: int = 2, map_folder: str = "Muldraugh,
             warnings.append(f"Тут стоять сходи підвалу проєкту ({q['basement']}): вони опиняться на порожній ділянці")
     if b.get("basement"):
         warnings.append("У будинку є підвал: його теж не стане")
-    warnings.append("На карті гри (М) контур будинку лишиться: карту гри знос не змінює")
+    warnings.append("На карті гри (М) контур будинку зникне зблизька; на дрібному масштабі лишиться стара картинка гри")
     return {"status": "block" if problems else "warn", "problems": problems, "warnings": warnings,
             "building": {k: b[k] for k in ("type", "levels", "floors", "rooms", "bbox", "cell", "building")},
             "area": [bx - margin, by - margin, bw + 2 * margin, bh + 2 * margin]}
 
 
 def demolish_house(mod_id: str, x: int, y: int, margin: int = 2, map_folder: str = "Muldraugh, KY",
-                   title: str | None = None) -> dict:
+                   title: str | None = None, near: bool = False) -> dict:
     """Take the game house on x,y off the map: recorded in the project ("demolished") and its cell built
     again. Combined with copy_house this is a real move: copy first, then demolish the old one."""
     pl = demolish_plan(x, y, margin, map_folder, mod_id)
@@ -500,6 +614,8 @@ def demolish_house(mod_id: str, x: int, y: int, margin: int = 2, map_folder: str
     rec = {"at": [x, y], "margin": margin, "bbox": b["bbox"], "cell": b["cell"], "building": b["building"],
            "type": b["type"], "floors": b["floors"],
            "rooms": sum(v for k, v in b["rooms"].items() if k != "emptyoutside")}
+    if near:
+        rec["near"] = True
     p.setdefault("demolished", []).append(rec)
     p.pop("mtime", None)
     placement.save_draft(p)
@@ -529,13 +645,111 @@ def restore_house(mod_id: str, index: int, map_folder: str = "Muldraugh, KY") ->
     return {"restored": rec, **rebuild_cell(mod_id, *rec["cell"], map_folder=map_folder)}
 
 
+def drawn(p: dict) -> dict[tuple[int, int], list]:
+    """Cells with density, room names, painted ground, lines or objects of the project, and what is there."""
+    return {c: list(v) for c, v in _drawn(_drawing(p))[0].items()}
+
+
+def _drawing(p: dict) -> str:
+    return json.dumps({k: p[k] for k in ("map", "new_map", "density", "room_names", "ground", "lines", "decor", "own_tiles") if p.get(k)}, sort_keys=True)
+
+
+@lru_cache(maxsize=4)
+def _drawn(text: str) -> tuple[dict, set, set]:
+    """(cells and what is in them, those with painted ground, those with anything on their squares)"""
+    p = json.loads(text)
+    land, laid = ground.cells(roads.merged(p)), {}
+    for part in (land, roads.cells(p), decor.cells(p)):
+        for c, rs in part.items():
+            laid.setdefault(c, []).extend(rs)
+    out: dict = {}
+    for part in (newmap.cells(p), cellrules.cells(p), laid):
+        for c, rs in part.items():
+            out.setdefault(c, []).extend(rs)
+    return out, set(land), set(laid)
+
+
+def change_rules(mod_id: str, change, map_folder: str = "Muldraugh, KY") -> dict:
+    """Let `change(project)` edit the project's density, room names, ground or objects and build the cells it touched again.
+    A failure puts the project back."""
+    p = placement.open_project(mod_id)
+    p.pop("mtime", None)
+    before, was = copy.deepcopy(p), _content(p)
+    out = change(p)
+    cellrules._tidy(p)
+    ground.tidy(p)
+    roads.tidy(p)
+    decor.tidy(p)
+    if p.get("districts"):
+        district.tidy(p)
+    now = _content(p)
+    cells = sorted(c for c in set(was) | set(now) if was.get(c) != now.get(c))
+    placement.save_draft(p)
+    try:
+        built = rebuild_cells(mod_id, cells, map_folder)
+    except Exception:
+        placement.save_draft(before)
+        rebuild_cells(mod_id, cells, map_folder)
+        raise
+    return {"changed": out, "cells": [b["cell"] for b in built], "rooms_renamed": sum(b.get("rooms_renamed", 0) for b in built)}
+
+
+def _content(p: dict) -> dict:
+    """drawn() with the houses put into each cell."""
+    out = drawn(p)
+    for m in p.get("moved", []):
+        out.setdefault(tuple(m["cell"]), []).append(m)
+    return out
+
+
 def _cell_files(out, dcx: int, dcy: int) -> list:
     """Every file of one cell in the mod's map folder: binaries, .source files and the tool's side files."""
     stems = (f"{dcx}_{dcy}.", f"world_{dcx}_{dcy}.", f"chunkdata_{dcx}_{dcy}.")  # .override.png too
     return [f for f in out.iterdir() if f.is_file() and f.name.startswith(stems)]
 
 
-def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, KY", title: str | None = None) -> dict:
+def _shells(out: Path, p: dict, map_folder: str) -> None:
+    """Give the map folder the neighbour cells without which the game would not take its rooms and density, or would
+    lose rooms of its own map (lotbin.OLD). They are the game's cells without squares; those not needed go."""
+    own = {tuple(r["cell"]) for k in ("moved", "demolished") for r in p.get(k, [])}
+    own |= {tuple(c) for a in p.get("cleared", []) for c in a["cells"]} | set(drawn(p))
+    world, mine = basecell.world(p, map_folder), newmap.own_cells(p)
+    game = GAME_MAPS / map_folder
+    # a new map is the folder's to its last square: without this the zombies of its east and south edge would not count
+    edge = {(x * lotbin.CELL + i) // lotbin.OLD * 1000 + (y * lotbin.CELL + j) // lotbin.OLD for x, y in mine for i in (0, 255) for j in (0, 255)}
+    need = {c for c in lotbin.complete(own, cellrules.old_cells(p, world) | {divmod(v, 1000) for v in edge}) - own
+            if mine or basecell.in_game(world, *c)}
+    for f in out.glob("*.lotheader"):
+        c = tuple(int(v) for v in f.stem.split("_"))
+        if c not in own and c not in need and lotbin.is_shell(out, *c):
+            for g in _cell_files(out, *c):
+                g.unlink()
+    for c in need:
+        if not (out / f"{c[0]}_{c[1]}.lotheader").exists():
+            lotbin.save_shell(out, *c, lotbin.parse_header((game / f"{c[0]}_{c[1]}.lotheader").read_bytes())
+                              if basecell.in_game(world, *c) else basecell.blank_header(p["new_map"]["density"]))
+
+
+def _side_files(mod_id: str, out: Path, p: dict, map_folder: str) -> str | None:
+    """What goes with the cells: the room index fix, the in-game map, the biome maps, the game's basements."""
+    lua = write_demolish_lua(mod_id, map_folder)
+    atlas.update(out, p, map_folder)
+    newmap.write(out, p)
+    biome.update(out, p, map_folder)
+    gamebasements.update(mod_id, out, p, map_folder)
+    return lua
+
+
+def rebuild_cells(mod_id: str, cells: list, map_folder: str = "Muldraugh, KY") -> list[dict]:
+    """Several cells; what goes with all of them is written once, at the end."""
+    todo = {tuple(c) for c in cells}
+    lots = {(*m["src"], m.get("margin", 6)) for m in placement.open_project(mod_id).get("moved", []) if m.get("lot") and tuple(m["cell"]) in todo}
+    for x, y, margin in sorted(lots, key=lambda q: (q[0] // C, q[1] // C)):  # the houses of one cell of the game together: it is read once
+        _cut(x, y, margin, map_folder)
+    return [rebuild_cell(mod_id, *c, map_folder=map_folder, last=i == len(cells) - 1) for i, c in enumerate(cells)]
+
+
+def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, KY", title: str | None = None, last: bool = True) -> dict:
     """Build the mod's cell dcx,dcy again: the vanilla cell, minus the houses the project demolished there,
     minus the plants of its cleared areas, plus every house it moved into it.
     The old files are backed up first (backup.backup_dir: temp\\worlded-backups for a mod). No moves left: the cell
@@ -552,32 +766,47 @@ def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, 
         backup_files(old, stamp)
         for f in old:
             f.unlink()
-    if not moves and not gone and not areas:
+    found, painted, drawn_on = _drawn(_drawing(p))
+    rules, laid = (dcx, dcy) in found, (dcx, dcy) in drawn_on
+    land_p = roads.merged(p)
+    if not moves and not gone and not areas and not rules:
+        if not last:
+            return {"cell": [dcx, dcy], "moves": 0, "demolished": 0, "copied": True, "backup": stamp}
+        _shells(out, p, map_folder)
         if not any(out.glob("*.lotheader")):
             info = out / "map.info"
             if info.exists():
                 backup_files([info], stamp)
                 info.unlink()
-        write_demolish_lua(mod_id, map_folder)
+        _side_files(mod_id, out, p, map_folder)
         return {"cell": [dcx, dcy], "moves": 0, "demolished": 0, "copied": True, "backup": stamp}
-    lotsrc.copy_game_cells([f"{dcx}_{dcy}"], out, map_folder)
-    dhdr = lotsrc.load_header(out, dcx, dcy)
-    dpack = lotsrc.load_pack(out, dcx, dcy)
+    world = basecell.world(p, map_folder)
+    game, new = basecell.folder(world, dcx, dcy), (dcx, dcy) in newmap.own_cells(p)
+    if game is None:
+        raise ValueError(f"Клітинки карти {dcx},{dcy} немає в грі")
+    dhdr, dpack = lotbin.load(game, dcx, dcy)
     dem = _demolish(dhdr, dpack, dcx, dcy, gone, map_folder) if gone else {"squares": 0}
     cut = _clear(dpack, dcx, dcy, areas) if areas else {"removed": 0}
-    done = [_apply(dhdr, dpack, dcx, dcy, m, map_folder) for m in moves]
-    names = lotsrc.names(dcx, dcy)
-    (out / (names["header"] + ".source")).write_text(lotsrc.header_text(dhdr), encoding="utf-8")
-    (out / (names["pack"] + ".source")).write_text(lotsrc.pack_text(dpack), encoding="utf-8")
-    imp = lotsrc.import_sources(out, rebuild_navigation=True)
+    done = [_apply(dhdr, dpack, dcx, dcy, m, map_folder, mod_id) for m in moves]
+    land = ground.apply(dhdr, dpack, land_p, dcx, dcy, world) if (dcx, dcy) in painted else {"squares": 0}
+    roads.apply(dhdr, dpack, p, dcx, dcy, world)
+    things = decor.apply(dpack, p, dcx, dcy)
+    dhdr.min_level, dhdr.max_level = min(dhdr.min_level, dpack.min_level), max(dhdr.max_level, dpack.max_level)
+    named = cellrules.apply(dhdr, p, dcx, dcy, world)
+    if new or moves or gone or areas or laid:
+        imp = lotbin.save(out, dcx, dcy, dhdr, dpack, base=game)
+    else:
+        imp = lotbin.save_shell(out, dcx, dcy, dhdr)
     info = out / "map.info"
+    if last:
+        _shells(out, p, map_folder)
     if not info.exists():
         info.write_text(f"title={title or p.get('name') or mod_id}\nlots=Muldraugh, KY\n"
                         f"description=Houses moved by World Editor\nfixed2x=true\n", encoding="utf-8")
-    lua = write_demolish_lua(mod_id, map_folder)
-    return {"lua": lua,"cell": [dcx, dcy], "moves": len(moves), "demolished": len(gone), "copied": bool(imp.get("ok", False)),
+    lua = _side_files(mod_id, out, p, map_folder) if last else None
+    return {"lua": lua, "cell": [dcx, dcy], "moves": len(moves), "demolished": len(gone), "copied": bool(imp.get("ok", False)),
             "backup": stamp, "squares": sum(d["squares"] for d in done), "trees_cut": sum(d["trees_cut"] for d in done),
-            "squares_cleared": dem["squares"], "areas": len(areas), "plants_removed": cut["removed"],
+            "squares_cleared": dem["squares"], "areas": len(areas), "plants_removed": cut["removed"], "painted": land["squares"], "things": things, **named,
             "import": imp}
 
 
@@ -713,12 +942,18 @@ def copy_house(mod_id: str, src_x: int, src_y: int, dst_x: int, dst_y: int, marg
     """Move (copy) the game house on src_x,src_y so its north-west corner lands on dst_x,dst_y. The move is
     recorded in the project (worlded-project.json, "moved") and the cell is built again from all its moves.
     source {"import": slug, "key": key}: put a building of an opened mod instead (src_x, src_y are ignored)."""
+    if source and source.get("plan"):
+        margin, clear = 1, 2
     pl = plan(src_x, src_y, dst_x, dst_y, margin, clear, map_folder, mod_id, source)
     if pl["status"] == "block":
         return {**pl, "copied": False}
     p = placement.open_project(mod_id)
     b = pl["building"]
-    if source:
+    if source and source.get("plan"):
+        from . import planstore
+        src_x, src_y = dst_x, dst_y
+        source = planstore.source(planstore.record(p, source["plan"]))
+    elif source:
         from . import modimport
         c = modimport.catalog(source["import"])
         src_x, src_y = b["bbox"][0], b["bbox"][1]
@@ -730,6 +965,8 @@ def copy_house(mod_id: str, src_x: int, src_y: int, dst_x: int, dst_y: int, marg
            "rooms": sum(v for k, v in b["rooms"].items() if k != "emptyoutside")}
     if source:
         rec["source"] = source
+    if b.get("deep") and _under(b, dst_x, dst_y) != rec["bbox"]:
+        rec["deep"] = _under(b, dst_x, dst_y)
     p.setdefault("moved", []).append(rec)
     p.pop("mtime", None)
     placement.save_draft(p)
@@ -753,6 +990,8 @@ def remove_move(mod_id: str, index: int, map_folder: str = "Muldraugh, KY") -> d
     moved = p.get("moved", [])
     if not 0 <= index < len(moved):
         raise ValueError(f"У проєкті немає перенесеного будинку №{index + 1}")
+    if moved[index].get("lot"):
+        return {"removed": moved[index], **change_rules(mod_id, lambda q: district.drop(q, index), map_folder)}
     rec = moved.pop(index)
     p.pop("mtime", None)
     placement.save_draft(p)

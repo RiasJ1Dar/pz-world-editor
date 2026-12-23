@@ -28,10 +28,17 @@ class Files(unittest.TestCase):
         self.assertEqual(bad, {})
 
     def test_js_keys_exist(self):
-        js = (ROOT / "app" / "app.js").read_text(encoding="utf-8")
+        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "place.js", "models.js", "photos.js"))
         html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
         used = set(re.findall(r"\bt\('([\w.]+)'", js)) | set(re.findall(r'data-i18n(?:-\w+)?="([\w.]+)"', html))
         self.assertEqual(used - set(texts("en")), set())
+
+    def test_label_belongs_to_its_field(self):
+        """An <output> inside a <label> takes the label away from the slider after it."""
+        texts = [p.read_text(encoding="utf-8") for p in (*(ROOT / "app").glob("*.js"), *(ROOT / "app" / "i18n").glob("*.json"))]
+        for s in texts:
+            for label in re.findall(r"<label.*?</label>", s, re.S):
+                self.assertNotIn("<output", label)
 
 
 class Messages(unittest.TestCase):

@@ -45,6 +45,13 @@ def pzby_levels(path) -> int | None:
     return struct.unpack_from("<i", b, o + 8)[0]
 
 
+OWN: dict[str, dict] = {}  # bunkers drawn in the open project (plans.use): name -> definition with its .pzby
+
+
+def pzby_file(name: str, d: dict | None = None) -> Path:
+    return Path((d or OWN.get(name) or {}).get("pzby") or GAME_DIR / "media" / "binmap" / f"{name}.pzby")
+
+
 def _parse_vanilla() -> dict:
     text = VANILLA_LUA.read_text(encoding="utf-8", errors="replace")
     access_start = text.find("procedural_basement_access")
@@ -57,6 +64,7 @@ def _parse_vanilla() -> dict:
         out[kind][m.group(2)] = {"width": int(m.group(3)), "height": int(m.group(4)), "stairx": int(m.group(5)),
                                  "stairy": int(m.group(6)), "stairDir": m.group(7),
                                  "registered_by_game": m.group(1) is None}
+    out["basements"].update(OWN)
     for name, fix in STAIR_FIXES.items():
         if name in out["basements"]:
             out["basements"][name].update(fix, stair_fixed=True)
@@ -84,8 +92,8 @@ def catalog(pattern: str = "", limit: int = 400) -> dict:
             if rx and not rx.search(name):
                 continue
             tbx = EDITOR_ROOT / "pzby_tbx" / src / f"{name}.tbx"
-            items.append({"name": name, **d, "levels": pzby_levels(GAME_DIR / "media" / folder / f"{name}.pzby"),
-                          "pzby": (GAME_DIR / "media" / folder / f"{name}.pzby").exists(),
+            f = pzby_file(name, d) if kind == "basements" else GAME_DIR / "media" / folder / f"{name}.pzby"
+            items.append({"name": name, **d, "levels": pzby_levels(f), "pzby": f.exists(), "own": name in OWN,
                           "source_tbx": str(tbx) if tbx.exists() else None})
         res[kind] = items[:limit]
     res["note"] = ("registered_by_game=false: the game ships the .pzby but places it only as a lot in WorldEd; "
@@ -100,7 +108,7 @@ def _lua_table(d: dict) -> str:
 
 def write_mod(out_dir: str, mod_id: str, placements: list[dict], name: str | None = None,
               custom: dict | None = None, map_id: str = "Muldraugh, KY", overwrite: bool = False,
-              lift: bool = True) -> dict:
+              lift: bool = True, more_lifts: list[dict] | tuple = ()) -> dict:
     """Write a B42 mod that places basements.
     lift: also add the bunker lift (right-click near the stairs or inside: ride to the surface or a floor
       with rooms, taking the items lying on the floor around you) for basements with floors below -1.
@@ -115,7 +123,8 @@ def write_mod(out_dir: str, mod_id: str, placements: list[dict], name: str | Non
     if not placements:
         raise ValueError("give at least one placement")
     vanilla = _parse_vanilla()
-    custom = custom or {}
+    names = {n for p in placements for n in (p["basement"] if isinstance(p["basement"], list) else [p["basement"]])}
+    custom = {**{n: d for n, d in OWN.items() if n in names}, **(custom or {})}
     root = check_writable(Path(out_dir) / mod_id)
     v42 = root / "42"
     lua = v42 / "media" / "lua" / "shared" / mod_id / "Basements.lua"
@@ -279,19 +288,25 @@ def write_mod(out_dir: str, mod_id: str, placements: list[dict], name: str | Non
         lf.unlink(missing_ok=True)
     else:
         lifts = [l for l in (lift_data(r, custom.get(r["choices"][0]) or vanilla["basements"].get(r["choices"][0]))
-                             for r in report if len(r["choices"]) == 1) if l]
-        if lifts:
-            lf.parent.mkdir(parents=True, exist_ok=True)
-            lf.write_text(lift_lua(lifts, mod_id), encoding="utf-8", newline="\n")
+                             for r in report if len(r["choices"]) == 1) if l] + list(more_lifts)
+        if write_lifts(root, mod_id, lifts):
             files.append(str(lf))
             warnings.append(f"bunker lift: {len(lifts)} stop list(s) written; the lift works only with the Bunker Lift "
                             f"mod (id {LIFT_MOD_ID}) enabled as well")
-        elif lf.exists():
-            lf.unlink()
     return {"mod": str(root), "files": files, "placements": report, "definitions_added": sorted(defs),
             "access_added": sorted(access_defs), "warnings": warnings, "backup_stamp": stamp,
             "next": ["render_world_area around each footprint (levels [0]) to see what is above",
                      "game_preview(x, y, z=-1, mods=[mod]) to check it in a new world"]}
+
+
+def write_lifts(root: Path, mod_id: str, lifts: list[dict]) -> str | None:
+    f = root / "42" / "media" / "lua" / "shared" / mod_id / "BunkerLiftData.lua"
+    if not lifts:
+        f.unlink(missing_ok=True)
+        return None
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(lift_lua(lifts, mod_id), encoding="utf-8", newline="\n")
+    return str(f)
 
 
 def lift_data(r: dict, d: dict | None) -> dict | None:
@@ -300,7 +315,7 @@ def lift_data(r: dict, d: dict | None) -> dict | None:
     if not d:
         return None
     name = r["choices"][0]
-    h = pzby_header(d.get("pzby") or GAME_DIR / "media" / "binmap" / f"{name}.pzby")
+    h = d.get("header") or pzby_header(d.get("pzby") or GAME_DIR / "media" / "binmap" / f"{name}.pzby")
     if not h or h["levels"] < 2:
         return None
     x, y, z0 = r["x"], r["y"], r["z"]

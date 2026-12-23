@@ -29,8 +29,17 @@
 - **Перевірка в грі** (необов'язково): тимчасовий світ із модом, гравець біля сходів.
 - **Схованки, машини, зони без зомбі, старт гри**: ящик з припасами (їжа, вода, ліки, зброя, інструменти, генератор), машина з ключем і повним баком, місце без зомбі, нова гра у своєму бункері. «Облаштувати бункер» робить усе одразу.
 - **Зони гри**: намалюйте паркінг з машинами, тип зомбі (поліція, армія, ферма…) чи природну зону (ліс, місто, ферма) прямокутником або багатокутником.
+- **Точки появи**: у будинках, на поверхах і просто неба, для всіх або для певних професій.
+- **Двері, ключі, контейнери, світло, перешкоди**: замкніть двері на карті й сховайте ключ, поставте контейнер із лутом зі списків гри, кольорове світло чи бар'єр.
+- **Перевірити проєкт**: без запуску гри показує замкнені двері без ключа, місця, куди не дійти, відсутні плитки й конфлікти з іншими картами.
 - **«Встановити в гру»**: одна кнопка зберігає мод і кладе його в гру (`%USERPROFILE%\Zomboid\mods`), разом з Bunker Lift, якщо бункер глибокий. Стару копію в грі програма зберігає в резерв, а потім показує, що увімкнути в меню «Моди».
-- **92 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+- **Редактор будівель**: малюйте свій будинок, підвал чи бункер із кімнатами, меблями, сходами й дахом, у вигляді «як у грі» або на плані. Будинок і бункер під ним можна з'єднати в одну будівлю. Читає й пише BuildingEd (`.tbx`), TileZed (`.tmx`) і підвали гри (`.pzby`).
+- **Дороги, колії, паркани, парковки, земля, дерева**: малюйте їх просто на карті.
+- **Нові карти й райони**: порожня карта, природа, містечко з вулицями або **справжнє місце з OpenStreetMap**, з будинками гри вздовж вулиць.
+- **Густина зомбі, назви кімнат, свої плитки, карта в грі** (`M`).
+- **3D-моделі** гри й модів як декорації, перешкоди, контейнери, двері чи речі, і **розрахунок світла** вночі.
+- **Фото-підказки**: знімки справжнього будинку поруч, поки ви малюєте; вони лишаються на вашому комп'ютері.
+- **164 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
 | Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
@@ -96,6 +105,7 @@ Python **3.11+** (перевірено на 3.14).
 | `PZWE_TILES` — тайли | `<робоча тека>\tools\PZ_Tiles` (або `TilesDirectory` з `PZTools.ini`) |
 | `PZWE_NO_UPDATE_CHECK=1` | не питати GitHub про нову версію (типово раз на запуск питає й лише показує посилання, нічого не завантажує) |
 | `PZWE_EDITOR_ROOT` — PZ Mapping Tools | `<робоча тека>\tools\PZ_Mapping_Tools` |
+| `PZWE_MAPILLARY_TOKEN` — ключ Mapillary (необов'язково) | немає: пошук знімків вимкнено |
 | `PZWE_PLAYER_PROFILE` — профіль гравця (лише читання) | `%USERPROFILE%\Zomboid` |
 | `PZWE_STEAMCMD` — SteamCMD | `<робоча тека>\tools\steamcmd\steamcmd.exe` або `steamcmd` з PATH |
 | `PZWE_WRITE_ROOTS` — куди можна писати | `mods`, `projects`, `temp\runs`, `temp\worlded-imports` робочої теки |
@@ -125,7 +135,8 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 - **Гра, теки Steam Workshop і профіль гравця лише читаються**: запис туди заборонено навіть через переходи (junction). Єдиний виняток — кнопка «Встановити в гру»: вона пише лише в `Zomboid\mods\<id мода>` (і `Zomboid\mods\BunkerLift`), а стару копію спершу зберігає в `temp\worlded-backups\game-mods`.
 - **Писати можна тільки в робочу теку** (`mods`, `projects`, `temp`). Перед кожною зміною файл копіюється (`.worlded-mcp-backup`, для модів — `temp\worlded-backups`), а копії можна відновити (`backups_list`, `backup_restore`).
-- **Мережа** потрібна лише бібліотеці Workshop: відкриті сторінки Steam Workshop, відкритий виклик `GetPublishedFileDetails` (без ключа) і SteamCMD з анонімним входом.
+- **OpenStreetMap і Mapillary** (карта справжнього місця, пошук знімків) отримують лише назву й координати місця, і тільки після вашої згоди.
+- **Мережа** ще потрібна бібліотеці Workshop: відкриті сторінки Steam Workshop, відкритий виклик `GetPublishedFileDetails` (без ключа) і SteamCMD з анонімним входом.
 
 ### Обмеження
 
@@ -146,7 +157,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ### Ліцензія
 
-[MIT](LICENSE). Гра Project Zomboid і її файли належать The Indie Stone. PZ Mapping Tools (GPL-2.0, Unjammer), SteamCMD і Edge — окремі програми зі своїми ліцензіями. Ні в репозиторій, ні в `PzWorldEditor.exe` вони не входять: PZ Mapping Tools інсталятор завантажує з їхнього офіційного випуску на GitHub.
+[MIT](LICENSE). Карти справжніх місць зроблено з даних © OpenStreetMap contributors (ODbL). Гра Project Zomboid і її файли належать The Indie Stone. PZ Mapping Tools (GPL-2.0, Unjammer), SteamCMD і Edge — окремі програми зі своїми ліцензіями. Ні в репозиторій, ні в `PzWorldEditor.exe` вони не входять: PZ Mapping Tools інсталятор завантажує з їхнього офіційного випуску на GitHub.
 
 ---
 
@@ -178,8 +189,17 @@ Another program can embed the editor (`--embedded` with a token, the page behind
 - **In-game check** (optional): a throw-away game profile, your own profile is not touched.
 - **Stashes, cars, zombie-free zones, start point**: a crate of supplies, a car with its key and a full tank, a zone without zombies, a new game that starts in your bunker; «Облаштувати бункер» (furnish) does all at once.
 - **Game zones**: draw parking with cars, a zombie type (police, army, farm…) or a terrain zone (forest, town, farm) as a rectangle or a polygon.
+- **Spawn points**: in houses, on upper floors or outdoors, for everyone or for certain professions.
+- **Doors, keys, containers, lights, obstacles**: lock a door of the map and hide its key, put a container with loot from the game's own lists, a coloured light, a barrier.
+- **Check the project** without the game: locked doors without a key, places nobody can reach, missing tiles, conflicts with other maps.
 - **«Встановити в гру» (install into the game)**: saves the mod and copies it into `%USERPROFILE%\Zomboid\mods` (with Bunker Lift for deep bunkers), backing up an older copy, then says what to enable.
-- **92 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+- **Building editor**: draw your own house, basement or bunker with rooms, furniture, stairs and a roof, as in the game or on a plan; join a house with the bunker under it. Reads and writes BuildingEd (`.tbx`), TileZed (`.tmx`) and the game's basements (`.pzby`).
+- **Roads, tracks, fences, car parks, ground, trees** drawn on the map.
+- **New maps and districts**: empty ground, wilderness, a town with streets, or **a real place from OpenStreetMap** with houses of the game along its streets.
+- **Zombie density, room names, own tiles, the in-game map** (`M`).
+- **3D models** of the game and of mods as scenery, obstacles, containers, doors or items, and **light at night**.
+- **Reference photos** beside you while you draw; they stay on your computer.
+- **164 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
 ### Install (for players)
 

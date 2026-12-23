@@ -200,7 +200,7 @@ PZMOD.world({ x = X, y = Y, z = Z }, function(player)
     -- -debug stops the whole game in the Lua debugger on any error; a session must keep answering
     if UIManager.setShowLuaDebuggerOnError then UIManager.setShowLuaDebuggerOnError(false) end
     PZMOD.report("player", C.pos())
-    Events.OnTick.Add(poll)
+    Events.OnTickEvenPaused.Add(poll)  -- the map and the menu pause the game; a session must answer then too
 end, { waitTicks = 120, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
 """
 
@@ -228,8 +228,9 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
     found = pz.find_mods(mods)
     profile = (RUNS_DIR / f"worlded-session-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
     probe = RUNS_DIR / f"_session_{x}_{y}_{z}.lua"
-    maps = [d.name for m in mods for d in sorted((Path(m) / "42" / "media" / "maps").glob("*")) if (d / "map.info").exists()]
-    world = '"' + ";".join(maps + ["Muldraugh, KY"]) + '"' if maps else "nil"
+    from . import newmap
+    own = newmap.start_world(mods)
+    world = f'"{own}"' if own else "nil"
     probe.write_text(SESSION_LUA % {"x": x, "y": y, "z": z, "hour": hour, "world": world}, encoding="utf-8")
     ids = pz.prepare(profile, found, str(probe), lang)
     for d in _storage(profile):
@@ -251,7 +252,7 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
 
 
 def _wait_ready(s: dict, pz, ids: list[str], timeout: int) -> None:
-    profile, proc = s["profile"], s["proc"]
+    profile = s["profile"]
     deadline = time.monotonic() + timeout
     next_click, clicks = 0.0, 0
     console = profile / "console.txt"
@@ -265,7 +266,7 @@ def _wait_ready(s: dict, pz, ids: list[str], timeout: int) -> None:
         if "error\t" in text:
             s["state"] = "error: " + text.strip().splitlines()[-1]
             break
-        if proc.poll() is not None:
+        if not _alive(s):
             s["state"] = "game exited while loading (see console.txt)"
             break
         if time.monotonic() > deadline:
@@ -309,6 +310,11 @@ def _get(sid: str) -> dict | None:
     s = {"id": sid, "proc": None, "pid": d["pid"], "profile": RUNS_DIR / sid, "log": None, "seq": seq + 1000,
          "mods": d.get("mods"), "at": d.get("at"), "state": "running"}
     _sessions[sid] = s
+    pz, ids = _pz(), d.get("mods") or []
+    rf = pz.result_file(s["profile"], ids)
+    if _alive(s) and not (rf and "done\tPASS" in rf.read_text(encoding="utf-8", errors="replace")):
+        s["state"] = "starting"  # the process that launched it ended before the world was up: go on in its place
+        threading.Thread(target=_wait_ready, args=(s, pz, ids, 420), daemon=True).start()
     return s
 
 

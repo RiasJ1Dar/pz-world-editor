@@ -24,6 +24,8 @@ from pathlib import Path
 
 from . import __version__
 from . import editor_api as E
+from . import inside
+from . import plan_api
 from . import worldvec
 from .config import RUNS_DIR
 from .modimport import IMPORTS
@@ -137,7 +139,7 @@ class HttpError(Exception):
         self.code = code
 
 
-MAX_BODY = 1 << 20  # POST bodies: the page sends small JSON; anything bigger is refused
+MAX_BODY = 32 << 20  # POST bodies: the page sends small JSON; anything bigger is refused
 
 
 def goto(mod: str | None = None, x: int | None = None, y: int | None = None, **_) -> dict:
@@ -160,6 +162,25 @@ GET = {  # name -> (function, {param: type})
     "info": (_info, {}),
     "extras": (E.extras_catalog, {}),
     "zones": (E.zones_catalog, {}),
+    "room_names": (E.room_names, {}),
+    "building_rooms": (E.building_rooms, {"x": int, "y": int, "mod_id": str}),
+    "density_cells": (E.density_cells, {"cells": str, "mod_id": str}),
+    "ground": (E.ground_catalog, {"mod_id": str}), "lines": (E.lines_catalog, {}), "map_kinds": (E.map_catalog, {}), "district_kinds": (E.district_catalog, {}),
+    "floors": (E.floors_catalog, {"search": str, "offset": _i, "mod_id": str}),
+    **plan_api.ROUTES_GET, "decor": (E.decor_catalog, {"search": str, "cat": str, "offset": _i, "mod_id": str}),
+    "spawns": (E.spawns_catalog, {}),
+    "objects": (E.objects_catalog, {}),
+    "models": (E.models, {"search": str, "source": str, "offset": _i, "limit": _i}),
+    "model_info": (E.model_info, {"id": str, "mod": str}),
+    "photos": (E.photos, {"mod_id": str}),
+    "photo_where": (E.photo_where, {"mod_id": str, "x": _i, "y": _i, "lat": float, "lon": float}),
+    "model_look": (E.model_look, {"id": str, "mod": str, "rot": _i, "scale": float, "item": lambda v: v in ("1", "true")}),
+    "light": (E.light_check, {"x": _i, "y": _i, "z": _i, "size": _i, "time": str, "sky": str, "power": lambda v: v in ("1", "true"),
+                              "mod_id": str}),
+    "own_tiles": (E.own_tiles, {"mod_id": str}),
+    "mod_tiles": (E.mod_tiles, {"id": str}),
+    "doctor": (E.doctor, {"mod_id": str}),
+    "reach": (E.reach, {"x": int, "y": int, "z": int, "mod_id": str}),
     "update": (_update, {}),
     "towns": (lambda: {"towns": E.towns()}, {}),
     "buildings": (lambda: {"buildings": [{"t": b["t"], "p": b["p"]} for b in worldvec.vec().buildings]}, {}),
@@ -176,6 +197,7 @@ GET = {  # name -> (function, {param: type})
     "houses": (E.houses, {"search": str, "group": str, "sort": str, "size": str, "floors": _i,
                           "garage": lambda v: v in ("1", "true"), "limit": _i}),
     "house_places": (E.house_places, {"design_id": str}),
+    "inside": (inside.info, {"kind": str, "id": str, "slug": str}),
     "house_spots": (E.house_spots, {"x": _i, "y": _i, "name": str, "mod_id": str}),
     "house_views": (E.house_views, {"x": _i, "y": _i, "mod_id": str}),
     "kits": (lambda basement, limit=200: __import__("pzwe.kits", fromlist=["kits"]).kits(basement, limit),
@@ -189,7 +211,18 @@ POST = {
     "project_add": E.project_add, "project_move": E.project_move, "project_remove": E.project_remove,
     "project_undo": E.project_undo, "project_redo": E.project_redo,
     "build": E.project_build, "install_game": E.install_to_game, "extra_add": E.extra_add, "extra_remove": E.extra_remove,
+    "density_add": E.density_add, "density_edit": E.density_edit, "density_paint": E.density_paint,
+    "density_remove": E.density_remove, "room_rename_check": E.room_rename_check, "room_rename": E.room_rename,
+    "room_rename_remove": E.room_rename_remove,
+    **plan_api.ROUTES_POST, "layer_lock": E.layer_lock, "map_preview": E.map_preview, "map_new": E.map_new, "place_search": E.place_search, "place_file": E.place_file, "place_preview": E.place_preview, "place_new": E.place_new,
+    "map_change": E.map_change, "district_plan": E.district_plan, "district_put": E.district_put, "district_remove": E.district_remove, "ground_paint": E.ground_paint, "line_check": E.line_check, "line_add": E.line_add, "line_edit": E.line_edit,
+    "line_remove": E.line_remove, "line_template": E.line_template, "template_check": E.template_check, "decor_check": E.decor_check, "decor_add": E.decor_add, "decor_move": E.decor_move,
+    "decor_remove": E.decor_remove,
     "zone_check": E.zone_check, "zone_add": E.zone_add, "zone_edit": E.zone_edit, "zone_remove": E.zone_remove,
+    "spawn_check": E.spawn_check, "spawn_add": E.spawn_add, "spawn_edit": E.spawn_edit, "spawn_remove": E.spawn_remove,
+    "object_check": E.object_check, "object_add": E.object_add, "object_edit": E.object_edit, "object_remove": E.object_remove,
+    "own_tile_fit": E.own_tile_fit, "own_tile_add": E.own_tile_add, "own_tile_edit": E.own_tile_edit,
+    "own_tile_remove": E.own_tile_remove,
     "bunker_furnish": E.bunker_furnish, "test": E.test_start, "closeup": E.closeup, "view": E.view,
     "mods_available": E.mods_available, "mod_open": E.mod_open, "mod_buildings": E.mod_buildings,
     "mod_building_preview": E.mod_building_preview, "mod_convert": E.mod_convert,
@@ -199,6 +232,7 @@ POST = {
     "house_move_check": E.house_move_check, "house_move": E.house_move, "house_move_remove": E.house_move_remove,
     "house_demolish_check": E.house_demolish_check, "house_demolish": E.house_demolish,
     "house_demolish_remove": E.house_demolish_remove,
+    "photo_add": E.photo_add, "photo_edit": E.photo_edit, "photo_remove": E.photo_remove, "photo_search": E.photo_search, "photo_import": E.photo_import,
     "area_clear_check": E.area_clear_check, "area_clear": E.area_clear, "area_clear_remove": E.area_clear_remove,
     "check_mods": lambda dirs: __import__("pzwe.modcheck", fromlist=["check"]).check(list(dirs)),
     "mod_spawns": lambda dir: __import__("pzwe.modcheck", fromlist=["mod_spawns"]).mod_spawns(str(dir)),
@@ -267,10 +301,29 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and parts[0] == "tile" and len(parts) == 4:
                 data = E.tile(int(parts[1]), int(parts[2]), int(parts[3].split(".")[0]))
                 return self._send(200, data or _EMPTY_PNG, "image/png", cache=True)
+            if method == "GET" and parts[0] == "place_tile" and len(parts) == 4:  # a picture of OpenStreetMap, only after a yes
+                return self._send(200, E.place_tile(int(parts[1]), int(parts[2]), int(parts[3].split(".")[0]), q.get("agree") == "1"), "image/png", cache=True)
+            if method == "GET" and parts[0] == "sprite":  # one game tile as a picture
+                from .tileprops import EXTRA  # own tiles may change under the same name
+                return self._send(200, E.sprite(q["name"], bool(q.get("whole"))) or _EMPTY_PNG, "image/png",
+                                  cache=q["name"].rpartition("_")[0] not in EXTRA)
+            if method == "GET" and parts[0] in ("model_mesh", "model_texture", "model_thumb"):  # pzwe/models.py
+                from . import models
+                if parts[0] == "model_thumb":
+                    f = models.thumbs([q["id"]], q.get("mod")).get(q["id"])
+                    return self._file(Path(f), cache=True) if f else self._send(200, _EMPTY_PNG, "image/png")
+                kind = "application/octet-stream" if parts[0] == "model_mesh" else "image/png"
+                return self._send(200, (models.mesh if parts[0] == "model_mesh" else models.texture)(q["id"], q.get("mod")), kind, cache=True)
+            if method == "GET" and parts[0] == "model_look":
+                return self._file(Path(E.model_look(q["id"], q.get("mod", ""), int(q.get("rot", 0)), float(q.get("scale", 1)), q.get("item") == "1")["file"]), cache=True)
+            if method == "GET" and parts[0] == "photo":  # pzwe/photos.py
+                return self._file(E.photo(q["mod_id"], q["id"]))
+            if method == "GET" and parts[0] == "inside_picture":  # pzwe/inside.py
+                return self._file(inside.picture(q["kind"], q["id"], int(q.get("z", 0)), q.get("walls", "low"), q.get("slug", "")), cache=q["kind"] == "house")
             if method == "GET" and parts[0] == "house_preview":
                 return self._file(Path(E.house_preview(q["id"])), cache=True)
             if method == "GET" and parts[0] == "preview":
-                return self._file(Path(E.catalog_preview(q["name"], int(q.get("level", 0)))), cache=True)
+                return self._file(Path(E.catalog_preview(q["name"], int(q.get("level", 0)))), cache=not q["name"].startswith("we_"))
             if method == "GET" and parts[0] == "file":
                 f = Path(q["path"]).resolve()
                 if not any(r.resolve() in f.parents for r in (RUNS_DIR, IMPORTS)) or f.suffix.lower() not in (".png", ".jpg"):
@@ -285,12 +338,12 @@ class Handler(BaseHTTPRequestHandler):
                     n = int(self.headers.get("Content-Length") or 0)
                     if n > MAX_BODY:
                         # read it away first (Windows resets a socket closed with unread data, and the client would
-                        # see a broken connection instead of this answer); past 16 MB just drop the connection
+                        # see a broken connection instead of this answer); past 512 MB just drop the connection
                         left = n if n <= 16 * MAX_BODY else 0
                         while left > 0:
                             left -= len(self.rfile.read(min(left, 1 << 16)) or b"x" * left)
                         self.close_connection = True
-                        raise HttpError(413, "Запит завеликий (понад 1 МБ)")
+                        raise HttpError(413, "Запит завеликий (понад 32 МБ)")
                     try:
                         body = json.loads(self.rfile.read(n) or b"{}")
                     except ValueError as e:  # not JSON, or not UTF-8

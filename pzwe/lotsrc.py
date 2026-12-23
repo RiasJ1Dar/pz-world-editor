@@ -17,9 +17,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import editor_cli
 from .backup import backup_files, new_stamp, write_text_with_backup
-from .config import GAME_DIR, GAME_MAPS, check_readable, check_writable
+from .config import GAME_MAPS, check_readable, check_writable
 
 CHUNK = 8
 CHUNKS_PER_SIDE = 32
@@ -135,6 +134,17 @@ def parse_header(text: str) -> Header:
     return Header(version, mn, mx, tiles, rooms, buildings, density)
 
 
+def density_text(values) -> str:
+    """The 1024 numbers of zombie density as the text sources keep them: a row per chunk column (x), y inside."""
+    rows = ["".join(f"{v:4d}" for v in values[i:i + CHUNKS_PER_SIDE]) + " " for i in range(0, 1024, CHUNKS_PER_SIDE)]
+    return "zombieDensity = 1024\n{\n" + "\n".join(rows) + "\n}\n"
+
+
+def density_values(text: str) -> list[int]:
+    """The numbers of density_text; index = chunk x * 32 + chunk y."""
+    return [int(v) for v in text[text.index("{") + 1:text.rindex("}")].split()]
+
+
 def header_text(h: Header) -> str:
     out = [f"lotheader\nversion = {h.version}\nchunkWidth = {CHUNK}\nchunkHeight = {CHUNK}"
            f"\nminLevel = {h.min_level}\nmaxLevel = {h.max_level}\ntiles = {len(h.tiles)}\n{{\n"]
@@ -224,48 +234,64 @@ def _src(directory, x, y, kind) -> Path:
     return Path(directory) / (names(x, y)[kind] + ".source")
 
 
-def ensure_sources(directory, x: int, y: int) -> None:
-    hs = _src(directory, x, y, "header")
-    if hs.exists():
-        return
-    d = Path(directory)
-    if not (d / names(x, y)["header"]).exists():
-        raise FileNotFoundError(f"cell {x},{y} has no lotheader in {d}")
-    check_writable(d / "x")  # export writes into the folder
-    r = editor_cli.lot_sources(d, "export")
-    if not r["ok"] or not hs.exists():
-        raise RuntimeError(f"export of lot sources failed: {r}")
+def _edited(directory, x: int, y: int, kind: str) -> bool:
+    """The text of the file is newer than the file itself: a lots_* tool changed it and lots_import has not run yet."""
+    s, b = _src(directory, x, y, kind), Path(directory) / names(x, y)[kind]
+    return s.exists() and (not b.exists() or s.stat().st_mtime_ns > b.stat().st_mtime_ns)
+
+
+def _binary_header(directory, x: int, y: int) -> Header:
+    from . import lotbin
+    f = Path(directory) / names(x, y)["header"]
+    if not f.exists():
+        raise FileNotFoundError(f"cell {x},{y} has no lotheader in {directory}")
+    return lotbin.parse_header(f.read_bytes())
 
 
 def load_header(directory, x, y) -> Header:
-    ensure_sources(directory, x, y)
-    return parse_header(_src(directory, x, y, "header").read_text(encoding="utf-8"))
+    if _edited(directory, x, y, "header"):
+        return parse_header(_src(directory, x, y, "header").read_text(encoding="utf-8"))
+    return _binary_header(directory, x, y)
 
 
 def load_pack(directory, x, y) -> Pack:
-    ensure_sources(directory, x, y)
-    return parse_pack(_src(directory, x, y, "pack").read_text(encoding="utf-8"))
+    from . import lotbin
+    if _edited(directory, x, y, "pack"):
+        return parse_pack(_src(directory, x, y, "pack").read_text(encoding="utf-8"))
+    return lotbin.load_pack(directory, x, y, _binary_header(directory, x, y))
 
 
 def export_sources(directory) -> dict:
+    """Write the text of every cell of a folder next to its files."""
     d = check_writable(directory)
     existing = list(d.glob("*.source"))
     info = backup_files(existing) if existing else None
-    r = editor_cli.lot_sources(d, "export")
-    r["cells"] = [f"{x}_{y}" for x, y in cells_in(d)]
-    r["previous_sources_backup"] = info
-    return r
+    for x, y in cells_in(d):
+        h, p = load_header(d, x, y), load_pack(d, x, y)
+        _src(d, x, y, "header").write_text(header_text(h), encoding="utf-8")
+        _src(d, x, y, "pack").write_text(pack_text(p), encoding="utf-8")
+    return {"ok": True, "cells": [f"{x}_{y}" for x, y in cells_in(d)], "previous_sources_backup": info}
 
 
 def import_sources(directory, rebuild_navigation: bool = False, tiledefs: list[str] | None = None) -> dict:
+    """Build the cells again from their text. tiledefs: .tiles files of a mod whose tiles the cells use."""
+    from . import lotbin, tileprops
     d = check_writable(directory)
-    binaries = [f for x, y in cells_in(d) for f in (d / n for n in names(x, y).values()) if f.exists()]
-    info = backup_files(binaries)
-    if rebuild_navigation and not tiledefs:
-        tiledefs = [str(GAME_DIR / "media" / "tile_definitions")]  # the game's own tile properties
-    r = editor_cli.lot_sources(d, "rebuild" if rebuild_navigation else "import", tiledefs=tiledefs)
-    r["binaries_backup"] = info["stamp"]
-    return r
+    for f in tiledefs or []:
+        if Path(f).is_file():
+            tileprops.register_file(Path(f))
+    cells = sorted({tuple(int(v) for v in f.name.split(".")[0].split("_")) for f in d.glob("*.lotheader.source")}
+                   | {tuple(int(v) for v in f.name.split(".")[0].split("_")[1:]) for f in d.glob("world_*.lotpack.source")})
+    info = backup_files([f for x, y in cells for f in (d / n for n in names(x, y).values()) if f.exists()])
+    done = []
+    for x, y in cells:
+        h, p, nav = load_header(d, x, y), load_pack(d, x, y), d / names(x, y)["chunkdata"]
+        same = nav.read_bytes() if nav.exists() and not rebuild_navigation else None
+        lotbin.save(d, x, y, h, p, base=d if nav.exists() else None)
+        if same is not None:
+            nav.write_bytes(same)
+        done.append(f"{x}_{y}")
+    return {"ok": True, "cells": done, "binaries_backup": info["stamp"]}
 
 
 def _room_bbox(room: Room):
@@ -297,12 +323,10 @@ def describe_cell(directory, x: int, y: int, rooms_limit: int = 400) -> dict:
 
 
 def find_rooms(directory, pattern: str, limit: int = 200) -> list[dict]:
-    """Rooms whose name matches a glob (e.g. 'gasstore', '*kitchen*') in every cell with sources."""
+    """Rooms whose name matches a glob (e.g. 'gasstore', '*kitchen*') in every cell of the folder."""
     d = check_readable(directory)
     out = []
     for x, y in cells_in(d):
-        if not _src(d, x, y, "header").exists():
-            continue
         h = load_header(d, x, y)
         owner = {r: bi for bi, b in enumerate(h.buildings) for r in b}
         for i, r in enumerate(h.rooms):
@@ -332,7 +356,7 @@ def get_square(directory, cx: int, cy: int, x: int, y: int, z: int = 0) -> dict:
            "room": None, "tiles": []}
     if entry:
         out["tiles"] = entry[1]
-        out["pack_room_id"] = entry[0]  # B42 files store -1 here; rooms come from header rects
+        out["pack_room_id"] = entry[0]
     h = load_header(d, cx, cy)
     owner = {r: bi for bi, b in enumerate(h.buildings) for r in b}
     for i, r in enumerate(h.rooms):

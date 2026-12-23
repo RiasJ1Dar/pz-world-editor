@@ -136,9 +136,21 @@ def _rect(b: dict) -> list:
     return [b["x"], b["y"], b["w"], b["h"]]
 
 
+def pair(a: dict, b: dict) -> list[dict]:
+    """Conflicts between two mods (footprints)."""
+    return _conflicts([a, b])
+
+
 def check(dirs: list[str]) -> dict:
     """Conflicts between the mods (in the server's Mods= order). {mods: [...], conflicts: [{kind, mods, at, text}]}"""
     mods = [footprint(d) for d in dirs]
+    return {"mods": [{"id": m["id"], "name": m["name"], "dir": m["dir"], "source": m["source"],
+                      "basements": len(m["basements"]), "edits": len(m["edits"]),
+                      "cells": [list(c) for c in sorted(m["cells"])]} for m in mods],
+            "conflicts": _conflicts(mods)}
+
+
+def _conflicts(mods: list[dict]) -> list[dict]:
     conflicts = []
 
     seen = set()
@@ -175,10 +187,7 @@ def check(dirs: list[str]) -> dict:
                         add("foreign_cell", x, y, [bb["x"], bb["y"]],
                             f"Підвал мода {x['id']} на {bb['x']},{bb['y']} стоїть у клітинці, яку замінює мод "
                             f"{y['id']}: гра його не поставить, якщо карта цього мода є в Map=")
-    return {"mods": [{"id": m["id"], "name": m["name"], "dir": m["dir"], "source": m["source"],
-                      "basements": len(m["basements"]), "edits": len(m["edits"]),
-                      "cells": [list(c) for c in sorted(m["cells"])]} for m in mods],
-            "conflicts": conflicts}
+    return conflicts
 
 
 def mod_spawns(dir: str) -> dict:  # noqa: A002

@@ -24,7 +24,6 @@ from .tmx import FLIP_MASK, Tmx
 
 DW, DH, LH = 128, 64, 192  # diamond width/height and level height at 2x
 OUT_DIR = RUNS_DIR / "worlded-renders"
-LOT_CACHE = RUNS_DIR / "_worlded-lot-cache"
 MAX_SQUARES = 160 * 160
 MAX_PIXELS_W = 2400
 _TILE_RE = re.compile(r"^(.+)_(\d+)$")
@@ -74,6 +73,13 @@ class Tiles:
             img = self.frame(TREE_STAND_INS[name], scale)
             self._frames[key] = img
             return img
+        leaf = leaves(name) if scale > 0 else None
+        if leaf:  # the game draws the crown over the trunk by the season
+            trunk, crown = self.frame(name, -scale), self.frame(leaf, scale)
+            img = Image.alpha_composite(trunk, crown) if trunk and crown and trunk.size == crown.size else trunk
+            self._frames[key] = img
+            return img
+        scale = abs(scale)
         m = _TILE_RE.match(name)
         img = None
         if m:
@@ -93,9 +99,21 @@ class Tiles:
         return img
 
 
+_LEAFY = re.compile(r"e_(?!americanholly|canadianhemlock|virginiapine|debug|new|roof|ext|stump)[a-z]+(JUMBO)?_1_(\d+)")
+
+
+def leaves(tile: str) -> str | None:
+    """The summer crown of a bare trunk (e_redmaple_1_3 -> e_redmaple_1_15); other trees are drawn whole."""
+    m = _LEAFY.fullmatch(tile)
+    n = int(m[2]) if m else 99
+    if n > (1 if m and m[1] else 3):
+        return None
+    return f"{tile.rpartition('_')[0]}_{n + (6 if m[1] else 12)}"
+
+
 # Tree markers in the lots (vegetation_trees_01_8..11): the game picks the kind of tree; a picture shows one.
-TREE_STAND_INS = {"vegetation_trees_01_8": "e_americanlindenJUMBO_1_2", "vegetation_trees_01_9": "e_redmapleJUMBO_1_2",
-                  "vegetation_trees_01_10": "e_americanhollyJUMBO_1_2", "vegetation_trees_01_11": "e_canadianhemlockJUMBO_1_2"}
+TREE_STAND_INS = {"vegetation_trees_01_8": "e_americanlindenJUMBO_1_1", "vegetation_trees_01_9": "e_redmapleJUMBO_1_1",
+                  "vegetation_trees_01_10": "e_americanhollyJUMBO_1_1", "vegetation_trees_01_11": "e_canadianhemlockJUMBO_1_1"}
 
 
 @lru_cache(maxsize=1)
@@ -120,12 +138,31 @@ def _out_path(name: str, out: str | None) -> Path:
 
 # ------------------------------------------------------------------ isometric core
 
+@lru_cache(maxsize=600)
+def _low_mask(w: int, h: int, s: float, up: int = 34) -> Image.Image:
+    m = Image.new("L", (w, h), 0)
+    top = lambda x: h - DH * s / 2 - abs(x - w / 2) * -0.5 - DH * s / 2 - up * s  # noqa: E731
+    ImageDraw.Draw(m).polygon([(0, top(0)), (w / 2, top(w / 2)), (w, top(w)), (w, h), (0, h)], fill=255)
+    return m
+
+
+def _low_wall(fr: Image.Image, name: str, s: float) -> Image.Image:
+    """The lowest part of a wall that stands on the north and west edges of its square."""
+    out = Image.new("RGBA", fr.size, (0, 0, 0, 0))
+    out.paste(fr, (0, 0), _low_mask(*fr.size, s))
+    return out
+
+
 def render_squares(squares: dict[tuple[int, int, int], list[str]], x0: int, y0: int, w: int, h: int,
                    scale: float | None = None, outlines: list[dict] | None = None,
-                   title: str | None = None) -> tuple[Image.Image, dict]:
-    """squares: (x, y, z) -> tiles bottom to top, x/y in the same space as x0,y0.
+                   title: str | None = None, low: frozenset | set = frozenset(),
+                   things: dict | None = None) -> tuple[Image.Image, dict]:
+    """things: {(x, y, z): [look]} 3D models drawn over the tiles of their square (objects.py). low: tiles drawn as low walls, only their lowest part. squares: (x, y, z) -> tiles bottom to top, x/y in the same space as x0,y0.
     outlines: [{x, y, w, h, z, label, color}] rectangles drawn as diamonds (rooms, markers)."""
     tiles = _tiles()
+    if things:
+        squares = {**{k: [] for k in things}, **squares}
+    from .tileprops import is_floor
     levels = sorted({k[2] for k in squares}) or [0]
     zmin, zmax = levels[0], levels[-1]
     if scale is None:
@@ -145,10 +182,14 @@ def render_squares(squares: dict[tuple[int, int, int], list[str]], x0: int, y0: 
 
     for z in levels:
         keys = sorted((k for k in squares if k[2] == z), key=lambda k: (k[0] + k[1], k[0]))
-        for (x, y, _z) in keys:
+        for (x, y, _z), floor in [(k, f) for f in ((True, False) if things else (None,)) for k in keys]:
             cx, ty = to_screen(x - x0, y - y0, z)
             for name in squares[(x, y, z)]:
+                if floor is not None and is_floor(name) != floor:
+                    continue  # like in the game: all floors first, so that a big model is not covered by the next squares
                 fr = tiles.frame(name, s)
+                if fr is not None and name in low:
+                    fr = _low_wall(fr, name, s)
                 if fr is None:
                     missing[name] = missing.get(name, 0) + 1
                     continue
@@ -159,6 +200,8 @@ def render_squares(squares: dict[tuple[int, int, int], list[str]], x0: int, y0: 
                 canvas.alpha_composite(fr, (max(0, left), max(0, top)),
                                        (max(0, -left), max(0, -top)))
                 drawn += 1
+            for look in things.get((x, y, z), ()) if floor is False else ():
+                _draw_model(canvas, look, cx, ty + DH / 2 * s, s)
     draw = ImageDraw.Draw(canvas)
     font = _font(max(11, int(26 * s * 2)))
     for o in outlines or []:
@@ -177,6 +220,39 @@ def render_squares(squares: dict[tuple[int, int, int], list[str]], x0: int, y0: 
     info = {"size": [W, H], "scale": round(s, 4), "levels": levels, "tiles_drawn": drawn,
             "missing_tiles": dict(sorted(missing.items(), key=lambda kv: -kv[1])[:30])}
     return canvas, info
+
+
+def _draw_model(canvas: Image.Image, look: dict, cx: float, cy: float, s: float) -> None:
+    """A 3D model on the square whose middle is at cx, cy."""
+    from . import models
+    try:
+        r = models.picture(look["model"], look.get("mod"), (0, look["rot"], 0), look["scale"], bool(look.get("item")), look["dz"])
+    except ValueError:  # its mod is gone
+        return
+    a, b = models.shift(look["dx"], look["dy"], look["dz"])
+    im = Image.open(r["file"]).convert("RGBA")
+    im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.LANCZOS)
+    left, top = round(cx + (a * models.PX - r["ax"]) * s), round(cy + (b * models.PX - r["ay"]) * s)
+    if left < canvas.width and top < canvas.height and left + im.width > 0 and top + im.height > 0:
+        canvas.alpha_composite(im, (max(0, left), max(0, top)), (max(0, -left), max(0, -top)))
+
+
+def project_things(squares: dict, x: int, y: int, w: int, h: int, levels: list[int] | None, mod_id: str) -> dict:
+    """Adds what the project puts on the map to its squares: tiles there, 3D models as {(x, y, z): [look]}."""
+    from . import objects, placement
+    f = placement.MODS_DIR / mod_id / placement.PROJECT_FILE
+    if not f.is_file():
+        return {}
+    out: dict = {}
+    for o in json.loads(f.read_text(encoding="utf-8")).get("objects", []):
+        k = (o["x"], o["y"], o["z"])
+        if not (x <= k[0] < x + w and y <= k[1] < y + h) or levels is not None and k[2] not in levels:
+            continue
+        if "look" in o:
+            out.setdefault(k, []).append({**(objects.opened(o) if o.get("open") else o["look"]), "item": o.get("use") == "item"})
+        elif o.get("tile"):
+            squares[k] = [*squares.get(k, ()), objects._row(o)["tile"]]
+    return out
 
 
 def _check_region(w: int, h: int):
@@ -199,34 +275,17 @@ def _cell_data(directory: Path, cx: int, cy: int):
 
 
 def _ensure_cell(directory: Path | None, map_folder: str, cx: int, cy: int) -> Path | None:
-    """The folder holding the cell; for the game's cells a read-only copy in the cache."""
+    """The folder holding the cell; for the game's cells the game's own (only read)."""
     if directory is not None:
         return directory if (directory / f"{cx}_{cy}.lotheader").exists() else None
-    cache = LOT_CACHE / map_folder.replace(",", "").replace(" ", "_")
-    if not (cache / f"{cx}_{cy}.lotheader").exists():
-        from .config import GAME_MAPS
-        if not (GAME_MAPS / map_folder / f"{cx}_{cy}.lotheader").exists():
-            return None
-        lotsrc.copy_game_cells([f"{cx}_{cy}"], cache, map_folder)
-    if not (cache / f"{cx}_{cy}.lotheader.source").exists():
-        # export only this cell: move it into a scratch folder so the editor exports just one
-        scratch = cache / f"_x_{cx}_{cy}"
-        scratch.mkdir(exist_ok=True)
-        for n in lotsrc.names(cx, cy).values():
-            (cache / n).replace(scratch / n)
-        try:
-            lotsrc.ensure_sources(scratch, cx, cy)
-        finally:
-            for f in scratch.iterdir():
-                f.replace(cache / f.name)
-            scratch.rmdir()
-    return cache
+    from . import basecell
+    return basecell.folder(map_folder, cx, cy)
 
 
 def lot_squares(wx: int, wy: int, w: int, h: int, levels: list[int] | None = None,
                 directory: str | None = None, map_folder: str = "Muldraugh, KY",
-                rooms: bool = True):
-    """Squares (world coords) and room outlines of a world area from compiled lots."""
+                rooms: bool = True, mod_id: str | None = None):
+    """Squares (world coords) and room outlines of a world area from compiled lots; mod_id: with a project's cells."""
     _check_region(w, h)
     d = Path(directory) if directory else None
     squares: dict[tuple[int, int, int], list[str]] = {}
@@ -235,11 +294,16 @@ def lot_squares(wx: int, wy: int, w: int, h: int, levels: list[int] | None = Non
     C = lotsrc.CELL
     for cx in range(wx // C, (wx + w - 1) // C + 1):
         for cy in range(wy // C, (wy + h - 1) // C + 1):
-            folder = _ensure_cell(d, map_folder, cx, cy)
-            if folder is None:
+            if mod_id:
+                from .placement import _cell
+                data = _cell(cx, cy, map_folder, mod_id)
+            else:
+                folder = _ensure_cell(d, map_folder, cx, cy)
+                data = _cell_data(folder, cx, cy) if folder else None
+            if data is None:
                 continue
             cells_used.append([cx, cy])
-            hdr, pack = _cell_data(folder, cx, cy)
+            hdr, pack = data
             lv = [z for z in range(pack.min_level, pack.max_level + 1) if levels is None or z in levels]
             x_lo, x_hi = max(wx, cx * C), min(wx + w, (cx + 1) * C)
             y_lo, y_hi = max(wy, cy * C), min(wy + h, (cy + 1) * C)
@@ -266,13 +330,15 @@ def lot_squares(wx: int, wy: int, w: int, h: int, levels: list[int] | None = Non
 def render_world_area(x: int, y: int, width: int = 64, height: int = 64, levels: list[int] | None = None,
                       directory: str | None = None, map_folder: str = "Muldraugh, KY",
                       rooms: bool = True, scale: float | None = None, out: str | None = None,
-                      marks: list[dict] | None = None, title: str | None = None) -> dict:
+                      marks: list[dict] | None = None, title: str | None = None, mod_id: str | None = None) -> dict:
     """marks: extra rectangles [{x, y, w, h, z, label, color}] in world coords, e.g. a planned basement
     footprint (w=h=1 for a single square)."""
-    squares, outlines, cells = lot_squares(x, y, width, height, levels, directory, map_folder, rooms)
-    title = title or f"{directory or map_folder}  x {x}..{x + width - 1}  y {y}..{y + height - 1}"
+    squares, outlines, cells = lot_squares(x, y, width, height, levels, directory, map_folder, rooms, mod_id)
+    things = project_things(squares, x, y, width, height, levels, mod_id) if mod_id else None
+    if title is None:  # "" draws none
+        title = f"{directory or map_folder}  x {x}..{x + width - 1}  y {y}..{y + height - 1}"
     shown = (outlines if rooms else []) + [{"color": "#ff4040", **m} for m in (marks or [])]
-    img, info = render_squares(squares, x, y, width, height, scale, shown, title)
+    img, info = render_squares(squares, x, y, width, height, scale, shown, title, things=things)
     p = _out_path(f"area_{x}_{y}_{width}x{height}.png", out)
     img.convert("RGB").save(p)
     info.update({"file": str(p), "cells": cells, "squares": len(squares),
@@ -334,7 +400,7 @@ def tbx_squares(path: str) -> tuple[dict[tuple[int, int, int], list[str]], int, 
 
 
 def render_building_iso(path: str, level: int | None = None, scale: float | None = None,
-                        out: str | None = None) -> dict:
+                        out: str | None = None, label: bool = True) -> dict:
     """Isometric picture of a BuildingEd .tbx (furniture, walls, floors), like the game shows it.
     level: one floor only (a cut-away view, best for basements); None draws all floors stacked."""
     squares, w, h, n = tbx_squares(path)
@@ -348,7 +414,8 @@ def render_building_iso(path: str, level: int | None = None, scale: float | None
     box = ImageChops.difference(img, bg).convert("RGB").getbbox()
     if box:
         img = img.crop((max(0, box[0] - 20), max(0, box[1] - 40), min(img.width, box[2] + 20), min(img.height, box[3] + 20)))
-    ImageDraw.Draw(img).text((8, 6), title, fill="white", font=_font(16), stroke_width=2, stroke_fill="black")
+    if label:
+        ImageDraw.Draw(img).text((8, 6), title, fill="white", font=_font(16), stroke_width=2, stroke_fill="black")
     info["size"] = list(img.size)
     p = _out_path(f"{name}_iso{'' if level is None else '_L' + str(level)}.png", out)
     img.convert("RGB").save(p)

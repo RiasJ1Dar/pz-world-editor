@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import worldmap
 from .config import GAME_DIR, RUNS_DIR
+from .room_words import word
 
 CACHE_DIR = RUNS_DIR / "_worlded-cache"
 PREVIEWS = CACHE_DIR / "house_previews"
@@ -139,7 +140,7 @@ def scan(map_folder: str = "Muldraugh, KY") -> dict:
     d = _map_dir(map_folder)
     files = sorted(d.glob("*.lotheader"))
     stamp = int(max(f.stat().st_mtime for f in files))
-    cache = CACHE_DIR / f"houses_{map_folder.replace(',', '').replace(' ', '_')}_{stamp}_v4.json"
+    cache = CACHE_DIR / f"houses_{map_folder.replace(',', '').replace(' ', '_')}_{stamp}_v5.json"
     if cache.exists():
         return json.loads(cache.read_text(encoding="utf-8"))
     designs: dict[str, dict] = {}
@@ -255,7 +256,7 @@ def _info(d: dict) -> list[str]:
         if n in ("hall", "closet"):
             continue
         uk = ROOMS_UK.get(n)
-        parts.append((uk[0] if v == 1 else _plural(v, *uk)) if uk else (n if v == 1 else f"{v} × {n}"))
+        parts.append((uk[0] if v == 1 else _plural(v, *uk)) if uk else (word(n) if v == 1 else f"{v} × {word(n)}"))
     lines.append(_plural(total, "кімната", "кімнати", "кімнат") + (": " + ", ".join(parts[:10]) if parts else "")
                  + (f" та ще {len(parts) - 10}" if len(parts) > 10 else ""))
     if _cars(d["garage"]):
@@ -315,14 +316,16 @@ def preview(design_id: str) -> Path:
     from . import render
     d = design(design_id)
     PREVIEWS.mkdir(parents=True, exist_ok=True)
-    out = PREVIEWS / f"{design_id}_{d['places'][0][0]}_{d['places'][0][1]}.png"
+    old = PREVIEWS / f"{design_id}_{d['places'][0][0]}_{d['places'][0][1]}.png"  # up to 0.5.4: with the place written on it
+    out = old.with_stem(old.stem + "_p")
     if not out.exists():
         x, y = d["places"][0]
         m = 3
         with _lock:
             render.render_world_area(x - m, y - m, min(140, d["w"] + 2 * m), min(140, d["h"] + 2 * m),
                                      levels=list(range(0, min(d["floors"], 4))), rooms=False, scale=0.35,
-                                     out=str(out))
+                                     out=str(out), title="")
+        old.unlink(missing_ok=True)
     return out
 
 

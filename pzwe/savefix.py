@@ -105,7 +105,7 @@ def plan(p: dict) -> dict:
     edits = []
     for m in p.get("moved", []):
         x, y, w, h = m["bbox"]
-        edits.append({"kind": "moved", "rect": [m["to"][0] + (x - m["src"][0]), m["to"][1] + (y - m["src"][1]), w, h]})
+        edits.append({"kind": "moved", "rect": list(m.get("deep") or [m["to"][0] + (x - m["src"][0]), m["to"][1] + (y - m["src"][1]), w, h])})
         if m.get("clear"):
             edits.append({"kind": "moved_from", "rect": [x, y, w, h]})
     for d in p.get("demolished", []):

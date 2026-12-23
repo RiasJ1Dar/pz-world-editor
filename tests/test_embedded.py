@@ -106,8 +106,8 @@ class Embedded(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertTrue(j["error"].startswith("The request body is not JSON"), j)
         self.assertEqual(self._raw("/api/goto", b"[1, 2]")[0], 400)
-        code, j = self._raw("/api/goto", b'{"x": "' + b"a" * (1 << 20) + b'"}')
-        self.assertEqual((code, j.get("error")), (413, "The request is too big (over 1 MB)"))
+        code, j = self._raw("/api/goto", b'{"x": "' + b"a" * (32 << 20) + b'"}')
+        self.assertEqual((code, j.get("error")), (413, "The request is too big (over 32 MB)"))
 
     def test_check_mods(self):
         code, j = self._raw("/api/check_mods", json.dumps({"dirs": []}).encode())

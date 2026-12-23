@@ -14,8 +14,8 @@ import re
 import threading
 from pathlib import Path
 
-from . import basements, lotsrc, render
-from .config import EDITOR_ROOT, GAME_DIR, GAME_MAPS, RUNS_DIR, ZOMBOID_ROOT, check_writable
+from . import basecell, basements, lotsrc, render
+from .config import EDITOR_ROOT, GAME_DIR, RUNS_DIR, ZOMBOID_ROOT, check_writable
 from .worldmap import building_type
 
 MODS_DIR = ZOMBOID_ROOT / "mods"
@@ -120,6 +120,9 @@ def _mark_in_map(items: list[dict]) -> None:
                                                (f" and {len(hits) - 3} more" if len(hits) > 3 else "")]
 
 
+OWN_GROUP = "Мої підвали й бункери"
+
+
 def catalog() -> dict:
     c = basements.catalog()
     T = _titles()
@@ -127,15 +130,15 @@ def catalog() -> dict:
     for b in c["basements"]:
         if not b["pzby"]:
             continue
-        t = T.get(b["name"]) or {"title": nice_name(b["name"]), "group": _group(b["name"]), "info": [], "kind": ""}
+        t = {"title": b["title"], "title_en": b["title"], "group": OWN_GROUP, "group_en": "My basements"} if b["own"] else T.get(b["name"]) or {"title": nice_name(b["name"]), "group": _group(b["name"]), "info": [], "kind": ""}
         items.append({"name": b["name"], "title": t["title"], "kind": t.get("kind", ""), "group": t["group"],
                       "info": t.get("info", []), "title_en": t.get("title_en", b["name"]),
                       "kind_en": t.get("kind_en", ""), "group_en": t.get("group_en", ""),
                       "info_en": t.get("info_en", []), "width": b["width"], "height": b["height"],
                       "stairx": b["stairx"], "stairy": b["stairy"], "stairDir": b["stairDir"], "levels": b["levels"],
-                      "registered_by_game": b["registered_by_game"], "preview": bool(b["source_tbx"])})
+                      "registered_by_game": b["registered_by_game"], "preview": bool(b["source_tbx"]) or b["own"], **({"own": b["plan"], "mod": b["mod"]} if b["own"] else {})})
     _mark_in_map(items)
-    order = {"Бункери й спецоб'єкти": 0, "Підвали інших будівель": 1, "Підвали житла": 2, "Інше": 3}
+    order = {OWN_GROUP: -1, "Бункери й спецоб'єкти": 0, "Підвали інших будівель": 1, "Підвали житла": 2, "Інше": 3}
     items.sort(key=lambda i: (order.get(i["group"], 9), i["title"], i["name"]))
     access = [{"name": a["name"], "title": nice_name(a["name"]), "stairDir": a["stairDir"],
                "width": a["width"], "height": a["height"]} for a in c["access"]]
@@ -146,20 +149,28 @@ def definition(name: str) -> dict:
     d = basements._parse_vanilla()["basements"].get(name)
     if not d:
         raise ValueError(f"unknown basement {name!r}")
-    lv = basements.pzby_levels(GAME_DIR / "media" / "binmap" / f"{name}.pzby")
+    lv = basements.pzby_levels(basements.pzby_file(name, d))
     return {**d, "levels": lv}
 
 
 def preview(name: str, level: int = 0) -> Path:
     """Isometric picture of one level of a catalog item (cached)."""
     PREVIEWS.mkdir(parents=True, exist_ok=True)
-    out = PREVIEWS / f"{name}_L{level}.png"
+    own = basements.OWN.get(name)
+    out = PREVIEWS / (f"{Path(own['pzby']).stem}_L{level}.png" if own else f"{name}_{level}.png")
+    if own and not out.exists():
+        from . import pzby
+        r = pzby.read(own["pzby"])
+        with _lock:
+            render.render_squares({(x, y, 0): ts for (x, y, z), ts in r["squares"].items() if z == level}, 0, 0, own["width"], own["height"],
+                                  0.25)[0].save(out)
     if not out.exists():
         tbx = EDITOR_ROOT / "pzby_tbx" / "binmap" / f"{name}.tbx"
         if not tbx.exists():
             raise FileNotFoundError(f"no source for {name}")
         with _lock:
-            render.render_building_iso(str(tbx), level=level, scale=0.25, out=str(out))
+            render.render_building_iso(str(tbx), level=level, scale=0.25, out=str(out), label=False)
+        (PREVIEWS / f"{name}_L{level}.png").unlink(missing_ok=True)  # up to 0.5.4: with the file name written on it
     return out
 
 
@@ -219,12 +230,12 @@ def check(name: str, x: int, y: int, project: dict | None = None, map_folder: st
     """Can `name` go with its top stair square at x,y? -> {status: ok|warn|block, problems, warnings, footprint}"""
     f = footprint(name, x, y)
     fx, fy, fw, fh = f["x"], f["y"], f["w"], f["h"]
-    C = lotsrc.CELL
+    C, world = lotsrc.CELL, basecell.world(project, map_folder)
     problems, warnings = [], []
     cells = {}
     for cx in range((fx - 1) // C, (fx + fw) // C + 1):
         for cy in range((fy - 1) // C, (fy + fh) // C + 1):
-            if not (GAME_MAPS / map_folder / f"{cx}_{cy}.lotheader").exists():
+            if not basecell.has(world, cx, cy):
                 problems.append(f"Клітинка {cx},{cy} не належить карті: гра пропустить підвал.")
                 continue
             cells[(cx, cy)] = _cell(cx, cy, map_folder, (project or {}).get("mod_id"))
@@ -327,7 +338,10 @@ def list_projects(mods_dir: Path = MODS_DIR) -> list[dict]:
         if proj.exists() or (lua and "worlded MCP" in lua.read_text(encoding="utf-8", errors="replace")):
             p = open_project(d.name, mods_dir)
             out.append({"mod_id": d.name, "name": p["name"], "placements": len(p["placements"]) + len(p.get("moved", []))
-                        + len(p.get("demolished", [])) + len(p.get("cleared", [])) + len(p.get("game_zones", []))})
+                        + len(p.get("demolished", [])) + len(p.get("cleared", [])) + len(p.get("game_zones", []))
+                        + len(p.get("spawn_points", [])) + len(p.get("objects", []))
+                        + len(p.get("density", {}).get("areas", [])) + bool(p.get("density", {}).get("paint"))
+                        + len(p.get("room_names", [])) + len(p.get("decor", [])) + len(p.get("lines", [])) + bool(p.get("ground"))})
     return out
 
 
@@ -342,7 +356,11 @@ def open_project(mod_id: str, mods_dir: Path = MODS_DIR) -> dict:
     d = mods_dir / mod_id
     proj = d / PROJECT_FILE
     if proj.exists():
-        return json.loads(proj.read_text(encoding="utf-8"))
+        p = json.loads(proj.read_text(encoding="utf-8"))
+        if p.get("plans"):
+            from . import planstore
+            planstore.use(p)
+        return p
     p = {"mod_id": mod_id, "name": mod_id, "map": "Muldraugh, KY", "placements": []}
     info = d / "42" / "mod.info"
     if info.exists():
@@ -372,6 +390,19 @@ def save_draft(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     return {"project_file": str(f), "mtime": f.stat().st_mtime, "placements": len(p["placements"])}
 
 
+def _project_text(mod_id: str) -> str | None:
+    f = MODS_DIR / mod_id / PROJECT_FILE
+    return f.read_text(encoding="utf-8") if f.exists() else None
+
+
+def _project_restore(mod_id: str, text: str | None) -> None:
+    f = check_writable(MODS_DIR / mod_id / PROJECT_FILE)
+    if text is None:
+        f.unlink(missing_ok=True)
+    else:
+        f.write_text(text, encoding="utf-8")
+
+
 def project_mtime(mod_id: str, mods_dir: Path = MODS_DIR) -> float:
     f = mods_dir / mod_id / PROJECT_FILE
     return f.stat().st_mtime if f.exists() else 0.0
@@ -382,17 +413,31 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     if not re.match(r"^[A-Za-z0-9_\-]+$", mod_id):
         raise ValueError("Назва мода: лише латинські літери, цифри, _ і -")
     root = check_writable(mods_dir / mod_id)
-    from . import extras, zones
-    if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared") or extras.has_any(p)
-                                   or zones.has_any(p)):
-        # only map edits, extras (stashes, cars, safe zones, start point) and/or game zones
+    if p.get("new_map", {}).get("alone") and not p.get("spawn_points"):
+        raise ValueError("Окремій карті потрібна хоча б одна точка появи: додайте її на вкладці «Проєкт»")
+    from . import cellrules, decor, extras, ground, house_copy, newmap, objects, owntiles, roads, spawns, zones
+    owntiles.use(p)
+    lifts = []
+    if p.get("plans") or (root / "42" / "media" / "binmap").is_dir():
+        from . import planstore
+        planstore.use(p)
+        planstore.tidy_mod(root, p)
+        lifts = planstore.lifts(p)
+    newmap.write(house_copy.map_dir(mod_id) if mods_dir == MODS_DIR else root / "42" / "media" / "maps" / mod_id, p)
+    if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared") or p.get("new_map") or cellrules.has_any(p) or extras.has_any(p)
+                                   or ground.has_any(p) or decor.has_any(p) or roads.has_any(p)
+                                   or zones.has_any(p) or spawns.has_any(p) or objects.has_any(p)
+                                   or owntiles.has_any(p)):
+        # only map edits, extras (stashes, cars, safe zones, start point), game zones and/or spawn points
         info = root / "42" / "mod.info"
         info.parent.mkdir(parents=True, exist_ok=True)
         info.write_text(f"name={p.get('name') or mod_id}\nid={mod_id}\ndescription=Map edits by World Editor"
-                        f" (new saves only).\nversionMin=42.0\nmodversion=0.1.0\n", encoding="utf-8")
+                        f" (new saves only).\nversionMin=42.0\nmodversion=0.1.0\n"
+                        + owntiles.info_lines(p), encoding="utf-8")
         (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
-        ex = [f for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p)) if f]
-        extras.write_spawns(root, p)  # no basements: removes an old file
+        ex = [f for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p),
+                          spawns.write(root, mod_id, p), extras.write_spawns(root, p),
+                          *objects.write(root, mod_id, p), *owntiles.write(root, p), basements.write_lifts(root, mod_id, lifts)) if f]
         from . import savefix
         savefix.write_plan(root, p)  # moved, demolished or cleared houses
         return {"mod": str(root), "files": [str(info)] + ex, "warnings": [],
@@ -409,11 +454,16 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
                    "basement": q["basement"], **({"access": q["access"]} if q.get("access") else {})}
                   for q in p["placements"]]
     r = basements.write_mod(str(mods_dir), mod_id, placements, name=p.get("name") or mod_id,
-                            map_id=p.get("map", "Muldraugh, KY"), overwrite=root.exists())
+                            map_id=p.get("map", "Muldraugh, KY"), overwrite=root.exists(), more_lifts=lifts)
     (root / PROJECT_FILE).write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    more = owntiles.info_lines(p)
+    if more:
+        info = root / "42" / "mod.info"
+        info.write_text(info.read_text(encoding="utf-8").rstrip() + "\n" + more, encoding="utf-8")
     from . import savefix
-    for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p), extras.write_spawns(root, p),
-              savefix.write_plan(root, p)):
+    for f in (extras.write(root, mod_id, p), zones.write(root, mod_id, p), spawns.write(root, mod_id, p),
+              extras.write_spawns(root, p), *objects.write(root, mod_id, p),
+              *owntiles.write(root, p), savefix.write_plan(root, p)):
         if f:
             r["files"].append(f)
     r["project_file"] = str(root / PROJECT_FILE)
@@ -440,12 +490,27 @@ def cell_buildings(cx: int, cy: int, map_folder: str = "Muldraugh, KY") -> list[
 
 
 def building_at(x: int, y: int, map_folder: str = "Muldraugh, KY", mod_id: str | None = None) -> dict | None:
+    """The building with a room over or under the square, or None. A house on the edge of a cell belongs to the cell of
+    its north-west corner and goes over its east and south edge."""
+    cx, cy = x // lotsrc.CELL, y // lotsrc.CELL
+    if not basecell.has(map_folder, cx, cy) and mod_map_cell(mod_id, cx, cy) is None:
+        return None
+    for c in ((cx, cy), (cx - 1, cy), (cx, cy - 1), (cx - 1, cy - 1)):
+        b = _building_of(*c, x, y, map_folder, mod_id)
+        if b:
+            return b
+    return None
+
+
+def _building_of(cx: int, cy: int, x: int, y: int, map_folder: str, mod_id: str | None) -> dict | None:
     C = lotsrc.CELL
-    cx, cy = x // C, y // C
     data = _cell(cx, cy, map_folder, mod_id)
     if not data:
         return None
     hdr, _ = data
+    if x >= (cx + 1) * C or y >= (cy + 1) * C:
+        if not any(a + w > C or b + h > C for r in hdr.rooms for a, b, w, h in r.rects):
+            return None
     for bi, rooms_idx in enumerate(hdr.buildings):
         rooms = [hdr.rooms[i] for i in rooms_idx if 0 <= i < len(hdr.rooms)]
         for r in rooms:

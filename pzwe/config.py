@@ -149,3 +149,16 @@ def shared_tiles_dir() -> str | None:
                 if v and Path(v).is_dir():
                     return v
     return str(TILES_DIR) if (TILES_DIR / "2x").is_dir() else None
+
+
+def swap(new: Path, old: Path) -> None:
+    """Put a finished file in the place of the old one; an antivirus may hold it for a moment."""
+    import time
+    for wait in (.05, .1, .2, .4, 0):
+        try:
+            new.replace(old)
+            return
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)

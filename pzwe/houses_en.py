@@ -2,6 +2,8 @@
 kind · floors · size · shape · flats/bedrooms/rooms · feature · garage · basement · type N."""
 from __future__ import annotations
 
+from .room_words import word
+
 KIND_EN = {
     "Поліцейська дільниця": "Police station", "Пожежна частина": "Fire station", "Церква": "Church", "Школа": "School",
     "Заправка": "Gas station", "Мотель": "Motel", "Аптека": "Pharmacy", "Банк": "Bank",
@@ -81,7 +83,7 @@ def info_en(d: dict, cars: int) -> list[str]:
         if n in ("hall", "closet"):
             continue
         en = ROOMS_EN.get(n)
-        parts.append((en[0] if v == 1 else f"{v} {en[1]}") if en else (n if v == 1 else f"{v} × {n}"))
+        parts.append((en[0] if v == 1 else f"{v} {en[1]}") if en else (word(n, "en") if v == 1 else f"{v} × {word(n, 'en')}"))
     lines.append(_n(total, "room", "rooms") + (": " + ", ".join(parts[:10]) if parts else "")
                  + (f" and {len(parts) - 10} more" if len(parts) > 10 else ""))
     if cars:

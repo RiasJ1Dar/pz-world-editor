@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from .config import ZOMBOID_ROOT
+from .config import ZOMBOID_ROOT, swap
 
 HISTORY_DIR = ZOMBOID_ROOT / "temp" / "worlded-history"
 KEEP = 100
@@ -27,7 +27,17 @@ LABELS = {  # editor_api function -> what the step did, for the window's tooltip
     "house_demolish_remove": "Повернення будинку", "area_clear": "Розчищення ділянки",
     "area_clear_remove": "Повернення рослин", "extra_add": "Додано на карту", "extra_remove": "Прибрано з карти",
     "bunker_furnish": "Облаштування бункера", "zone_add": "Зона гри", "zone_edit": "Зміна зони",
-    "zone_remove": "Видалення зони",
+    "zone_remove": "Видалення зони", "spawn_add": "Точка появи", "spawn_edit": "Зміна точки появи",
+    "spawn_remove": "Видалення точки появи", "object_add": "Новий предмет", "object_edit": "Зміна предмета",
+    "object_remove": "Видалення предмета", "own_tile_add": "Нова плитка", "own_tile_edit": "Зміна плитки",
+    "own_tile_remove": "Видалення плитки", "density_add": "Густина зомбі", "density_edit": "Зміна густини зомбі",
+    "line_add": "Дорога чи паркан", "line_edit": "Зміна лінії", "line_remove": "Видалення лінії", "line_template": "Заготовка доріг",
+    "ground_paint": "Земля: пензель", "decor_add": "Предмет на карті", "decor_move": "Перенесення предметів",
+    "plan_save": "Будівля", "plan_draw": "Будівля", "plan_replace": "Заміна будинку", "plan_remove": "Видалення будівлі",
+    "decor_remove": "Видалення предметів",
+    "density_paint": "Пензель густини зомбі", "density_remove": "Видалення густини зомбі",
+    "district_put": "Район", "district_remove": "Видалення району", "map_new": "Нова карта", "place_new": "Карта справжнього місця", "map_change": "Зміна нової карти",
+    "room_rename": "Назви кімнат", "room_rename_remove": "Повернення назв кімнат",
 }
 
 
@@ -60,7 +70,7 @@ def _save(mod_id: str, h: dict) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(h, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(f)
+    swap(tmp, f)
 
 
 def record(mod_id: str, label: str, before: str | None, after: str | None) -> None:
@@ -74,6 +84,19 @@ def record(mod_id: str, label: str, before: str | None, after: str | None) -> No
         _save(mod_id, h)
 
 
+# layers of a project that can be locked: {layer: beginnings of the names of the functions that change it}
+LAYERS = {"houses": ("house_", "area_", "plan_", "district_"),
+          "bunkers": ("project_add", "project_move", "project_remove", "bunker_"),
+          "ground": ("ground_",), "lines": ("line_",), "decor": ("decor_",), "zones": ("zone_",), "density": ("density_",), "rooms": ("room_",),
+          "spawns": ("spawn_",), "objects": ("object_",)}
+
+
+def _open_layer(name: str, text: str | None) -> None:
+    locked = json.loads(text).get("locked", []) if text else []
+    if any(name.startswith(LAYERS.get(k, ())) for k in locked):
+        raise ValueError("Цей шар замкнено: відімкніть його в списку шарів проєкту")
+
+
 def undoable(fn):
     """Wrap an editing function whose first argument is mod_id: what it does becomes one step."""
     label = LABELS.get(fn.__name__, fn.__name__)
@@ -82,6 +105,8 @@ def undoable(fn):
     def wrapper(mod_id, *a, **kw):
         outer = not getattr(_depth, "n", 0)
         before = _read(mod_id) if outer else None
+        if outer:
+            _open_layer(fn.__name__, before)
         _depth.n = getattr(_depth, "n", 0) + 1
         try:
             return fn(mod_id, *a, **kw)
@@ -102,6 +127,9 @@ def _cells(text: str | None) -> dict:
     for r in p.get("cleared", []):
         for c in r["cells"]:
             out.setdefault(tuple(c), []).append(["cleared", r])
+    from . import house_copy
+    for c, rs in house_copy.drawn(p).items():
+        out.setdefault(c, []).extend(rs)
     return out
 
 
@@ -121,8 +149,7 @@ def _switch(mod_id: str, frm: str | None, to: str | None, label: str) -> dict:
     built = []
     if changed:
         from . import house_copy
-        for c in changed:
-            built.append(house_copy.rebuild_cell(mod_id, *c)["cell"])
+        built = [r["cell"] for r in house_copy.rebuild_cells(mod_id, changed)]
     return {"label": label, "cells": built}
 
 

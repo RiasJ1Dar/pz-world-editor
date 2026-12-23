@@ -18,6 +18,7 @@
   </div>
   <select id="towns" title="Перейти до міста" data-i18n-title="html.townsTitle"><option value="" data-i18n="html.town">Місто…</option></select>
   <form id="goto"><input id="gotoXY" placeholder="x, y" title="Перейти до координат" data-i18n-title="html.gotoTitle"><button data-i18n="html.goto">Перейти</button></form>
+  <div id="undoBar" role="group" aria-label="Скасувати чи повернути" data-i18n-title="html.undoBar"><button id="projUndo" disabled title="Скасувати (Ctrl+Z)">↶</button><button id="projRedo" disabled title="Повернути (Ctrl+Shift+Z)">↷</button></div>
   <div id="coords">—</div>
   <a id="updateLink" class="hidden" target="_blank" rel="noopener"></a>
   <button id="helpBtn" title="Як почати" data-i18n-title="html.help">?</button>
@@ -25,6 +26,7 @@
 
 <main>
   <section id="mapwrap">
+    <div id="mapWait" class="hidden" role="status"></div>
     <canvas id="map"></canvas>
     <div id="status"></div>
     <div id="placing" class="hidden">
@@ -32,6 +34,7 @@
       <span class="muted" id="placingHint" data-i18n="place.clickStairs">— клікніть на карті туди, де будуть сходи вниз · Esc — скасувати</span>
     </div>
     <div id="legend" class="hidden"></div>
+    <div id="zoomBar"><button data-z="in" title="Наблизити" data-i18n-title="html.zoomIn">+</button><button data-z="out" title="Віддалити" data-i18n-title="html.zoomOut">−</button><button data-z="all" title="Уся карта" data-i18n-title="html.zoomAll">⛶</button></div>
     <div id="hint3d" class="hidden" data-i18n="html.hint3d">Наблизьте карту, щоб побачити будинки з точною висотою з файлів гри</div>
   </section>
 
@@ -39,17 +42,20 @@
     <nav class="tabs">
       <button data-tab="object" class="on" data-i18n="html.tabObject">Об'єкт</button>
       <button data-tab="catalog" data-i18n="html.tabCatalog">Каталог</button>
-      <button data-tab="project"><span data-i18n="html.tabProject">Проєкт</span> <span id="projCount" class="badge">0</span></button>
+      <button data-tab="project"><span data-i18n="html.tabProject">Проєкт</span> <span id="projCount" class="badge hidden">0</span></button>
     </nav>
 
     <div class="tab on" id="tab-object">
-      <div id="objectInfo" class="empty" data-i18n="html.objectEmpty">Клікніть на будинок на карті, щоб дізнатися, що це.</div>
+      <div id="objectInfo"><div class="empty" data-i18n="html.objectEmpty">Клікніть на будинок на карті, щоб дізнатися, що це.</div>
+        <div class="col" id="startHere"><button data-start="catalog" data-i18n="html.startBunker">Поставити бункер чи підвал</button>
+        <button data-start="house" data-i18n="html.startHouse">Намалювати свій будинок</button>
+        <button data-start="project" data-i18n="html.startProject">Відкрити свій мод</button></div></div>
     </div>
 
     <div class="tab" id="tab-catalog">
       <div id="catKind" class="seg"><button data-k="basements" class="on" data-i18n="html.kindBasements">Підвали й бункери</button><button data-k="houses" data-i18n="html.kindHouses">Будинки гри</button><button data-k="kits" data-i18n="html.kindKits">Комплекти: хата + бункер</button><button data-k="mods" data-i18n="html.kindMods">З модів</button></div>
       <div class="row">
-        <input id="catSearch" placeholder="Пошук: бункер, школа, будинок…" style="flex:2" data-i18n-placeholder="cat.searchBasements">
+        <input id="catSearch" placeholder="Пошук: бункер, школа, будинок…" class="g2" data-i18n-placeholder="cat.searchBasements">
         <select id="catSort" title="Сортування" data-i18n-title="html.sortTitle">
           <option value="size" data-i18n="html.sortSize">Спершу менші</option>
           <option value="size_desc" data-i18n="html.sortSizeDesc">Спершу більші</option>
@@ -61,37 +67,60 @@
       <div id="catSizes" class="chips"></div>
       <div id="catGroups" class="chips"></div>
       <div id="catList" class="list"></div>
+      <div id="catBack" class="row"><button data-b="list" data-i18n="cat.back">← До списку</button><button data-b="-1" title="Попередній" data-i18n-title="cat.prev">‹</button><button data-b="1" title="Наступний" data-i18n-title="cat.next">›</button></div>
       <div id="catDetail" class="hidden"></div>
     </div>
 
     <div class="tab" id="tab-project">
-      <div class="row">
+     <div class="tabbody">
+      <div class="row tight">
         <select id="projSelect"></select>
         <button id="projNew" title="Новий мод" data-i18n="html.projNew" data-i18n-title="html.projNewTitle">Новий</button>
-        <button id="projUndo" disabled title="Скасувати (Ctrl+Z)">↶</button>
-        <button id="projRedo" disabled title="Повернути (Ctrl+Shift+Z)">↷</button>
       </div>
-      <label><span data-i18n="html.projId">Назва мода (папка, латиницею)</span><input id="projId"></label>
-      <label><span data-i18n="html.projName">Назва для гри</span><input id="projName"></label>
+      <div class="row tight" id="projHead">
+        <label><span data-i18n="html.projName">Назва для гри</span><input id="projName"></label>
+        <label><span data-i18n="html.projId">Папка мода</span><input id="projId"></label>
+      </div>
+      <div id="projNav">
+        <div id="projParts" class="chips" role="group"></div>
+        <input id="projFind" type="search" class="hidden" placeholder="Знайти в проєкті…" data-i18n-placeholder="proj.find">
+        <div id="projFound" class="muted" role="status"></div>
+      </div>
       <div id="projList" class="list"></div>
+      <div id="projPlans"></div>
       <div id="projMoved"></div>
       <div id="projExtras"></div>
       <div id="projZones"></div>
-      <div class="row">
-        <button id="projSave" class="primary" data-i18n="html.projSave">Зберегти мод</button>
-        <button id="projTest" data-i18n="html.projTest">Перевірити в грі</button>
-        <button id="projGame" title="Зберегти мод і покласти його в гру (%USERPROFILE%\Zomboid\mods)" data-i18n="html.projGame" data-i18n-title="html.projGameTitle">Встановити в гру</button>
-      </div>
-      <div id="projMsg" class="msg"></div>
+      <div id="projLayers"></div>
+      <div id="projMap"></div>
+      <div id="projDist"></div>
+      <div id="projLand"></div>
+      <div id="projLines"></div>
+      <div id="projDensity"></div>
+      <div id="projRooms"></div>
+      <div id="projSpawns"></div>
+      <div id="projObjects"></div>
+      <div id="projTiles"></div>
+      <div id="projPhotos"></div>
       <p class="note" data-i18n="html.projNote">Мод кладе підвали через вбудований механізм гри (Basements API) і не змінює клітинки карти.
       Підвали з'являються лише в <b>новому світі</b>: гра розставляє їх, коли створює світ.
       Перенесений будинок — інша справа: мод замінює всю клітинку карти (256×256), куди його поставлено.</p>
+     </div>
+     <div class="tabfoot">
+      <div class="row">
+        <button id="projSave" class="primary" data-i18n="html.projSave">Зберегти мод</button>
+        <button id="projDoctor" data-i18n="html.projDoctor">Перевірити проєкт</button>
+        <button id="projTest" data-i18n="html.projTest">Перевірити в грі</button>
+        <button id="projGame" title="Зберегти мод і покласти його в гру (%USERPROFILE%\Zomboid\mods)" data-i18n="html.projGame" data-i18n-title="html.projGameTitle">Встановити в гру</button>
+      </div>
+      <div id="projMsg" class="msg" role="status"></div>
+     </div>
     </div>
   </aside>
 </main>
 
 <div id="check" class="hidden"></div>
-<div id="modal" class="hidden"><div class="box"><button class="close">×</button><div class="body"></div></div></div>
+<div id="modal" class="hidden"><div class="box"><button class="close" title="Закрити" data-i18n-title="html.close">×</button><div class="body"></div></div></div>
 
 <div id="setup" class="hidden"><div class="box">
   <h2 data-i18n="html.setupTitle">Перший запуск: підготовка</h2>
@@ -102,6 +131,14 @@
   <pre id="setupLog"></pre>
   <div class="row"><button class="primary" id="setupGo" data-i18n="html.setupGo">Підготувати</button></div>
 </div></div>
+<script src="static/build.js"></script>
+<script src="static/lines.js"></script>
+<script src="static/map.js"></script>
+<script src="static/district.js"></script>
+<script src="static/place.js"></script>
+<script src="static/models.js"></script>
+<script src="static/photos.js"></script>
+<script src="static/inside.js"></script>
 <script src="static/app.js"></script>
 </body>
 </html>

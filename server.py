@@ -209,13 +209,13 @@ def lots_rename_room(directory: str, cell_x: int, cell_y: int, room: int, name: 
 
 @mcp.tool()
 def lots_export_sources(directory: str) -> dict:
-    """WorldEd --export-lot-sources: write *.source text files for every cell of the folder."""
+    """Write *.source text files for every cell of the folder."""
     return lotsrc.export_sources(directory)
 
 
 @mcp.tool()
 def lots_import(directory: str, rebuild_navigation: bool = False, tiledefs: list[str] | None = None) -> dict:
-    """WorldEd --import-lot-sources: rebuild lotheader/lotpack/chunkdata from the *.source files
+    """Rebuild lotheader/lotpack/chunkdata from the *.source files
     (binaries are backed up). rebuild_navigation recalculates walking data; tiledefs are .tiles files."""
     return lotsrc.import_sources(directory, rebuild_navigation, tiledefs)
 
@@ -238,7 +238,7 @@ def backup_restore(path: str, stamp: str) -> dict:
 
 def _register_optional() -> None:
     """Tools in modules that need extra packages or Windows-only APIs."""
-    for name in ("render", "worldmap", "gui", "preview", "basements", "editor_api"):
+    for name in ("render", "worldmap", "gui", "preview", "basements", "editor_api", "plan_tools"):
         try:
             mod = __import__(f"pzwe.{name}", fromlist=["register"])
         except ImportError as ex:  # pragma: no cover - reported by worlded_status

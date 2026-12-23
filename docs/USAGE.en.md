@@ -35,7 +35,7 @@ If Claude changes the project through MCP, the window picks the change up within
 
 ## Basements and bunkers
 
-1. «Каталог» → «Підвали й бункери»: the game's 332 basements, with search, size filters, groups and sorting. «i» shows the floor size, rooms, depth and where the game already uses that basement.
+1. «Каталог» → «Підвали й бункери»: the game's 332 basements, with search, size filters, groups and sorting. «i» opens a large picture of the inside: switch floors, choose low walls, no walls, no near walls or all walls, zoom with the wheel and drag; it works the same for game houses, sets and buildings of mods. The card of a basement shows the floor size, rooms, depth and where the game already uses that basement.
 2. «Розмістити на карті» → click where the stairs down should go.
 3. The spot is checked at once:
    - **red**: blocked (another room or basement underground; water, a wall, a tree or furniture on the stairs; no map cell);
@@ -87,6 +87,88 @@ What it can be:
 - **Terrain.** Town, forest, farm, farmland, road: it decides what foraging finds. The game reads it in 8×8 squares, so the shape is aligned to them.
 
 Zones of one kind cannot overlap, zones of different kinds can. They work only in a **new world**.
+
+## Spawn points
+
+Project tab → «Spawn points» → **+ Spawn point**, then click the map (also in the menu of a clicked place).
+
+- Choose the floor and who the point is for: everyone or certain professions.
+- If furniture, water or a tree is on the square, the point moves to a free one next to it and the editor says so.
+- A new game shows one more “town” named after your mod: choose it to start at your point.
+
+## Doors, keys, containers, lights, obstacles
+
+Project tab → «Objects» (the same buttons are in the menu of a clicked place).
+
+- **Door.** Click a door on the map to lock it with a key or to open it, or hang a new one in an empty doorway. Several doors can share a key.
+- **Key.** «+ Key to this door» next to the door in the list. The key goes into the container on the chosen square, or on the floor if there is none.
+- **Container.** A new one or the one already on the map. Inside: sets of items, random loot from a list of the game (gun store, pharmacy, kitchen…) or nothing. Capacity and strength can be set.
+- **Light.** Colour, radius up to 20 squares, always on or only with electricity. A visible lamp is optional.
+- **Obstacle.** A barrier, a fence or another thing nobody can walk through.
+
+The game makes all this once, the first time a player comes near, so it works in an existing world too. If the loot list is from another mod, that mod must be enabled as well: the editor warns about it.
+
+## Check the project without the game
+
+Project tab → **«Check the project»**. It changes nothing and lists what it found; «Show» goes to the place on the map.
+
+- Is everything you added in a good place.
+- Does every locked door have a key.
+- Can every place and every room nearby be reached on foot: through doors, by stairs and over low fences, without windows or broken doors. Keys count.
+- Does the game have all the tiles of your map cells.
+- Which map mods on this computer share cells with yours.
+
+The game's basements are not on the map before a world is made, so places underground are reported as not checked.
+
+The menu of a clicked place has **«Can I walk here?»**: the editor draws the way from outdoors (upper floors dashed).
+
+## Your own house, basement or bunker
+
+“Project” → “My buildings” → “New house” or “New basement or bunker” opens the building editor.
+
+- **Two views**: “As in the game” (from the side, with furniture) and “Plan” (from above), with the same tools.
+- **Tools on the left**: select, rooms, walls and doors, stairs, furniture, floor, clean, roof and looks. Each has a key.
+- **Walls** can be shown all, without the near ones, low or hidden (`H`).
+- **Furniture**: click to select, drag to move, `R` turns, `Delete` removes. The editor can also furnish the rooms by their purpose.
+- `Ctrl+Z` / `Ctrl+Y` step through every change.
+- **A house joined with a basement or bunker** becomes one building and is edited as one; a separate basement is edited alone.
+- “File…” saves to the library or to a file of the editor, BuildingEd (`.tbx`), TileZed (`.tmx`) or a basement of the game (`.pzby`). “Open a file…” reads the same formats.
+- An unsaved building is remembered: if the window was closed, “My buildings” offers “Go on”.
+
+## Roads, fences, car parks, ground and trees
+
+- **Roads, tracks, fences, car parks and crossings** are drawn by points: a click adds one, `Backspace` takes the last away. Choose a ready look, width, pavement, street lamps, a bridge or a tunnel. A fence can have gates.
+- **Ground, trees and things**: a brush paints the ground; trees, bushes, benches and other things are placed one by one.
+- **Layers** hide parts of the map and lock them against accidental changes.
+
+These changes rewrite 256×256 map cells; in an existing world they are seen only where the player has not been yet.
+
+## New map, districts, a real place
+
+- **New map**: empty ground, wilderness or a small town with streets, 256 to 2048 squares a side, beside the game's map or as a world of its own.
+- **District**: click two corners of an area with roads, and houses of the game line the streets, facing them. A district is removed or made anew in one step.
+- **Map of a real place** (OpenStreetMap): find a town, set the frame and press “Show what comes out”. Streets, woods, water and fences come from the map, and similar houses of the game stand where the real ones are. OpenStreetMap is asked only with your consent, and gets only the name and the coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works without the internet. Data © OpenStreetMap contributors, ODbL: the credit is written into the mod, keep it when you publish the map.
+
+## Zombies, room names, own tiles
+
+- **Zombie density**: an area or a brush, 0–255 for each 8×8 block. New worlds only.
+- **Room names** decide loot and zombies: rename the rooms of one house or of an area.
+- **Own tiles**: a picture becomes a tile of the game with the properties you choose.
+- **The in-game map** (`M`) shows new roads and houses: it is updated when the mod is saved.
+
+## 3D models and light
+
+- **3D model**: scenery, obstacle, container, door or an item to pick up, from the models of the game and of mods. Turn and scale it in the preview.
+- **How light falls**: lamps of the game and yours, by day, in the evening or at night, with or without power; dark places are shown.
+
+## Reference photos
+
+Keep photos of a real house or street beside you while drawing: the “Photos” button is in the building editor, in the “Project” tab and in the menu of a place on the map.
+
+- A photo belongs to a place, a building or the whole project. The window can be moved and resized; a click on the photo shows its real size.
+- **Photos stay on this computer** (`temp\worlded-photos`) and never get into the mod. The hidden camera data is removed from the kept copy. A deleted photo is gone for good: undo does not bring it back.
+- On the map of a real place there are links to Google Street View, Google Maps, Mapillary and OpenStreetMap, opened in the browser.
+- To search free Mapillary pictures in the window, put a free key into the environment variable `PZWE_MAPILLARY_TOKEN`. A request is sent only when you press the button, with the coordinates of the place. The author and the licence (CC BY-SA 4.0) are kept with the picture.
 
 ## Buildings from other mods
 

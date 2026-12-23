@@ -30,6 +30,16 @@ local function sprites(sq)
     end
     return table.concat(out, ",")
 end
+local WORLD = %(world)s
+if WORLD then  -- mod maps go in front of the game's own map; some are a world of their own
+    Events.OnMainMenuEnter.Add(function()
+        if DebugScenarios and not DebugScenarios.worldedPatched then
+            DebugScenarios.worldedPatched = true
+            local orig = DebugScenarios.launchScenario
+            DebugScenarios.launchScenario = function(self, sc) sc.world = WORLD; return orig(self, sc) end
+        end
+    end)
+end
 PZMOD.world({ x = X, y = Y, z = Z }, function(player)
     if %(hide_ui)s then  -- clean screenshot: hide the HUD, debug log and other panels
         local ui = UIManager.getUI()
@@ -69,6 +79,23 @@ PZMOD.world({ x = X, y = Y, z = Z }, function(player)
     end
     PZMOD.report("trees_nearby", trees)
     PZMOD.report("vehicles_loaded", getCell():getVehicles():size())
+    local regions = {}
+    for _, r in ipairs(SpawnRegionMgr.getSpawnRegions() or {}) do  -- name=how many different points
+        local seen, n = {}, 0
+        for _, list in pairs(r.points or {}) do
+            for _, q in ipairs(list) do
+                local k = tostring(q.posX) .. "," .. tostring(q.posY) .. "," .. tostring(q.posZ)
+                if not seen[k] then seen[k] = true; n = n + 1 end
+            end
+        end
+        local name = {}  -- the game's file writer keeps one byte of a letter: write the others as &#1052;
+        for i = 1, #tostring(r.name) do
+            local c = string.byte(tostring(r.name), i)
+            name[i] = c < 128 and string.char(c) or "&#" .. c .. ";"
+        end
+        regions[#regions + 1] = table.concat(name) .. "=" .. n
+    end
+    PZMOD.report("spawn_regions", table.concat(regions, "|"))
     PZMOD.report("rooms_nearby", table.concat(rooms, " "))
     PZMOD.report("floor_squares_by_level", table.concat(squares, " "))
     for _, c in ipairs({ %(probes)s }) do
@@ -92,16 +119,64 @@ PZMOD.world({ x = X, y = Y, z = Z }, function(player)
             if v then PZMOD.report("vehicle " .. key, v:getScriptName()) end
         end
     end
+    for _, o in ipairs({ %(objects)s }) do  -- the project's objects (pzwe/objects.py)
+        local s = getCell():getGridSquare(o.x, o.y, o.z)
+        local got = "far"
+        if s then
+            got = "missing"
+            local objs = s:getObjects()
+            for i = 0, objs:size() - 1 do
+                local ob = objs:get(i)
+                local ct = ob:getContainer()
+                if o.kind == "door" and (instanceof(ob, "IsoDoor") or (instanceof(ob, "IsoThumpable") and ob:isDoor()))
+                        and ob:getNorth() == (o.dir == "N") then
+                    got = (ob:getKeyId() == o.key and ob:isLockedByKey() == o.locked and ob:IsOpen() == o.open and "ok " or "wrong ")
+                        .. "key=" .. ob:getKeyId() .. " locked=" .. tostring(ob:isLockedByKey()) .. " open=" .. tostring(ob:IsOpen())
+                elseif o.kind == "model" and o.item and instanceof(ob, "IsoWorldInventoryObject") and ob:getItem():getFullType() == o.item then
+                    got = "ok item"
+                elseif o.model and ob:getName() == "World Editor model" then
+                    got = (ob:getSpriteModel() and "ok " or "wrong ") .. "solid=" .. tostring(not s:isFree(false))
+                        .. (ct and " items=" .. ct:getItems():size() .. " capacity=" .. ct:getCapacity() or "")
+                elseif o.kind == "container" and ct and not o.model and (not o.tile or (ob:getSprite() and ob:getSprite():getName() == o.tile)) then
+                    got = "ok items=" .. ct:getItems():size() .. " capacity=" .. ct:getCapacity()
+                elseif o.kind == "obstacle" and ob:getSprite() and ob:getSprite():getName() == o.tile then
+                    got = "ok solid=" .. tostring(not s:isFree(false))
+                elseif o.kind == "key" then
+                    local items = {}
+                    if ct then for k = 0, ct:getItems():size() - 1 do items[#items + 1] = ct:getItems():get(k) end end
+                    if instanceof(ob, "IsoWorldInventoryObject") then items[1] = ob:getItem() end
+                    for _, it in ipairs(items) do
+                        if it:getKeyId() == o.key then got = ct and "ok container" or "ok floor" end
+                    end
+                end
+            end
+            if o.kind == "light" then
+                local ls = getCell():getLamppostPositions()
+                for i = 0, ls:size() - 1 do
+                    local l = ls:get(i)
+                    if l:getX() == o.x and l:getY() == o.y and l:getZ() == o.z and l:getRadius() == o.radius then
+                        got = "ok active=" .. tostring(l:isActive())
+                    end
+                end
+            end
+        end
+        PZMOD.report("object " .. o.id, got)
+    end
 end, { waitTicks = %(wait)d, onStart = function()
     if %(hour)d >= 0 then getGameTime():setTimeOfDay(%(hour)d) end
 end })
 """
 
 
+def _objects_lua(rows: list[dict]) -> list[str]:
+    from .objects import _lua
+    return ["{ " + ", ".join(f"{k} = {_lua(v)}" for k, v in o.items() if k != "items") + " }" for o in rows]
+
+
 def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radius: int = 12,
                  wait_ticks: int = 300, timeout: int = 420, lang: str = "EN",
                  levels: list[int] | None = None, squares: list[list[int]] | None = None,
-                 hour: int = 12, hide_ui: bool = True) -> dict:
+                 hour: int = 12, hide_ui: bool = True, objects: list[dict] | None = None) -> dict:
     """levels: z levels scanned for rooms/floors (default z-1..z+1); squares: [[x,y,z],...] whose tiles are listed."""
     """Start the game in a throw-away profile at x,y,z with the given mod folders and report."""
     from .basements import with_lift_mod
@@ -114,8 +189,11 @@ def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radi
     probe = work / f"probe_{x}_{y}_{z}.lua"
     levels = levels or [z - 1, z, z + 1]
     probes = ", ".join("{%d, %d, %d}" % tuple(int(v) for v in sq) for sq in (squares or []))
-    probe.write_text(PROBE % {"x": x, "y": y, "z": z, "radius": radius, "wait": wait_ticks,
+    from . import newmap
+    own = newmap.start_world(mods)
+    probe.write_text(PROBE % {"world": f'"{own}"' if own else "nil", "x": x, "y": y, "z": z, "radius": radius, "wait": wait_ticks,
                               "levels": ", ".join(str(int(l)) for l in levels), "probes": probes,
+                              "objects": ",\n        ".join(_objects_lua(objects or [])),
                               "hour": int(hour), "hide_ui": "true" if hide_ui else "false"}, encoding="utf-8")
     started = time.time()
     # pzmod needs at least one mod folder; an empty folder means "vanilla only".

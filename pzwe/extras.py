@@ -157,8 +157,27 @@ _WALKABLE = ("floors_", "blends_", "overlay_", "ceilings_", "rugs_", "d_", "f_wa
              "street_trafficlines", "papernotices")
 
 
-@lru_cache(maxsize=64)
 def free_squares(name: str) -> dict[int, frozenset] | None:
+    own = basements.OWN.get(name)
+    return _free_own(own["pzby"]) if own else _free_game(name)
+
+
+@lru_cache(maxsize=16)
+def _free_own(path: str) -> dict[int, frozenset]:
+    """free_squares of a basement drawn in the editor."""
+    from . import pzby, tileprops
+    r, out = pzby.read(path), {}
+    for n, level, rects, _ in r["rooms"]:
+        for a, b, w, h in rects:
+            for q in ((x, y) for x in range(a, a + w) for y in range(b, b + h)):
+                ts = r["squares"].get((*q, level), [])
+                if ts and tileprops.is_floor(ts[0]) and all(t.startswith(_WALKABLE) for t in ts[1:]):
+                    out.setdefault(level, set()).add(q)
+    return {z: frozenset(s) for z, s in out.items()}
+
+
+@lru_cache(maxsize=64)
+def _free_game(name: str) -> dict[int, frozenset] | None:
     """Per basement level, the room squares with nothing on them but floor (no wall, door, stairs or furniture),
     in the basement's own coordinates; from its source .tbx (whose floors match the game's levels). None without one."""
     tbx = EDITOR_ROOT / "pzby_tbx" / "binmap" / f"{name}.tbx"
@@ -231,7 +250,9 @@ def spawn_point(name: str, x: int, y: int, z: int = 0, avoid: frozenset = frozen
 
 def write_spawns(root: Path, p: dict) -> str | None:
     """42/worlded-spawns.json in the built mod: a spawn point per placement, for a server (PZ Server Studio reads it;
-    the project file is not copied onto a server), and the start point first as kind start. Removed when there is neither."""
+    the project file is not copied onto a server), the start point first as kind start, the spawn points (house | point;
+    the mod gives those to the game itself: region.self). Removed when there is none of them."""
+    from . import spawns
     f = Path(root) / "42" / SPAWNS_FILE
     rows = []
     if p.get("spawn"):  # the project's start point («Облаштувати бункер»): a server puts players there first
@@ -242,11 +263,14 @@ def write_spawns(root: Path, p: dict) -> str | None:
         if s:
             rows.append({"kind": "basement", "index": i, "basement": q["basement"], "entry": {"x": q["x"], "y": q["y"], "z": q.get("z", 0)},
                          **{k: s[k] for k in ("x", "y", "z", "room", "free")}})
-    if not rows:
+    rows += spawns.rows(p)
+    m = p.get("new_map")
+    if not rows and not m:
         f.unlink(missing_ok=True)
         return None
+    region = {"region": {"name": spawns.region_name(p), "self": True}} if spawns.has_any(p) else {}
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({"api": 1, "spawns": rows}, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
+    f.write_text(json.dumps({"api": 1, **region, **({"map": {"name": p["mod_id"], "alone": m["alone"], "cells": m["cells"]}} if m else {}), "spawns": rows}, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     return str(f)
 
 
@@ -285,6 +309,7 @@ def _lstr(s: str) -> str:
 
 
 def lua(p: dict, mod_id: str) -> str:
+    from . import spawns
     st, fl = [], []
     for s in p.get("stashes", []):
         inside, floor = [], []
@@ -303,7 +328,8 @@ def lua(p: dict, mod_id: str) -> str:
     sp = p.get("spawn")
     spawn = f'{{ x = {sp["x"]}, y = {sp["y"]}, z = {sp["z"]} }}' if sp else "nil"
     return LUA_TEMPLATE.replace("%MOD%", _lstr(mod_id)).replace("%STASHES%", "\n".join(st)) \
-        .replace("%VEHICLES%", "\n".join(fl)).replace("%ZONES%", "\n".join(zones)).replace("%SPAWN%", spawn)
+        .replace("%VEHICLES%", "\n".join(fl)).replace("%ZONES%", "\n".join(zones)).replace("%SPAWN%", spawn) \
+        .replace("%REGION%", _lstr(spawns.region_name(p)) if spawns.has_any(p) else "nil")
 
 
 LUA_TEMPLATE = r'''-- World Editor: stashes, cars, zombie-free zones and the start point of this mod.
@@ -319,12 +345,14 @@ local ZONES = {
 %ZONES%
 }
 local SPAWN = %SPAWN%
+local REGION = %REGION%  -- this mod's own place in the list of places to start
 
 -- a new game in single player starts at SPAWN (a server sets its own spawn points)
 if SPAWN and not isClient() and not isServer() then
     Events.OnNewGame.Add(function(player)
         player = player or getPlayer()
         if not player then return end
+        if REGION and getCore():getSelectedMap() == REGION then return end  -- the player chose a spawn point
         player:teleportTo(SPAWN.x + 0.5, SPAWN.y + 0.5, SPAWN.z)
         if SPAWN.z < 0 then  -- underground there is no light: a lit torch in hand, as the game's own bunker start
             local torch = player:getInventory():AddItem("Base.Torch")

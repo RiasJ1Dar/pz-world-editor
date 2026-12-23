@@ -17,7 +17,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from .config import GAME_DIR, GAME_MAPS
+from .config import GAME_DIR
 
 LUA_NAME = "WorldEdZones.lua"
 MAX_ZONES, MAX_POINTS, MAX_SIDE, MAX_NAME = 4096, 128, 1200, 100
@@ -81,6 +81,14 @@ def names() -> dict[str, tuple[str, ...]]:
     return {VEHICLE: tuple(sorted(n for n in cars if n == n.lower())), ZOMBIES: tuple(sorted(zombies - {"Default"}))}
 
 
+@lru_cache(maxsize=1)
+def common_cars() -> dict[str, int]:
+    """{special car zone: on how many of 100 places the game puts an ordinary car all the same}"""
+    s = _lua_text("VehicleZoneDefinition.lua")
+    share = dict(re.findall(r"^\s*VehicleZoneDistribution\.(\w+)\.chanceToSpawnNormal\s*=\s*(\d+)", s, re.M))
+    return {n: int(share.get(n, 80)) for n in re.findall(r"^\s*VehicleZoneDistribution\.(\w+)\.specialCar\s*=\s*true", s, re.M)}
+
+
 def _name_list(known: tuple[str, ...], titles: dict) -> list[dict]:
     first = [n for n in titles if n in known or not known]
     rest = [n for n in known if n not in titles]
@@ -91,7 +99,7 @@ def catalog() -> dict:
     """For the window and MCP: zone types, their names, directions and limits."""
     k = names()
     return {"types": [{"id": t, "uk": uk, "en": en, "layer": layer(t)} for t, (uk, en) in TYPES.items()],
-            "names": {VEHICLE: _name_list(k[VEHICLE], CARS_NAMES), ZOMBIES: _name_list(k[ZOMBIES], ZOMBIE_NAMES)},
+            "names": {VEHICLE: [{**q, "common": common_cars().get(q["id"], 0)} for q in _name_list(k[VEHICLE], CARS_NAMES)], ZOMBIES: _name_list(k[ZOMBIES], ZOMBIE_NAMES)},
             "dirs": list(DIRS), "max_points": MAX_POINTS, "max_side": MAX_SIDE}
 
 
@@ -225,6 +233,31 @@ def bounds(rects) -> list[int]:
 
 # ------------------------------------------------------------------ a zone
 
+def area(rect=None, points=None) -> tuple[dict, list[list[int]]]:
+    """A drawn place: ({"rect"} or {"points"}, its rectangles of squares). ValueError says what is wrong."""
+    if (rect is None) == (points is None):
+        raise ValueError("Зона має бути або прямокутником, або багатокутником")
+    if rect is not None:
+        x, y, w, h = (int(v) for v in rect)
+        if w < 1 or h < 1:
+            raise ValueError("Зона порожня")
+        shape, rects = {"rect": [x, y, w, h]}, [[x, y, w, h]]
+    else:
+        pts = check_polygon(points)
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        x, y, w, h = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+        shape = {"points": [list(p) for p in pts]}
+    if w > MAX_SIDE or h > MAX_SIDE:
+        raise ValueError(f"Зона завелика: до {MAX_SIDE} клітинок на сторону")
+    if x < 0 or y < 0 or x + w > 30000 or y + h > 30000:
+        raise ValueError("Зона виходить за карту")
+    if rect is None:
+        rects = rows_to_rects(polygon_rows(pts))
+        if not rects:
+            raise ValueError("Багатокутник не накриває жодної клітинки")
+    return shape, rects
+
+
 def make(type: str, name: str = "", rect=None, points=None, dir: str = "N", face: bool = True,  # noqa: A002
          z: int = 0) -> dict:
     """A checked zone record; ValueError says what is wrong. Does not look at the map (see check)."""
@@ -244,26 +277,8 @@ def make(type: str, name: str = "", rect=None, points=None, dir: str = "N", face
         zone.update(name=name or "parkingstall", dir=dir, face=bool(face))
     elif type == ZOMBIES and not name:
         raise ValueError("Виберіть, які зомбі тут будуть")
-    if (rect is None) == (points is None):
-        raise ValueError("Зона має бути або прямокутником, або багатокутником")
-    if rect is not None:
-        x, y, w, h = (int(v) for v in rect)
-        if w < 1 or h < 1:
-            raise ValueError("Зона порожня")
-        zone["rect"], rects = [x, y, w, h], [[x, y, w, h]]
-    else:
-        pts = check_polygon(points)
-        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-        x, y, w, h = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
-        zone["points"] = [list(p) for p in pts]
-    if w > MAX_SIDE or h > MAX_SIDE:
-        raise ValueError(f"Зона завелика: до {MAX_SIDE} клітинок на сторону")
-    if x < 0 or y < 0 or x + w > 30000 or y + h > 30000:
-        raise ValueError("Зона виходить за карту")
-    if rect is None:
-        rects = rows_to_rects(polygon_rows(pts))
-        if not rects:
-            raise ValueError("Багатокутник не накриває жодної клітинки")
+    shape, rects = area(rect, points)
+    zone.update(shape)
     if type == VEHICLE:
         rects = [s for s in (stalls(*r, dir) for r in rects) if s]
         if not rects:
@@ -283,7 +298,8 @@ def places(zone: dict) -> int:
 @lru_cache(maxsize=1)
 def game_parking(map_folder: str = "Muldraugh, KY") -> tuple:
     """Parking zones of the game's own map: ((x, y, w, h), …)."""
-    f = GAME_MAPS / map_folder / "objects.lua"
+    from . import basecell
+    f = basecell.game_dir(map_folder) / "objects.lua"
     if not f.is_file():
         return ()
     rx = re.compile(r'type = "(?:ParkingStall|Vehicle)", x = (-?\d+), y = (-?\d+), z = 0, width = (\d+), height = (\d+)')
@@ -293,7 +309,7 @@ def game_parking(map_folder: str = "Muldraugh, KY") -> tuple:
 def check(zone: dict, project: dict | None = None, skip: int | None = None, map_folder: str = "Muldraugh, KY") -> dict:
     """Can the zone be there? -> {status: ok|warn|block, problems, warnings, zone, places}. skip: its own index
     in the project when it is being edited."""
-    from . import lotsrc, placement
+    from . import basecell, lotsrc, placement
     C = lotsrc.CELL
     problems, warnings = [], []
     known = names().get(zone["type"], ())
@@ -305,7 +321,7 @@ def check(zone: dict, project: dict | None = None, skip: int | None = None, map_
             problems.append(f"Перетинається із зоною {i + 1} того самого виду.")
     need = {(cx, cy) for x, y, w, h in zone["rects"]
             for cx in range(x // C, (x + w - 1) // C + 1) for cy in range(y // C, (y + h - 1) // C + 1)}
-    if any(not (GAME_MAPS / map_folder / f"{cx}_{cy}.lotheader").exists() for cx, cy in need):
+    if any(not basecell.has(basecell.world(project, map_folder), cx, cy) for cx, cy in need):
         problems.append("Частина зони лежить поза картою гри.")
     elif zone["type"] == VEHICLE:
         cells = {c: placement._cell(*c, map_folder, (project or {}).get("mod_id")) for c in need}
@@ -347,7 +363,13 @@ def _check_parking(zone: dict, cells: dict, problems: list, warnings: list) -> N
 # ------------------------------------------------------------------ the project
 
 def has_any(p: dict) -> bool:
-    return bool(p.get("game_zones"))
+    return bool(_all(p))
+
+
+def _all(p: dict) -> list[dict]:
+    """The zones drawn by hand and the car places of the project's parkings."""
+    from . import roads
+    return [*p.get("game_zones", []), *roads.zones_of(p)]
 
 
 def _put(p: dict, zone: dict, index: int | None) -> dict:
@@ -438,7 +460,7 @@ def _lstr(s: str) -> str:
 
 def lua(p: dict) -> str:
     rows = []
-    for q in p.get("game_zones", []):
+    for q in _all(p):
         car = f', dir = "{q["dir"]}", face = {"true" if q.get("face", True) else "false"}' if q["type"] == VEHICLE else ""
         for x, y, w, h in q["rects"]:
             rows.append(f'    {{ name = {_lstr(q["name"])}, type = "{q["type"]}", x = {x}, y = {y}, z = {q.get("z", 0)}, '
