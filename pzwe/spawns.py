@@ -16,8 +16,10 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
+from . import zones
+
 LUA_NAME = "WorldEdSpawns.lua"
-MAX_POINTS = 100
+MAX_POINTS = 1000
 SNAP = 6  # how far (squares) a point may be moved from an occupied square to a free one
 
 PROFESSIONS = [  # (the game's key, Ukrainian as in the game, English)
@@ -50,7 +52,7 @@ def region_name(p: dict) -> str:
 
 def make(x, y, z=0, professions=None) -> dict:
     x, y, z = int(x), int(y), int(z)
-    if not (0 <= x < 30000 and 0 <= y < 30000):
+    if not (0 <= x < zones.EDGE and 0 <= y < zones.EDGE):
         raise ValueError(f"координати поза картою: {x},{y},{z}")
     if not 0 <= z <= 31:
         raise ValueError("Точка появи може бути на землі або на поверсі будинку. Для бункера є «Почати гру тут».")

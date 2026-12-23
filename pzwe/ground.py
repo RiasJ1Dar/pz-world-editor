@@ -38,7 +38,7 @@ BY_CODE = {c: k for k, (c, _, _) in KINDS.items()}
 OWN = 32
 GRASS = {16: (0, 8, 16), 32: (24, 32, 40), 48: (48, 56, 64)}  # blends_grassoverlays_01: long, middle, short; six of each
 TREES = [f"vegetation_trees_01_{i}" for i in (8, 9, 10, 11)]  # the game's generator makes real trees of them
-RADIUS_MAX, SQUARES_MAX, CELLS_MAX = 24, 4 * C * C, 16
+RADIUS_MAX, SQUARES_MAX, CELLS_MAX = 24, 16 * C * C, 64
 _PLANTS = ("vegetation_", "e_", "jumbo_tree", "blends_grassoverlays", "f_")
 _COVER = ("blends_natural_", "blends_street_", "street_trafficlines", "floors_overlay_street")
 
@@ -106,7 +106,7 @@ def squares(shape: str = "brush", points=None, rect=None, radius: int = 1) -> se
     if shape == "area":
         rects = zones.area(rect, points)[1]
         if sum(w * h for _, _, w, h in rects) > SQUARES_MAX:
-            raise ValueError("Завелика ділянка землі: найбільше 512×512 квадратів за раз")
+            raise ValueError("Завелика ділянка землі: найбільше 1024×1024 квадратів за раз")
         return {(i, j) for x, y, w, h in rects for i in range(x, x + w) for j in range(y, y + h)}
     if shape != "brush" or not points:
         raise ValueError("Проведіть пензлем по карті")
@@ -155,8 +155,8 @@ def strokes(p: dict, list_: list[dict]) -> dict:
     for s in list_:
         r = paint(p, s["what"], s.get("shape", "brush"), s.get("points"), s.get("rect"), s.get("radius", 1))
         out = {k: out[k] + r[k] for k in out}
-    if len(p.get("ground", {}).get("cells", {})) > 256:
-        raise ValueError("Забагато клітинок із намальованою землею: найбільше 256")
+    if len(p.get("ground", {}).get("cells", {})) > 4096:
+        raise ValueError("Забагато клітинок із намальованою землею: найбільше 4096")
     return out
 
 
@@ -257,6 +257,8 @@ def _kind(p: dict, code: int) -> tuple[str, int] | None:
 def _border(cx: int, cy: int, side: str, map_folder: str) -> tuple:
     """The grounds along one side of a cell of the game's map."""
     d = basecell.folder(map_folder, cx, cy)
+    if d and d.parent == basecell.BLANK_DIR:  # plain ground: no need to read it
+        return (KINDS[basecell.parse(map_folder)[1]["ground"]][1][:2],) * C
     if d is None:
         return (None,) * C
     _, pk = lotbin.load(d, cx, cy)

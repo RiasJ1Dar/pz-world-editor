@@ -162,10 +162,19 @@ class Photos(unittest.TestCase):
         with mock.patch.dict("os.environ", {P.KEY: ""}), self.assertRaises(ValueError):
             P.search(50, 30, 150, True)
 
+    def test_closed_pictures(self):
+        shut = {k: v for k, v in SHOT.items() if k != "thumb_1024_url"} | {"computed_compass_angle": None}
+        with mock.patch.object(P, "_net", lambda url, limit: json.dumps({"data": [shut]} if "/images?" in url else shut).encode()):
+            d = P.search(50.4, 30.5005, 150, True)
+            self.assertEqual((d["items"], d["closed"]), ([], 1))
+            with self.assertRaisesRegex(ValueError, "закритий"):
+                P.photo_import("WETestPhotos", "123", agree=True)
+
     def test_only_mapillary_addresses(self):
-        for u in ("https://graph.mapillary.com/1?fields=id", SHOT["thumb_1024_url"]):
+        for u in ("https://graph.mapillary.com/1?fields=id", SHOT["thumb_1024_url"], "https://scontent.fiev25-1.fna.fbcdn.net/m1/v/p.jpg?x=1",
+                  "https://scontent.xx.fbcdn.net/m1/p.jpg"):
             P._host(u)
-        for u in ("http://graph.mapillary.com/1", "https://graph.mapillary.com.evil.com/", "https://fbcdn.net/", "https://a.xx.fbcdn.net/", "https://x@graph.mapillary.com/",
+        for u in ("http://graph.mapillary.com/1", "https://graph.mapillary.com.evil.com/", "https://fbcdn.net/", "https://a.xx.fbcdn.net/", "https://scontent.fna.fbcdn.net.evil.com/", "https://scontent.evil.com/", "https://x@graph.mapillary.com/",
                   "https://graph.mapillary.com:444/", "https://127.0.0.1/", "https://graph.mapillary.com/?access_token=1", "file:///c:/x"):
             with self.subTest(u=u), self.assertRaises(ValueError):
                 P._host(u)

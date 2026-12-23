@@ -148,8 +148,8 @@ def compute(x: int, y: int, z: int = 0, size: int = 32, time: str = "night", sky
     no square or the library could not look (unseen: how many of those)."""
     if size not in SIZES:
         raise ValueError(f"Розмір ділянки: {', '.join(map(str, SIZES))}")
-    if not -32 < z < 31:
-        raise ValueError("Рівень: від -31 до 30")
+    if not -32 <= z <= 31:
+        raise ValueError("Рівень: від -32 до 31")
     top = _sky(time, sky)
     if not _busy.acquire(blocking=False):
         raise ValueError("Освітлення вже рахується: зачекайте мить.")

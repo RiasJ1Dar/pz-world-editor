@@ -30,6 +30,9 @@ def _log_file():
 
 def main() -> int:
     args = sys.argv[1:]
+    if args == ["--worker"]:
+        from pzwe import workers
+        return workers.main()
     if "--mcp" in args:
         if sys.stderr is None:
             sys.stderr = _log_file()

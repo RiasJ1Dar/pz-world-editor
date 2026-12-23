@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from . import needs
 from .worldmap import TYPES, TYPES_EN
 
 CYR = re.compile(r"[А-Яа-яІіЇїЄєҐґ]")
@@ -136,7 +137,7 @@ WORDS = {
         "The house with its yard stands on the border of two map cells: such houses are not demolished yet",
     "У будинку є підвал: його теж не стане": "The house has a basement: it disappears too",
     "Порожня ділянка": "Empty plot", "Тут нема чого вирубувати": "Nothing to clear here",
-    "Завелика будівля (понад 120 клітинок)": "The building is too big (over 120 squares)",
+    "Завелика будівля (понад {} клітинок)": "The building is too big (over {0} squares)",
     "Будинок стоїть на межі двох клітинок карти (cell): такий поки не переношу":
         "The house stands on the border of two map cells: such houses are not moved yet",
     "На новому місці немає карти гри": "There is no game map at the new place",
@@ -184,7 +185,60 @@ WORDS = {
 WORDS.update({TYPES[k][0].lower(): TYPES_EN[k].lower() for k in TYPES})
 WORDS.update({k.lower(): v.lower() for k, v in list(WORDS.items()) if len(k.split()) <= 3 and k[:1].isupper()})
 
+WORDS.update({
+    "Зупинено": "Stopped",
+    "окремий світ": "a world of its own",
+    "поруч із картою гри": "beside the map of the game",
+    "Продовження карти міста": "Going on with the map of a town",
+    "Ширина": "Width",
+    "Довжина": "Length",
+    "Поверхи": "Floors",
+    "Підвали": "Basements",
+    "Число варіанта": "Number of the variant",
+    "Під'їзди": "Entrances",
+    "Квартир на поверсі в під'їзді": "Flats per floor of an entrance",
+})
+WORDS.update({q["uk"]: q["en"] for q in needs.NEEDS.values()})
+
 MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {1}… may change order)
+    "Звірено із супутником: ліс збігається на {} %": "Compared with the satellite: woods agree by {0} %",
+    "Звірено із супутником: поля збігаються на {} %": "Compared with the satellite: fields agree by {0} %",
+    "Із супутника додано ліс і гаї, яких немає в OpenStreetMap: {} га": "Woods and groves OpenStreetMap lacks, added from the satellite: {0} ha",
+    "Супутникові знімки зараз недоступні: колір полів узято навмання": "Satellite pictures cannot be reached now: the colours of the fields are guessed",
+    "Супутникові знімки зараз недоступні": "Satellite pictures cannot be reached now",
+    # room for the map, its road to the game (worldroom.py, link.py, roads.py)
+    "Карта лежить на карті «{}»: разом в одному світі вони не працюватимуть.": "The map lies on the map “{0}”: they will not work together in one world.",
+    "Карта лежить на карті гри: виберіть для неї інше місце.": "The map lies on the game's map: choose another place for it.",
+    "Поруч із картою гри є вільне місце.": "There is free room beside the game's map.",
+    "Вільного місця поруч із картою гри не вистачить: найбільша карта, що ще влізе, — {} × {}.": "There is not enough room beside the game's map: the biggest map that still fits is {0} × {1}.",
+    "Влізе замість міста гри: {} (зникне будинків гри: {}).": "It fits in the place of a town of the game: {0} (houses of the game lost: {1}).",
+    "Змінити місце можна на вкладці «Проєкт», «Де грати».": "The place is changed on the Project tab, “Where to play”.",
+    "На цьому місці вже стоїть інша ваша карта: {}": "Another map of yours already stands there: {0}",
+    "Дорогу до гри можна прокласти лише для карти, що лежить у світі гри": "A road to the game can only be laid for a map that lies in the game's world",
+    "У проєкті немає нової карти": "The project has no new map",
+    "За один раз можна додати до {} закладів": "At most {0} places can be added at once",
+    "Немає такого закладу: {}": "There is no such place: {0}",
+    "Напишіть адресу закладу": "Type the address of the place",
+    "{}: номера цього будинку на карті немає, узято найбільший будинок вулиці": "{0}: the map has no such house number, the biggest house of the street was taken",
+    "{}: такого місця на карті не знайдено": "{0}: no such place was found on the map",
+    "Немає такого виду дороги": "There is no such kind of road",
+    "Опора стоїть на дорозі, у воді чи в будинку: пересуньте точку.": "A tower stands on a road, in water or in a house: move the point.",
+    "Лінія заходить на іншу вашу карту: {}.": "The line goes onto another map of yours: {0}.",
+    "Тут порожньо: під лінію програма додасть клітинки рівної землі.": "Nothing is here: the program will add cells of plain ground under the line.",
+    "Лінія електропередачі йде лише рівно на північ, південь, схід чи захід: додайте точку на повороті": "A power line goes straight north, south, east or west only: add a point at the bend",
+    "Між опорами має бути щонайменше 12 квадратів": "There must be at least 12 squares between towers",
+    "Відстань між опорами: від 40 до 2000": "Between towers: from 40 to 2000",
+    # worlds that already use the mod (worlds.py, savefix.py)
+    "Немає такого світу: {}": "There is no such world: {0}",
+    "{}: це посилання на іншу теку, його не чіпаємо": "{0}: this is a link to another folder, it is left alone",
+    "У світі «{}» немає цього мода": "The world “{0}” does not have this mod",
+    "Перестворення світу треба підтвердити двічі": "Making a world anew has to be confirmed twice",
+    "Світ зараз відкритий: закрийте гру або сервер і спробуйте ще раз": "The world is open now: close the game or the server and try again",
+    "Це окремий світ: зі старого світу в нього не потрапити.": "This is a world of its own: it cannot be reached from an old world.",
+    "Місто гри замінено іншим: у старому світі лишилися б сліди старих будинків.": "A town of the game was replaced: an old world would keep traces of its old houses.",
+    "Зони (худоба, стежки тварин, паркінги, багатший і бідніший лут) гра читає лише під час створення світу.": "The game reads zones (livestock, animal paths, parkings, richer and poorer loot) only when a world is made.",
+    "Межа міста не потрапляє на карту: виберіть місто ще раз": "The border of the town is not on the map: choose the town again",
+    "Карту міста ще не доробили: спершу натисніть «Продовжити»": "The map of the town is not finished: press “Continue” first",
     # real places (osm.py, realmap.py)
     "Для цього потрібен інтернет: дозвольте редактору звертатися до серверів OpenStreetMap": "This needs the internet: allow the editor to ask the servers of OpenStreetMap",
     "Забагато даних для цієї ділянки: зменште її": "Too much data for this area: make it smaller",
@@ -192,6 +246,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Пошук місць не відповів. Спробуйте ще раз трохи пізніше": "The search for places did not answer. Try again a little later",
     "Немає такого аркуша мапи": "There is no such sheet of the map",
     "Сервер мапи не відповів": "The map server did not answer",
+    "Межа міста незрозуміла: виберіть квадрат вручну": "The border of the town is unclear: choose the square by hand",
+    "На карті немає меж такого міста": "The map has no border of such a town",
     "Ділянка має лежати між 179° заходу й сходу та 84° півдня й півночі": "The area must lie between 179° west and east and 84° south and north",
     "Завелика ділянка для одного разу: зменште розмір карти або масштаб": "The area is too big for one time: choose a smaller map or scale",
     "Сервери OpenStreetMap не відповіли або перевантажені. Спробуйте пізніше, зменште ділянку або відкрийте файл із даними": "The servers of OpenStreetMap did not answer or are overloaded. Try later, take a smaller area or open a file with the data",
@@ -209,10 +265,13 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Рейки в грі йдуть лише рівно по сторонах світу: навскісні ділянки залізниці стали насипом із гравію": "Rails in the game run only straight along the axes: slanting parts of the railway became a gravel bank",
     "Доріг забагато для одного проєкту: найдрібніші стежки пропущено": "Too many roads for one project: the smallest paths were left out",
     "Будинків забагато для одного разу: поставлено {} найбільших": "Too many houses for one time: the {0} biggest were put",
-    "Без місця або без схожого будинку в грі лишилося будівель: {}": "Buildings without room or without a similar house in the game: {0}",
+    "Будинків, яких немає в OpenStreetMap, додано за знімками згори: {}": "Houses OpenStreetMap does not have, added from pictures from the air: {0}",
+    "В OpenStreetMap тут майже немає будинків, а сервер із будинками за знімками згори не відповів: спробуйте пізніше": "OpenStreetMap has almost no houses here, and the server with houses from pictures from the air did not answer: try again later",
+    "Зробити заново можна лише карту справжнього міста чи села": "Only the map of a real town or village can be made anew",
+    "Будівель у даних: {}, з них на карті: {} ({} %). Решта менша за найменший будинок гри, стоїть просто на дорозі або зрослася із сусідньою": "Buildings in the data: {0}, on the map: {1} ({2} %). The others are smaller than the smallest house of the game, stand right on a road or are grown together with a neighbour",
     # a new map (newmap.py)
     "Для карти такого розміру немає вільного місця": "There is no free place for a map of this size",
-    "Розмір карти: від 256 до 2048 з кроком 256": "Size of the map: 256 to 2048 in steps of 256",
+    "Розмір карти: від 256 до 4096 з кроком 256": "Size of the map: 256 to 4096 in steps of 256",
     "Невідомий вид нової карти": "Unknown kind of new map",
     "Ліс: від 0 до 100": "Forest: 0 to 100",
     "Зомбі: від 0 до 255": "Zombies: 0 to 255",
@@ -230,6 +289,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Забагато точок: найбільше {}": "Too many points: at most {0}",
     "Лінія виходить за край карти": "The line leaves the map",
     "Лінія виходить за край карти.": "The line leaves the map.",
+    "Ширина в кінці: від 0 до 32 (0 — така сама)": "Width at the end: 0 to 32 (0 means the same)",
     "Ширина: від 1 до 32": "Width: 1 to 32",
     "Колія йде лише рівно на північ, південь, схід чи захід: додайте точку на повороті": "A railway only runs straight north, south, east or west: add a point at the turn",
     "Немає такого паркану": "There is no such fence",
@@ -266,7 +326,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Невідомий вид району": "Unknown kind of district",
     "Щільність: від 5 до 100": "Density: 5 to 100",
     "Відстань від дороги: від 2 до 20": "Distance from the road: 2 to 20",
-    "Поверхи: від 1 до 8, найменше не більше за найбільше": "Floors: 1 to 8, the least not above the most",
+    "Поверхи: від 1 до {}, найменше не більше за найбільше": "Floors: 1 to {0}, the least not above the most",
     "Ділянка району: від 20 до {} квадратів у кожен бік": "Area of a district: 20 to {0} squares a side",
     "Немає такого району в проєкті": "There is no such district in the project",
     "На ділянці немає доріг: спершу намалюйте дорогу, а будинки стануть уздовж неї": "There are no roads in the area: draw a road first, the houses will stand along it",
@@ -364,7 +424,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Цей шар замкнено: відімкніть його в списку шарів проєкту": "This layer is locked: unlock it in the project's list of layers",
     "Немає такого шару": "There is no such layer",
     "Пошкоджений малюнок землі в проєкті": "The painted ground in the project is damaged",
-    "Завелика ділянка землі: найбільше 512×512 квадратів за раз": "The area is too big: at most 512×512 squares at once",
+    "Завелика ділянка землі: найбільше 1024×1024 квадратів за раз": "The area is too big: at most 1024×1024 squares at once",
     "Проведіть пензлем по карті": "Draw on the map with the brush",
     "Розмір пензля: від 1 до 24": "Brush size: 1 to 24",
     "Завеликий мазок: зробіть його коротшим": "The stroke is too big: make it shorter",
@@ -372,7 +432,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Забагато різних покриттів у проєкті: найбільше 224": "Too many different floors in the project: at most 224",
     "Тут немає карти гри": "The game's map does not reach here",
     "Завелика ділянка: зачіпає {} клітинок карти, найбільше {}": "The area is too big: it touches {0} map cells, at most {1}",
-    "Забагато клітинок із намальованою землею: найбільше 256": "Too many cells with painted ground: at most 256",
+    "Забагато клітинок із намальованою землею: найбільше 4096": "Too many cells with painted ground: at most 4096",
     "Намальована земля: {} кв.": "Painted ground: {0} squares",
     "Предмети й рослини на карті: {}": "Things and plants on the map: {0}",
     "У грі немає плитки «{}»": "The game has no tile “{0}”",
@@ -392,9 +452,9 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "невідомий тип зони: {}": "unknown zone type: {0}",
     "Назва зони: до {} символів, без керівних": "Zone name: up to {0} characters, no control characters",
     "Багатокутник має мати від 3 до {} вершин": "A polygon must have from 3 to {0} corners",
-    "Зона завелика: до {} клітинок на сторону": "The zone is too big: up to {0} squares per side",
     "Назви «{}» у файлах гри немає: зона діятиме лише з модом, який її додає.":
         "The game's files have no name “{0}”: the zone will work only with a mod that adds it.",
+    "Завелика стоянка: зробіть її меншою або поділіть на кілька.": "The parking is too big: make it smaller or split it into several.",
     "Перетинається із зоною {} того самого виду.": "Overlaps zone {0} of the same kind.",
     "Тут уже є стоянка гри (зон: {}): машин може стати більше, ніж місць.":
         "The game already has parking here (zones: {0}): there may be more cars than places.",
@@ -427,6 +487,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
         "The basements of mods {0} and {1} overlap at {2},{3}: the game places only one of them",
     "Мод {} змінює карту там, де мод {} ставить підвал ({},{})":
         "Mod {0} changes the map where mod {1} places a basement ({2},{3})",
+    "Карти модів {} і {} лежать одна на одній, спільних клітинок: {}. Разом вони не працюватимуть: у кожній клітинці діятиме лише та, що вище в Map=":
+        "The maps of the mods {0} and {1} lie on each other, cells in common: {2}. They will not work together: in each cell only the one higher in Map= counts",
     "Моди {} і {} обидва замінюють клітинку карти {},{}: діятиме лише одна з них (порядок задає Map=)":
         "Mods {0} and {1} both replace map cell {2},{3}: only one of them takes effect (Map= sets the order)",
     "Підвал мода {} на {},{} стоїть у клітинці, яку замінює мод {}: гра його не поставить, якщо карта цього мода є в Map=":
@@ -553,7 +615,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Гра не може прочитати модель": "The game cannot read the model",
     "Час доби: {}": "Time of day: {0}",
     "Розмір ділянки: {}": "Size of the area: {0}",
-    "Рівень: від -31 до 30": "Level: from -31 to 30",
+    "Рівень: від -32 до 31": "Level: from -32 to 31",
     "Освітлення вже рахується: зачекайте мить.": "The light is being counted already: wait a moment.",
     "Колір неба: три числа від 0 до 1": "Sky colour: three numbers from 0 to 1",
     "У грі немає файлу {}: перевірте файли гри у Steam": "The game has no file {0}: verify the game files in Steam",
@@ -586,6 +648,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "{}: про те, чого не видно, value і confidence не пишуть": "{0}: what is not seen has no value and no confidence",
     "{}: confidence без value не має змісту": "{0}: confidence means nothing without value",
     "hidden_facades: щонайбільше 8 назв": "hidden_facades: at most 8 names",
+    "Цей знімок закритий: Mapillary не дає самої картинки. Виберіть інший": "This picture is closed: Mapillary does not give the image. Choose another one",
     "Mapillary дав непідтримувану адресу": "Mapillary gave an address that is not supported",
     "Mapillary не відповів: перевірте інтернет і ключ": "Mapillary did not answer: check the internet and the key",
     "Для пошуку в Mapillary потрібен ключ у змінній {}. Свої фото працюють без нього.": "To search Mapillary a key is needed in the variable {0}. Your own photos work without it.",
@@ -696,6 +759,44 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Ця плитка з іншого мода: без «{}» ваш мод не запуститься.": "This tile is from another mod: yours does not start without “{0}”.",
     "Свої плитки: {}.": "Own tiles: {0}.",
     "Номер набору плиток {} уже зайняв мод «{}»: разом вони не працюватимуть.": "The mod “{1}” already uses the tileset number {0}: they will not work together.",
+    # maps of whole towns, the generator of buildings
+    "Програма ще будує «{}»: дочекайтеся кінця або відкрийте той проєкт і зупиніть роботу":
+        "The program is still building \"{0}\": wait for the end, or open that project and stop the work",
+    "Не вистачає місця на диску гри: потрібно {} МБ, вільно {} МБ": "Not enough room on the disk of the game: {0} MB needed, {1} MB free",
+    "Мод ще не збережено: {}. Натисніть «Зберегти мод» і повторіть": "The mod is not saved yet: {0}. Press \"Save mod\" and try again",
+    "Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть": "The game is holding the files of this mod. Close Project Zomboid and try again",
+    "Мод не вдалося скопіювати в гру ({}). Попередню версію повернуто": "The mod could not be copied into the game ({0}). The version before is back in its place",
+    "Програма ще зайнята попереднім завданням: дочекайтеся кінця або зупиніть його": "The program is still busy with the last job: wait for its end or stop it",
+    "Бракує пам'яті. Закрийте інші програми й натисніть «Продовжити»: зроблене збережено": "Not enough memory. Close other programs and press “Go on”: what is done is kept",
+    "Невідома робота: {}": "Unknown job: {0}",
+    "Для цього місця немає готового файлу з даними": "There is no ready file with data for this place",
+    "Файл області завеликий: {} МБ, найбільше {}": "The file of the region is too big: {0} MB, at most {1}",
+    "Файл області завеликий": "The file of the region is too big",
+    "Список областей OpenStreetMap не завантажився. Спробуйте трохи пізніше": "The list of OpenStreetMap regions did not load. Try a little later",
+    "Завантаження обірвалося. Натисніть ще раз: воно продовжиться з того самого місця": "The download broke off. Press again: it goes on from the same place",
+    "Файл області завантажився з помилкою. Спробуйте ще раз": "The file of the region came damaged. Try again",
+    "Немає такого вигляду будинків: {}": "There is no such look of houses: {0}",
+    "Перевірка прибрала будинки, що стояли не на місці: {}": "The final check took away houses that stood in a wrong place: {0}",
+    "на дорозі {}": "on a street or rails {0}",
+    "у воді {}": "in the water {0}",
+    "в іншому будинку {}": "in another house {0}",
+    "Перевірено всі будинки ({}): жоден не стоїть на дорозі, на колії, у воді чи в іншому будинку":
+        "All houses checked ({0}): none stands on a street, on rails, in the water or in another house",
+    "Щоб у місті було що шукати, додано: {}": "Added so that the town is worth searching: {0}",
+    "Для карти такого розміру поруч із картою гри немає вільного місця: виберіть окремий світ або місто гри, замість якого вона стане": "There is no free place of this size beside the map of the game: choose a world of its own or a town of the game to put it in place of",
+    "Розмір карти: від 256 до {} з кроком 256": "Size of the map: from 256 to {0} in steps of 256",
+    "Нова карта: {}×{} квадратів, {}": "New map: {0}×{1} squares, {2}",
+    "Місто гри можна замінити лише у світі гри, а не в окремому світі": "A town of the game can be replaced only in the world of the game, not in a world of its own",
+    "Такого міста у грі немає": "The game has no such town",
+    "Цей проєкт зараз будується. Дочекайтеся кінця або зупиніть роботу": "This project is being built now. Wait for the end or stop the job",
+    "{}: від {} до {}": "{0}: from {1} to {2}",
+    "Для сходів замало місця: потрібно хоча б 5 квадратів уздовж і 3 впоперек": "Too little room for stairs: at least 5 squares along and 3 across are needed",
+    "Немає такого призначення будівлі: {}": "There is no such use of a building: {0}",
+    "Немає такої форми будівлі: {}": "There is no such shape of a building: {0}",
+    "Немає такого стилю: {}": "There is no such style: {0}",
+    "Для такої форми потрібно хоча б 10×10 квадратів": "This shape needs at least 10×10 squares",
+    "Щонайбільше 8 квартир на поверсі: зменште кількість під'їздів або квартир": "At most 8 flats per floor: fewer entrances or flats",
+    "Немає такого розташування: {}": "There is no such layout: {0}",
 }
 
 

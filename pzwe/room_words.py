@@ -219,6 +219,7 @@ barbequestore=товари для барбекю|barbecue store
 dinerbackroom=закусочна: підсобка|diner back room
 hotdogstand=кіоск із хотдогами|hot dog stand
 optometrist=оптика|optometrist
+glassesstore=оптика|glasses store
 housewarestore=господарські товари|housewares store
 spiffosstorage=Spiffo's: склад|Spiffo's storage
 spiffosaesthetic=Spiffo's: оформлення|Spiffo's decor room

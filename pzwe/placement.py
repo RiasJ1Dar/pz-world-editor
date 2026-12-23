@@ -269,7 +269,7 @@ def check(name: str, x: int, y: int, project: dict | None = None, map_folder: st
     if not under:
         for X in range(fx, fx + fw):
             for Y in range(fy, fy + fh):
-                if any(_square_tiles(cells, X, Y, z) for z in range(-8, 0)):
+                if any(_square_tiles(cells, X, Y, z) for z in range(-32, 0)):
                     problems.append(f"Під землею є тайли (наприклад, на {X},{Y}).")
                     break
             else:
@@ -434,6 +434,8 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     if not re.match(r"^[A-Za-z0-9_\-]+$", mod_id):
         raise ValueError("Назва мода: лише латинські літери, цифри, _ і -")
     root = check_writable(mods_dir / mod_id)
+    from . import worldroom
+    place = worldroom.say(p) if mods_dir == MODS_DIR else []
     if p.get("new_map", {}).get("alone") and not p.get("spawn_points"):
         raise ValueError("Окремій карті потрібна хоча б одна точка появи: додайте її на вкладці «Проєкт»")
     from . import cellrules, decor, extras, ground, house_copy, newmap, objects, owntiles, roads, spawns, zones
@@ -461,7 +463,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
                           *objects.write(root, mod_id, p), *owntiles.write(root, p), basements.write_lifts(root, mod_id, lifts)) if f]
         from . import savefix
         savefix.write_plan(root, p)  # moved, demolished or cleared houses
-        return {"mod": str(root), "files": [str(info)] + ex, "warnings": [],
+        return {"mod": str(root), "files": [str(info)] + ex, "warnings": place,
                 "project_file": str(root / PROJECT_FILE)}
     if not p.get("placements"):
         raise ValueError("У проєкті немає жодного розміщення")
@@ -488,6 +490,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
         if f:
             r["files"].append(f)
     r["project_file"] = str(root / PROJECT_FILE)
+    r["warnings"] = [*r.get("warnings", []), *place]
     return r
 
 

@@ -42,6 +42,8 @@ def _hit(q: dict, box) -> bool:
 def kept(p: dict, have: set[tuple[int, int]], map_folder: str = "Muldraugh, KY") -> list[dict]:
     """The game's places in the cells `have`, without those of demolished houses and those under a new house."""
     gone = [r.get("deep") or r["bbox"] for k in ("demolished", "moved") for r in p.get(k, []) if r.get("bbox")]
+    from . import newmap
+    have = have - newmap.own_cells(p)  # a map of its own has none of the game's houses
     return [q for q in places(map_folder) if (q["x"] // C, q["y"] // C) in have and not any(_hit(q, b) for b in gone)]
 
 

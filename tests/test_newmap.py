@@ -45,7 +45,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(left, {0, WATER})  # the river stays under its bridges
 
     def test_refused(self):
-        for bad in ({"size": 300}, {"size": 2304}, {"base": "x"}, {"look": "x"}, {"forest": 101}, {"zombies": -1}, {"at": [41, 40]}, {"at": [-1, 0]}):
+        for bad in ({"size": 300}, {"size": 20736}, {"base": "x"}, {"look": "x"}, {"forest": 101}, {"zombies": -1}, {"at": [41, 40]}, {"at": [-1, 0]}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 newmap.options(**bad)
         p = {}

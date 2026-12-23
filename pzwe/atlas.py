@@ -10,6 +10,7 @@ The small-scale picture of the map (pyramid.zip) is drawn by the game's authors 
 """
 from __future__ import annotations
 
+import shutil
 import struct
 from functools import lru_cache
 from pathlib import Path
@@ -152,8 +153,10 @@ def write(folder: Path, name: str, maps: dict[tuple[int, int], list[tuple]]) -> 
         Path(f"{xml}.bin").unlink(missing_ok=True)
         return
     data = to_bytes(maps)
-    xml.write_text(to_xml(maps), encoding="utf-8", newline="\n")
-    Path(f"{xml}.bin").write_bytes(data)
+    for f, b in ((Path(f"{xml}.bin"), data), (xml, to_xml(maps).encode("utf-8"))):  # never half a file, however full the disk
+        t = Path(f"{f}.tmp")
+        t.write_bytes(b)
+        t.replace(f)
 
 
 # ------------------------------------------------------------------ the project's houses
@@ -222,9 +225,21 @@ def rooms_feature(h: lotsrc.Header, box: list[int], cx: int, cy: int) -> list[tu
     return [("Polygon", [r], [("building", "Residential")]) for r in outline(squares)] if squares else []
 
 
+def moved_features(m: dict, h: lotsrc.Header, map_folder: str) -> list[tuple]:
+    """What a house the project put looks like on the paper map; h = the cell it stands in."""
+    from . import district, house_copy
+    cx, cy = m["cell"]
+    if not m.get("source"):
+        b = house_copy._cut(*m["src"], district.MARGIN, map_folder)
+        if b["map"]:
+            dx, dy = m["to"][0] - b["bbox"][0], m["to"][1] - b["bbox"][1]
+            return [_shift(f, dx - cx * CELL, dy - cy * CELL) for f in b["map"]]
+    return rooms_feature(h, m["bbox"], cx, cy)
+
+
 def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY") -> int:
     """Write the in-game map of the cells where the project demolished houses or put new ones. Returns their number."""
-    from . import lotbin, newmap, placement
+    from . import bigmap, lotbin, newmap
     mine = folder / FILES[0]
     if mine.exists() and MARK not in mine.read_text(encoding="utf-8", errors="replace")[:400]:
         return 0
@@ -232,8 +247,17 @@ def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY") -> int:
     todo = {c for c in todo if (folder / f"{c[0]}_{c[1]}.lotheader").exists()}
     game = GAME_MAPS / map_folder
     maps, forest, own = {}, {}, newmap.own_cells(p)
+    base = bigmap.folder(p)
+    if base and not any(p.get(k) for k in ("demolished", "moved", "ground", "lines")) and todo <= own:
+        for name in FILES:
+            for n in (name, f"{name}.bin"):
+                if (base / n).exists():
+                    shutil.copy2(base / n, folder / n)
+        return len(todo)
     for cx, cy in sorted(todo):
         fs, wood = newmap.features(p, cx, cy) if (cx, cy) in own else (read_cell(game / "worldmap.xml.bin", cx, cy), None)
+        if base and (cx, cy) in own:
+            fs, wood = read_cell(base / f"{FILES[0]}.bin", cx, cy) + fs, read_cell(base / f"{FILES[1]}.bin", cx, cy) + wood
         for r in p.get("demolished", []):
             if r["cell"] == [cx, cy]:
                 x, y, w, h = r["bbox"]
@@ -241,11 +265,7 @@ def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY") -> int:
         for m in p.get("moved", []):
             if m["cell"] != [cx, cy]:
                 continue
-            new, b = [], None if m.get("source") else placement.building_at(*m["src"], map_folder)
-            if b:
-                dx, dy = m["to"][0] - b["bbox"][0], m["to"][1] - b["bbox"][1]
-                new = [_shift(f, dx - cx * CELL, dy - cy * CELL) for f in house_features(b, map_folder)]
-            fs += new or rooms_feature(lotbin.load(folder, cx, cy)[0], m["bbox"], cx, cy)
+            fs += moved_features(m, lotbin.load(folder, cx, cy)[0], map_folder)
         if fs:
             maps[cx, cy] = fs
             wood = read_cell(game / "worldmap-forest.xml.bin", cx, cy) if wood is None else wood

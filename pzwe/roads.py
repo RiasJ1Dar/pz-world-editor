@@ -13,18 +13,21 @@ from __future__ import annotations
 import json
 import math
 from functools import lru_cache
+from itertools import repeat
 
-from . import basecell, ground, house_copy, lotbin, tileprops
+from . import basecell, ground, house_copy, lotbin, power, tileprops
 
 C = 256
 MAP = "Muldraugh, KY"
-LINES_MAX, POINTS_MAX, SQUARES_MAX, CELLS_MAX = 3000, 256, 100_000, 24
+LINES_MAX, POINTS_MAX, SQUARES_MAX, CELLS_MAX = 200_000, 4096, 1_000_000, 256
 CURB, LINE, FENCE, GATE, RAIL = "street_curbs_01_", "street_trafficlines_01_", "fencing_01_", "fixtures_doors_fences_01_", "industry_railroad_01_"
 # is road: the square itself, east, south, south-east -> the curb on the square
 CURBS = {(0, 1, 1, 1): 0, (0, 0, 0, 1): 1, (1, 0, 0, 0): 2, (1, 1, 1, 0): 3, (1, 0, 1, 1): 4, (1, 1, 0, 1): 5, (0, 1, 0, 0): 6,
          (0, 0, 1, 0): 7, (0, 0, 1, 1): 8, (0, 1, 0, 1): 9, (1, 1, 0, 0): 10, (1, 0, 1, 0): 11}
 ASPHALT = {(ground.S, b) for b in (0, 32, 64, 80, 96)}
+MIDDLE = {"floors_exterior_street_01_16", "floors_exterior_street_01_17"}  # asphalt too: between the two yellow lines of a highway
 W, N, E, S = 0, 2, 4, 6  # a marking along a side of a square: first tile of the colour + side
+DOUBLE = "double"  # the middle of the game's highways: two yellow lines two squares apart
 COLOURS = {"white": 0, "white_new": 8, "yellow": 16, "yellow_new": 24}
 DECK = "blends_street_01_80"
 GUARD = {"N": FENCE + "1", "W": FENCE + "2"}
@@ -57,14 +60,17 @@ FENCES = {
 WIDE = {"N": (2, 3, 10, 11), "W": (1, 0, 9, 8)}  # leaves of a closed wide gate, west to east and north to south
 GATES = {"single": 1, "wide": 4}
 
+GLADE = 9  # squares without trees on both sides of a power line
+_TREES = ("vegetation_trees", "e_", "jumbo_tree")
 KINDS = {"road": ("Дорога", "Road"), "rail": ("Колія", "Railway"), "fence": ("Паркан", "Fence"), "parking": ("Парковка", "Parking"),
-         "zebra": ("Перехід", "Crossing")}
+         "zebra": ("Перехід", "Crossing"), "power": ("Лінія електропередачі", "Power line")}
 _ROAD = {"kind": "road", "surface": "asphalt", "width": 8}
 PRESETS = [
     ("street", "Вулиця", "Street", {**_ROAD, "curb": True, "center": "yellow", "walk": 2, "drains": True}),
     ("street_lit", "Вулиця з ліхтарями", "Street with lamps", {**_ROAD, "curb": True, "center": "yellow", "walk": 2, "drains": True, "lamps": 20}),
     ("lane", "Провулок", "Side street", {**_ROAD, "surface": "asphalt_dark", "width": 6, "curb": True}),
     ("highway", "Шосе", "Highway", {**_ROAD, "center": "yellow", "edge": "white"}),
+    ("trunk", "Траса, 4 смуги", "Highway, 4 lanes", {**_ROAD, "width": 14, "center": DOUBLE, "curb": True, "walk": 1, "walk_surface": "floors_exterior_tilesandstone_01_3"}),
     ("drive", "Заїзд", "Driveway", {**_ROAD, "surface": "asphalt_light", "width": 4}),
     ("dirt", "Ґрунтова дорога", "Dirt road", {**_ROAD, "surface": "dirt", "width": 4, "curve": True}),
     ("path", "Стежка", "Path", {**_ROAD, "surface": "gravel", "width": 2, "curve": True}),
@@ -75,14 +81,16 @@ PRESETS = [
     ("rail", "Залізниця", "Railway", {"kind": "rail", "surface": "gravel", "width": 5}),
     ("parking", "Парковка", "Parking", {"kind": "parking", "surface": "asphalt", "dir": "N", "color": "white", "zone": True}),
     ("zebra", "Пішохідний перехід", "Crossing", {"kind": "zebra", "width": 2}),
+    ("power", "Лінія електропередачі", "Power line", {"kind": "power", "span": 300}),
 ]
 DEFAULTS = {
-    "road": {"surface": "asphalt", "width": 8, "curve": False, "curb": False, "center": "", "edge": "", "walk": 0, "walk_surface": "gravel",
+    "road": {"surface": "asphalt", "width": 8, "narrow": 0, "curve": False, "curb": False, "center": "", "edge": "", "walk": 0, "walk_surface": "gravel",
              "lamps": 0, "drains": False, "bridge": False, "level": 0, "access": "", "guard": False, "piers": 0},
     "rail": {"surface": "gravel", "width": 5},
     "fence": {"style": "picket", "gates": []},
     "parking": {"surface": "asphalt", "dir": "N", "color": "white", "zone": True, "cars": "parkingstall"},
     "zebra": {"width": 2},
+    "power": {"span": 300},
 }
 
 
@@ -124,6 +132,10 @@ def make(line: dict) -> dict:
     if "width" in out:
         out["width"] = int(out["width"])
         _bad(not 1 <= out["width"] <= 32, "Ширина: від 1 до 32")
+    if "narrow" in out:
+        out["narrow"] = int(out["narrow"] or 0)
+        _bad(not 0 <= out["narrow"] <= 32, "Ширина в кінці: від 0 до 32 (0 — така сама)")
+        out["narrow"] = 0 if out["narrow"] == out["width"] or line.get("level") else out["narrow"]
     if "surface" in out:
         s = out["surface"]
         _bad(s not in ground.KINDS and not (tileprops.exists(s) and tileprops.is_floor(s)), "Це не покриття землі: виберіть підлогу з каталогу")
@@ -142,7 +154,13 @@ def make(line: dict) -> dict:
         pts, (w, h) = [[x0, y0], [x1, y1]], STALL[out["dir"]]
         _bad(x1 - x0 + 1 < w or y1 - y0 + 1 < h, "Тут не вміщується жодне місце для машини: потрібно 3×5 клітинок (на північ чи південь) "
                                                  "або 5×3 (на схід чи захід)")
+        _bad((x1 - x0 + 1) * (y1 - y0 + 1) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
         out["zone"] = bool(out["zone"])
+    elif kind == "power":
+        _bad(not straight, "Лінія електропередачі йде лише рівно на північ, південь, схід чи захід: додайте точку на повороті")
+        _bad(any(math.dist(a, b) < 12 for a, b in zip(pts, pts[1:])), "Між опорами має бути щонайменше 12 квадратів")
+        out["span"] = int(out["span"])
+        _bad(not 40 <= out["span"] <= 2000, "Відстань між опорами: від 40 до 2000")
     else:
         _bad(len(pts) != 2 or not straight, "Перехід — це одна пряма лінія впоперек дороги")
     out["points"] = pts
@@ -160,7 +178,7 @@ def _road(out: dict, pts: list, straight: bool) -> None:
     _bad(not -4 <= out["level"] <= 7, "Поверх моста: від -4 до 7")
     for k in ("center", "edge"):
         out[k] = out[k] or ""
-        _bad(out[k] and out[k] not in COLOURS, "Немає такого кольору розмітки")
+        _bad(out[k] and out[k] not in COLOURS and (k, out[k]) != ("center", DOUBLE), "Немає такого кольору розмітки")
     w = out["walk_surface"]
     _bad(w not in ground.KINDS and not (tileprops.exists(w) and tileprops.is_floor(w)), "Це не покриття землі: виберіть підлогу з каталогу")
     lv, acc = out["level"], out["access"] or ""
@@ -227,8 +245,11 @@ def _smooth(pts: list) -> list[tuple[float, float]]:
     return out + [tuple(pts[-1])]
 
 
-def strip(pts: list, width: int, curve: bool = False) -> set[tuple[int, int]]:
-    """The squares of a line. A straight piece has square ends, turns and slants are rounded."""
+def strip(pts: list, width: int, curve: bool = False, narrow: int = 0) -> set[tuple[int, int]]:
+    """The squares of a line. A straight piece has square ends, turns and slants are rounded. narrow: the width at its last point,
+    which the road comes to little by little."""
+    if narrow and narrow != width:
+        return _wedge(_smooth(pts) if curve and len(pts) > 2 else pts, width, narrow)
     lo, hi = width // 2, (width - 1) // 2
     out: set = set()
     if curve and len(pts) > 2:
@@ -256,8 +277,31 @@ def strip(pts: list, width: int, curve: bool = False) -> set[tuple[int, int]]:
         n = max(1, math.ceil(2 * max(abs(b[0] - a[0]), abs(b[1] - a[1]))))
         for k in range(n + 1):
             x, y = a[0] + (b[0] - a[0]) * k / n + mid, a[1] + (b[1] - a[1]) * k / n + mid
-            out |= {(i, j) for i in range(math.floor(x - r), math.ceil(x + r) + 1) for j in range(math.floor(y - r), math.ceil(y + r) + 1)
-                    if (i + .5 - x) ** 2 + (j + .5 - y) ** 2 <= r * r + 1e-9}
+            for j in range(math.floor(y - r), math.ceil(y + r) + 1):
+                d = r * r + 1e-9 - (j + .5 - y) ** 2
+                if d >= 0:
+                    d = math.sqrt(d)
+                    out.update(zip(range(math.ceil(x - d - .5), math.floor(x + d - .5) + 1), repeat(j)))
+        _bad(len(out) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
+    return out
+
+
+def _wedge(path: list, wide: float, last: float) -> set[tuple[int, int]]:
+    out: set = set()
+    whole, gone, mid = sum(math.dist(a, b) for a, b in zip(path, path[1:])) or 1, 0.0, 0.5 if wide % 2 else 0.0
+    for a, b in zip(path, path[1:]):
+        long = math.dist(a, b)
+        n = max(1, math.ceil(2 * long))
+        for k in range(n + 1):
+            u = (gone + long * k / n) / whole
+            r = (wide + (last - wide) * u * u * (3 - 2 * u)) / 2  # slow at both ends
+            x, y = a[0] + (b[0] - a[0]) * k / n + mid, a[1] + (b[1] - a[1]) * k / n + mid
+            for j in range(math.floor(y - r), math.ceil(y + r) + 1):
+                d = r * r + 1e-9 - (j + .5 - y) ** 2
+                if d >= 0:
+                    d = math.sqrt(d)
+                    out.update(zip(range(math.ceil(x - d - .5), math.floor(x + d - .5) + 1), repeat(j)))
+        gone += long
         _bad(len(out) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
     return out
 
@@ -295,19 +339,19 @@ def _runs(pts: list) -> list[tuple[str, int, int, int, bool]]:
 # ---------------------------------------------------------------- what all the lines of a project put on the map
 
 def _new() -> dict:
-    return {"road": {}, "soft": {}, "curb": set(), "drains": set(), "marks": [], "rails": {}, "fence": {}, "deck": {}, "holes": set(), "things": []}
+    return {"road": {}, "soft": {}, "curb": set(), "drains": set(), "marks": [], "rails": {}, "fence": {}, "deck": {}, "holes": set(), "glade": [], "things": []}
 
 
 @lru_cache(maxsize=8)
 def _plan(text: str) -> dict:
     out = _new()
     lines = json.loads(text)
-    strips = [strip(q["points"], q["width"], q.get("curve", False)) if q["kind"] in ("road", "rail") else set() for q in lines]
+    strips = [strip(q["points"], q["width"], q.get("curve", False), q.get("narrow", 0)) if q["kind"] in ("road", "rail") else set() for q in lines]
     low = [i for i, q in enumerate(lines) if not q.get("level")]
     for i in low:  # pavements first, any road lies above them
         q = lines[i]
         if q.get("walk"):
-            for s in strip(q["points"], q["width"] + 2 * q["walk"], q["curve"]) - strips[i]:
+            for s in strip(q["points"], q["width"] + 2 * q["walk"], q["curve"], q.get("narrow", 0) and q["narrow"] + 2 * q["walk"]) - strips[i]:
                 out["road"][s], out["soft"][s] = q["walk_surface"], 2
         if q["kind"] == "rail":
             out["road"].update(dict.fromkeys(strips[i], q["surface"]))
@@ -331,9 +375,18 @@ def _plan(text: str) -> dict:
             out["curb"] |= strips[i]
         if q["drains"]:
             out["drains"] |= strips[i]
+    near: dict = {}
+    for i in low:
+        if lines[i]["kind"] == "road":
+            for t in {(x // 64, y // 64) for x, y in strips[i]}:
+                near.setdefault(t, []).append(i)
     for i, q in enumerate(lines):
         if q["kind"] == "road":
-            others = set().union(*(strips[j] for j in low if j != i and lines[j]["kind"] == "road" and lines[j]["width"] >= q["width"] and strips[j] & strips[i])) if i in low else set()
+            others = set()
+            if i in low and (q["center"] or q["edge"]) and not (q["curve"] and len(q["points"]) > 2):  # only the markings ask for them
+                for j in {j for a, b in {(x // 64, y // 64) for x, y in strips[i]} for j in near.get((a, b), ())}:
+                    if j != i and lines[j]["width"] >= q["width"] and strips[j] & strips[i]:
+                        others |= strips[j]
             _markings(out, q, others)
             if q["level"]:
                 _raised(out, q, strips[i])
@@ -349,6 +402,10 @@ def _plan(text: str) -> dict:
             _stalls(out, q)
         elif q["kind"] == "zebra":
             _zebra(out, q)
+        elif q["kind"] == "power":
+            out["glade"] += [(min(a[0], b[0]) - GLADE, min(a[1], b[1]) - GLADE, max(a[0], b[0]) + GLADE, max(a[1], b[1]) + GLADE)
+                             for a, b in zip(q["points"], q["points"][1:])]
+            out["things"] += [(*s, t, "power") for s, ts in power.squares(q["points"], q["span"]).items() for t in ts]
     return out
 
 
@@ -361,6 +418,7 @@ def _markings(out: dict, q: dict, others: set) -> None:
     if q["curve"] and len(q["points"]) > 2 or not (q["center"] or q["edge"]):
         return
     w, z = q["width"], q["level"]
+    thin = min(w, q.get("narrow") or w)  # a road that narrows keeps its middle line only
     lo, hi = w // 2, (w - 1) // 2
     climb = RAMP_LEN * z if q["access"] == "ramps" else 0
     for i, (a, b) in enumerate(zip(q["points"], q["points"][1:])):
@@ -371,11 +429,12 @@ def _markings(out: dict, q: dict, others: set) -> None:
         c, u0, u1 = a[1 - k], min(a[k], b[k]), max(a[k], b[k])
         turn = {u for u, near in ((a[k], i > 0), (b[k], i + 2 < len(q["points"]))) if near}
         across = []
-        if q["center"] and w >= 4:
-            t = COLOURS[q["center"]]
+        if q["center"] and thin >= 4:
+            two = q["center"] == DOUBLE and thin >= 8
+            t = COLOURS["yellow" if q["center"] == DOUBLE else q["center"]]
             # between the two middle squares; an odd road has one line in its middle square
-            across += [(c - 1, t + E), (c, t + W)] if w % 2 == 0 else [(c, t + W)]
-        if q["edge"] and w >= 4:
+            across += [(c - 2, t + E), (c + 1, t + W)] if two else [(c - 1, t + E), (c, t + W)] if w % 2 == 0 else [(c, t + W)]
+        if q["edge"] and thin == w >= 4:
             t = COLOURS[q["edge"]]
             across += [(c - lo, t + W), (c + hi, t + E)]
         for u in range(u0 + climb, u1 + 1 - climb):
@@ -644,11 +703,22 @@ def _game(cx: int, cy: int, map_folder: str = MAP) -> bytes | None:
             v = ch.get(base + i)
             if v and v[1]:
                 t = v[1][0]
-                out[(ci % 32 * 8 + i % 8) * C + ci // 32 * 8 + i // 8] = 1 if ground.ground_of(t) in ASPHALT else 2 if tileprops.is_water(t) else 0
+                out[(ci % 32 * 8 + i % 8) * C + ci // 32 * 8 + i // 8] = 1 if _street(t) else 2 if tileprops.is_water(t) else 0
     for x, y in ground.indoors(h):
         if 0 <= x < C and 0 <= y < C:
             out[y * C + x] |= 4
     return bytes(out)
+
+
+def _street(t: str) -> bool:
+    return ground.ground_of(t) in ASPHALT or t in MIDDLE
+
+
+def game_tile(x: int, y: int, map_folder: str = MAP) -> str | None:
+    """The lowest tile of a square of the game's map."""
+    d = basecell.folder(map_folder, x // C, y // C)
+    v = house_copy._get(lotbin.load(d, x // C, y // C)[1], x % C, y % C, 0) if d else None
+    return v[1][0] if v and v[1] else None
 
 
 def game_at(x: int, y: int, map_folder: str = MAP) -> int:
@@ -724,7 +794,7 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
             return True  # no curb across a side road, of whatever ground
         if here(x, y):
             v = get(x, y)
-            return bool(v and v[1] and (x - x0, y - y0) not in house and ground.ground_of(v[1][0]) in ASPHALT)
+            return bool(v and v[1] and (x - x0, y - y0) not in house and _street(v[1][0]))
         r = rasters.get((x // C, y // C))
         code = r[y % C * C + x % C] if r else 0
         return ground._kind(land, code) in ASPHALT if code else game_at(x, y, map_folder) == 1
@@ -800,12 +870,19 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
             ts = [v for v in ts if not v.startswith(("vegetation_trees", "e_", "jumbo_tree"))] + [q[0]]
         put(x, y, ts, z)
         n += 1
+    for x1, y1, x2, y2 in pl["glade"]:  # no trees under the wires, as in the game
+        for x in range(max(x1, x0), min(x2, x0 + C - 1) + 1):
+            for y in range(max(y1, y0), min(y2, y0 + C - 1) + 1):
+                if (v := get(x, y)) and any(t.startswith(_TREES) for t in v[1]):
+                    put(x, y, [t for t in v[1] if not t.startswith(_TREES)])
     for x, y, z, t, what in pl["things"]:
         if not here(x, y) or z == 0 and (x - x0, y - y0) in house:
             continue
         ts = list((get(x, y, z) or (-1, []))[1])
         if what == "pier" and z == 0 and (is_road(x, y) or any(tileprops.blocks(v) for v in ts)) or what == "lamp" and any(
                 tileprops.blocks(v) and not v.startswith(ground._PLANTS) for v in ts):
+            continue
+        if what == "power" and (t in ts or z and any(not v.startswith(power.SHEET) for v in ts)):  # a high house stops the wires
             continue
         ts = [v for v in ts if not v.startswith(("vegetation_trees", "e_", "jumbo_tree", "f_bushes"))]
         put(x, y, [*ts, t], z)
@@ -850,14 +927,25 @@ def _check(line: dict, p: dict | None = None, roads_: set = frozenset()) -> dict
     pl, sq = plan(one), touched(one)
     m = basecell.world(p)
     own = {(s[0] // C, s[1] // C) for k in ("road", "deck", "fence", "things", "marks", "rails") for s in pl[k]}
-    if any(not basecell.has(m, *c) for c in own):  # the curbs of a road at the very edge may look beyond it
-        problems.append("Лінія виходить за край карти.")
+    off = {c for c in own if not basecell.has(m, *c)}  # the curbs of a road at the very edge may look beyond it
+    if off:
+        from . import link
+        if q["kind"] in ("road", "rail", "power") and (p or {}).get("new_map") and not any(min(c) < 0 or max(c) >= link.newmap.ROOM for c in off):
+            on = [r["name"] for r in link.newmap._own_maps(p.get("mod_id", "")) if not off.isdisjoint(r["cells"])]
+            if on:
+                problems.append(f"Лінія заходить на іншу вашу карту: {', '.join(on)}.")
+            else:
+                warnings.append("Тут порожньо: під лінію програма додасть клітинки рівної землі.")
+        else:
+            problems.append("Лінія виходить за край карти.")
     if len(sq) > CELLS_MAX:
         problems.append(f"Завелика лінія: зачіпає {len(sq)} клітинок карти, найбільше {CELLS_MAX}.")
     if problems:
         return {"status": "block", "problems": problems, "warnings": [], "line": q, "squares": 0, "cells": len(sq)}
     flat = set(pl["road"]) | {s[:2] for s in pl["fence"]} | {s[:2] for s in pl["marks"]} | set(pl["rails"])
-    seen = {s: game_at(*s, m) for s in flat | {s[:2] for s in pl["deck"]} | {s[:2] for s in pl["things"]}}
+    seen = {s: game_at(*s, m) for s in flat | {s[:2] for s in pl["deck"]} | {s[:2] for s in pl["things"] if s[4] != "power" or not s[2]}}
+    if q["kind"] == "power" and any(seen[s[:2]] & 6 or seen[s[:2]] == 1 or s[:2] in roads_ for s in pl["things"] if not s[2]):
+        warnings.append("Опора стоїть на дорозі, у воді чи в будинку: пересуньте точку.")
     houses = {s for s, v in seen.items() if v & 4}
     if q.get("level"):
         if houses:
@@ -865,7 +953,7 @@ def _check(line: dict, p: dict | None = None, roads_: set = frozenset()) -> dict
         if any(z == 0 and seen[x, y] & 2 for x, y, z, _, what in pl["things"] if what == "stair") or any(
                 z == 0 and t.startswith("ramps") and seen[x, y] & 2 for (x, y, z), t in pl["deck"].items()):
             problems.append("Підйом на міст стоїть у воді: почніть його на березі.")
-    elif houses:
+    elif houses and q["kind"] != "power":
         warnings.append("На шляху будинок: у ньому лінія переривається.")
     wet = sum(1 for s in flat if seen[s] & 2)
     if wet and not q.get("bridge") and not q.get("level") and q.get("surface") != ground.WATER:
@@ -887,7 +975,7 @@ def _check(line: dict, p: dict | None = None, roads_: set = frozenset()) -> dict
 def check(lines: list[dict] | dict, p: dict | None = None) -> dict:
     lines = lines if isinstance(lines, list) else [lines]
     laid = set()
-    if any(q.get("kind") == "zebra" for q in lines):
+    if any(q.get("kind") in ("zebra", "power") for q in lines):
         laid = {s for q in ({"lines": [make(v) for v in lines]}, p or {}) for s in plan(q)["road"]}
     all_ = [_check(q, p, laid) for q in lines]
     out = {"problems": list(dict.fromkeys(t for r in all_ for t in r["problems"])), "warnings": list(dict.fromkeys(t for r in all_ for t in r["warnings"])),
@@ -1012,7 +1100,7 @@ def template(what: str, x: int, y: int, size: int = 48, turn: int = 0, preset: s
         lay(road, (0, -r), (0, r))
         lay({**road, "level": 1, "access": "ramps", "guard": True, "curb": False, "walk": 0, "lamps": 0}, (-r, 0), (r, 0))
     elif what == "rails":
-        lay(PRESETS[11][3], (0, -r), (0, r))
+        lay(next(q[3] for q in PRESETS if q[0] == "rail"), (0, -r), (0, r))
         lay(road, (-r, 0), (r, 0))
     elif what == "yard":
         lay({"kind": "fence", "style": style, "gates": [{"at": r - 1, "kind": "single"}] if FENCES.get(style, [None] * 7)[5] is not None else []},

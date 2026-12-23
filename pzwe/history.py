@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import jobs
 from .config import ZOMBOID_ROOT, swap
 
 HISTORY_DIR = ZOMBOID_ROOT / "temp" / "worlded-history"
@@ -36,7 +37,7 @@ LABELS = {  # editor_api function -> what the step did, for the window's tooltip
     "plan_save": "Будівля", "plan_draw": "Будівля", "plan_replace": "Заміна будинку", "plan_remove": "Видалення будівлі",
     "decor_remove": "Видалення предметів",
     "density_paint": "Пензель густини зомбі", "density_remove": "Видалення густини зомбі",
-    "district_put": "Район", "district_remove": "Видалення району", "map_new": "Нова карта", "place_new": "Карта справжнього місця", "map_change": "Зміна нової карти",
+    "district_put": "Район", "district_remove": "Видалення району", "map_new": "Нова карта", "place_new": "Карта справжнього місця", "place_continue": "Продовження карти міста", "map_change": "Зміна нової карти",
     "room_rename": "Назви кімнат", "room_rename_remove": "Повернення назв кімнат",
 }
 
@@ -64,6 +65,18 @@ def _load(mod_id: str) -> dict:
         except ValueError:
             pass
     return {"undo": [], "redo": []}
+
+
+def bases(mod_id: str) -> set[str]:
+    """The big maps (folders of worlded-base) that a step back or forward can bring back."""
+    out = set()
+    for steps in _load(mod_id).values():
+        for text in {s.get(k) for s in steps for k in ("before", "after")} - {None}:
+            try:
+                out.add((json.loads(text).get("new_map") or {}).get("city"))
+            except ValueError:
+                continue
+    return out - {None}
 
 
 def _save(mod_id: str, h: dict) -> None:
@@ -105,6 +118,8 @@ def undoable(fn):
     @functools.wraps(fn)
     def wrapper(mod_id, *a, **kw):
         outer = not getattr(_depth, "n", 0)
+        if outer and jobs.holds(mod_id):
+            raise ValueError("Цей проєкт зараз будується. Дочекайтеся кінця або зупиніть роботу")
         before = _read(mod_id) if outer else None
         if outer:
             _open_layer(fn.__name__, before)
@@ -136,6 +151,8 @@ def _cells(text: str | None) -> dict:
 
 def _switch(mod_id: str, frm: str | None, to: str | None, label: str) -> dict:
     """Write `to` over the project file (which must still be `frm`) and rebuild the cells that changed."""
+    if jobs.holds(mod_id):
+        raise ValueError("Цей проєкт зараз будується. Дочекайтеся кінця або зупиніть роботу")
     now = _read(mod_id)
     if now != frm:
         raise ValueError("Проєкт змінено поза редактором після цього кроку: скасувати його вже не можна")
@@ -150,7 +167,18 @@ def _switch(mod_id: str, frm: str | None, to: str | None, label: str) -> dict:
     built = []
     if changed:
         from . import house_copy
-        built = [r["cell"] for r in house_copy.rebuild_cells(mod_id, changed)]
+        try:
+            built = [r["cell"] for r in house_copy.rebuild_cells(mod_id, changed)]
+        except Exception:  # the project stays with the steps that belong to it
+            if frm is None:
+                f.unlink(missing_ok=True)
+            else:
+                write_project_file(f, frm)
+                try:
+                    house_copy.rebuild_cells(mod_id, changed)
+                except Exception:  # noqa: BLE001  (the first failure is the one to show)
+                    pass
+            raise
     return {"label": label, "cells": built}
 
 

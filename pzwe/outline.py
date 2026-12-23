@@ -1,0 +1,280 @@
+"""The outline of a real building on the squares of the game: its true length and depth with the walls along the axes, and its shape
+when that is not a plain rectangle."""
+from __future__ import annotations
+
+import math
+
+THIN = 3  # a wing narrower than this many squares has no room in it
+
+
+def _turned(ring: list, a: float, c: tuple) -> list:
+    k, s = math.cos(a), math.sin(a)
+    return [(c[0] + (x - c[0]) * k - (y - c[1]) * s, c[1] + (x - c[0]) * s + (y - c[1]) * k) for x, y in ring]
+
+
+def _lean(ring: list) -> float:
+    """How far (radians, -45 to 45 degrees) a building has to be turned for its walls to go along the axes."""
+    c = s = 0.0
+    for (ax, ay), (bx, by) in zip(ring, ring[1:]):
+        a, d = 4 * math.atan2(by - ay, bx - ax), math.hypot(bx - ax, by - ay)  # four quarters of a turn are the same
+        c, s = c + math.cos(a) * d, s + math.sin(a) * d
+    return -math.atan2(s, c) / 4
+
+
+NEAR = 4  # squares between buildings of one works, block or row
+REACH = 700  # the greatest length of a group
+
+
+def together(rings: list, free) -> list:
+    """The outlines with every group of buildings that stand wall to wall turned as one, so that a works of ten halls stays a works
+    and does not fall apart into steps. free(x, y): nothing of the map is there; a group that would come to lie on streets stays."""
+    boxes, up, at = [_box(r) for r in rings], list(range(len(rings))), {}
+
+    def top(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    for i, (r, b) in enumerate(zip(rings, boxes)):
+        spots = set()
+        for (ax, ay), (bx, by) in zip(r, r[1:]):
+            k = max(1, math.ceil(math.hypot(bx - ax, by - ay) / NEAR))
+            spots |= {(int((ax + (bx - ax) * j / k) // NEAR), int((ay + (by - ay) * j / k) // NEAR)) for j in range(k)}
+        for q in spots:
+            if (j := at.setdefault(q, i)) != i:
+                up[top(i)] = top(j)
+    groups: dict = {}
+    for i in range(len(rings)):
+        groups.setdefault(top(i), []).append(i)
+    out = list(rings)
+    for some in groups.values():
+        if len(some) < 2:
+            continue
+        x0, y0, x1, y1 = (f(boxes[i][k] for i in some) for k, f in enumerate((min, min, max, max)))
+        if max(x1 - x0, y1 - y0) > REACH:
+            continue
+        size = {i: abs(sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(rings[i], rings[i][1:]))) / 2 for i in some}
+        lean = {i: _lean(rings[i]) for i in some}
+        all_ = sum(size.values()) or 1
+        a = math.atan2(sum(math.sin(4 * lean[i]) * size[i] for i in some), sum(math.cos(4 * lean[i]) * size[i] for i in some)) / 4
+        if abs(a) < .03 or sum(size[i] for i in some if abs(math.remainder(lean[i] - a, math.pi / 2)) < .15) < .7 * all_:
+            continue
+        mid = tuple(sum((boxes[i][k] + boxes[i][k + 2]) / 2 * size[i] for i in some) / all_ for k in (0, 1))
+        new = {i: _turned(rings[i], a, mid) for i in some}
+        hits = all_spots = 0
+        for i in some:
+            (ax, ay, bx, by) = _box(new[i])
+            for u in range(5):
+                for v in range(5):
+                    all_spots += 1
+                    hits += not free(int(ax + (bx - ax) * u / 4), int(ay + (by - ay) * v / 4))
+        if hits <= .1 * all_spots:
+            for i in some:
+                out[i] = new[i]
+    return out
+
+
+def _box(ring: list) -> tuple[float, float, float, float]:
+    xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _open(cells: set, n: int = THIN) -> set:
+    """Without the parts no n x n square fits in."""
+    keep: set = set()
+    for x, y in cells:
+        q = {(x + i, y + j) for i in range(n) for j in range(n)}
+        if q <= cells:
+            keep |= q
+    return keep
+
+
+def _largest(cells: set) -> set:
+    best: set = set()
+    left = set(cells)
+    while left:
+        piece, todo = set(), [left.pop()]
+        while todo:
+            q = todo.pop()
+            piece.add(q)
+            for o in ((q[0] + 1, q[1]), (q[0] - 1, q[1]), (q[0], q[1] + 1), (q[0], q[1] - 1)):
+                if o in left:
+                    left.discard(o)
+                    todo.append(o)
+        best = max(best, piece, key=len)
+    return best
+
+
+def _area(ring: list) -> float:
+    return abs(sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(ring, ring[1:]))) / 2
+
+
+def with_yard(ring: list, holes: list) -> list:
+    """An outline with the yards inside it, as one line: a slit without width leads from the wall into each yard."""
+    for hole in holes:
+        if (sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(ring, ring[1:])) > 0) == (sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(hole, hole[1:])) > 0):
+            hole = hole[::-1]
+        i, j = min(((i, j) for i in range(len(ring) - 1) for j in range(len(hole) - 1)), key=lambda q: math.dist(ring[q[0]], hole[q[1]]))
+        ring = [*ring[:i + 1], *hole[j:-1], *hole[:j + 1], *ring[i:]]
+    return ring
+
+
+def inside(p, ring: list) -> bool:
+    odd = False
+    for a, b in zip(ring, ring[1:]):
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]:
+            odd = not odd
+    return odd
+
+
+def squares(ring: list) -> set:
+    """The squares of the map whose middles lie in the outline as it is, not turned."""
+    x0, y0, x1, y1 = _box(ring)
+    out = set()
+    for y in range(math.floor(y0), math.ceil(y1)):
+        cut = sorted(ax + (y + .5 - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in zip(ring, ring[1:]) if (ay > y + .5) != (by > y + .5))
+        for a, b in zip(cut[::2], cut[1::2]):
+            out |= {(x, y) for x in range(math.floor(a), math.ceil(b) + 1) if a <= x + .5 < b}
+    return out
+
+
+def lengths(ring: list, k: int) -> list:
+    """A long outline cut across into k parts of the same length, from the west to the east or from the north to the south."""
+    c = tuple(sum(v) / 2 for v in zip(_box(ring)[:2], _box(ring)[2:]))
+    _, a, q = _turn(ring)
+    x0, y0, x1, y1 = _box(q)
+    out, rest = [], q
+    for i in range(1, k):
+        p, d = ((x0 + (x1 - x0) * i / k, y0), (0, 1)) if x1 - x0 >= y1 - y0 else ((x0, y0 + (y1 - y0) * i / k), (-1, 0))
+        out.append(_side(rest, p, d))
+        rest = _side(rest, p, (-d[0], -d[1])) if rest else []
+    parts = [*out, rest]
+    return [_turned(r, -a, c) for r in parts] if all(parts) else [[]] * k
+
+
+def _side(ring: list, p: tuple, d: tuple) -> list:
+    """The part of a ring to the left of the line through p along d."""
+    out, n, far = [], len(ring) - 1, math.hypot(*d) or 1
+    off = [round((d[0] * (y - p[1]) - d[1] * (x - p[0])) / far, 6) for x, y in ring[:-1]]
+    for i, a in enumerate(ring[:-1]):
+        b, u, v = ring[i + 1], off[i], off[(i + 1) % n]
+        if u > 0 or not u and max(off[i - 1], v) > 0:  # a corner on the line itself belongs here with a wall on this side
+            out.append(a)
+        if u * v < 0:
+            out.append((a[0] + (b[0] - a[0]) * u / (u - v), a[1] + (b[1] - a[1]) * u / (u - v)))
+    return [*out, out[0]] if len(out) > 2 else []
+
+
+BENT = 24  # squares; nothing shorter is cut
+
+
+def pieces(ring: list, deep: int = 4) -> list:
+    """A long bent building (a row of garages along a curved lane, halls round a yard askew) as straight ones, cut at its inner corners;
+    [ring] when it is straight enough. As one box it would take the ground of everything it goes round."""
+    size, _, q = _turn(ring)
+    area, (x0, y0, x1, y1) = _area(ring), _box(q)
+    if not deep or max(x1 - x0, y1 - y0) < BENT or area < 60 or area > .7 * size:
+        return [ring]
+    long = [(math.hypot(bx - ax, by - ay), abs(math.sin(2 * math.atan2(by - ay, bx - ax)))) for (ax, ay), (bx, by) in zip(q, q[1:])]
+    if area > .4 * size and sum(d for d, s in long if s > .2) < .3 * sum(d for d, _ in long):
+        return [ring]  # an L, a U or a T with its walls along the axes is a shape of its own
+    turn_ = 1 if sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(ring, ring[1:])) > 0 else -1
+    open_, best = ring[:-1], None
+    for i, b in enumerate(open_):
+        a, c = open_[i - 1], open_[(i + 1) % len(open_)]
+        if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) * turn_ >= 0:
+            continue  # not an inner corner
+        for d in ((b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1]), (a[1] - b[1], b[0] - a[0]), (b[1] - c[1], c[0] - b[0])):
+            two = [_side(ring, b, d), _side(ring, b, (-d[0], -d[1]))]
+            if all(two) and min(map(_area, two)) > .04 * area and (best is None or sum(_turn(r)[0] for r in two) < best[0]):
+                best = (sum(_turn(r)[0] for r in two), two)
+    if best is None or best[0] > .9 * size:
+        return [ring]
+    return [p for r in best[1] for p in pieces(r, deep - 1)]
+
+
+def _turn(ring: list) -> tuple[float, float, list]:
+    """(the area of the smallest box round it, the angle, the outline turned by it): by 45 degrees at most."""
+    c, best = tuple(sum(v) / 2 for v in zip(_box(ring)[:2], _box(ring)[2:])), None
+    for (ax, ay), (bx, by) in zip(ring, ring[1:]):
+        if math.hypot(bx - ax, by - ay) < 1.5:
+            continue
+        a = -math.atan2(by - ay, bx - ax)
+        a -= round(a / (math.pi / 2)) * math.pi / 2
+        q = _turned(ring, a, c)
+        x0, y0, x1, y1 = _box(q)
+        size = (x1 - x0) * (y1 - y0) * (1 + .02 * abs(a))
+        if best is None or size < best[0]:
+            best = (size, a, q)
+    x0, y0, x1, y1 = _box(ring)
+    return best or ((x1 - x0) * (y1 - y0), 0.0, ring)
+
+
+def fit(ring: list, least: float = .4) -> tuple[float, float, int, int, frozenset | None]:
+    """(centre x, centre y, width, height, the squares of the shape or None for a rectangle). The building is turned, by 45
+    degrees at most, until its walls go along the axes. least: a shape that fills less of its box is drawn as the box."""
+    c = tuple(sum(v) / 2 for v in zip(_box(ring)[:2], _box(ring)[2:]))
+    _, turned, q = _turn(ring)
+    x0, y0, x1, y1 = _box(q)
+    w, h = max(1, round(x1 - x0)), max(1, round(y1 - y0))
+    mid = _turned([((x0 + x1) / 2, (y0 + y1) / 2)], -turned, c)[0]
+    area = _area(q)
+    if min(w, h) < 6 or area > .93 * (x1 - x0) * (y1 - y0):
+        return *mid, w, h, None
+    kx, ky = (x1 - x0) / w, (y1 - y0) / h
+    cells = set()
+    for j in range(h):
+        y = y0 + (j + .5) * ky
+        cut = sorted(ax + (y - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in zip(q, q[1:]) if (ay > y) != (by > y))
+        for a, b in zip(cut[::2], cut[1::2]):
+            cells |= {(i, j) for i in range(w) if a <= x0 + (i + .5) * kx < b}
+    every = {(i, j) for i in range(-3, w + 3) for j in range(-3, h + 3)}
+    cells = every - _open(every - cells, 3) if cells else set()  # notches less than three squares deep are filled
+    cells = _largest(_open({q for q in cells if 0 <= q[0] < w and 0 <= q[1] < h}))
+    if len(cells) < least * w * h or len(cells) > .95 * w * h:
+        return *mid, w, h, None
+    a, b = min(q[0] for q in cells), min(q[1] for q in cells)
+    cells = frozenset((x - a, y - b) for x, y in cells)
+    W, H = max(q[0] for q in cells) + 1, max(q[1] for q in cells) + 1
+    dx, dy = a + W / 2 - w / 2, b + H / 2 - h / 2
+    return mid[0] + dx, mid[1] + dy, W, H, None if len(cells) > .95 * W * H else cells
+
+
+def turn(cells, w: int, h: int, quarters: int) -> frozenset:
+    """The squares turned clockwise by quarters."""
+    for _ in range(quarters % 4):
+        cells, w, h = {(h - 1 - y, x) for x, y in cells}, h, w
+    return frozenset(cells)
+
+
+def text(cells, h: int) -> str:
+    """A short name of a shape: for each run of equal rows its height and its spans."""
+    rows = []
+    for y in range(h):
+        xs = sorted(x for x, j in cells if j == y)
+        spans, i = [], 0
+        while i < len(xs):
+            k = i
+            while k + 1 < len(xs) and xs[k + 1] == xs[k] + 1:
+                k += 1
+            spans.append(f"{xs[i]}-{xs[k]}")
+            i = k + 1
+        r = "_".join(spans)
+        if rows and rows[-1][1] == r:
+            rows[-1][0] += 1
+        else:
+            rows.append([1, r])
+    return ",".join(f"{n}x{r}" for n, r in rows)
+
+
+def cells(name: str) -> frozenset:
+    """The squares of a text()."""
+    out, y = set(), 0
+    for part in name.split(","):
+        n, _, r = part.partition("x")
+        for _ in range(int(n)):
+            for s in filter(None, r.split("_")):
+                a, b = s.split("-")
+                out |= {(x, y) for x in range(int(a), int(b) + 1)}
+            y += 1
+    return frozenset(out)

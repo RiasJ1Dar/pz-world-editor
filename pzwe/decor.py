@@ -12,7 +12,7 @@ from . import lotsrc, objects, tileprops
 
 C = lotsrc.CELL
 MAP = "Muldraugh, KY"
-MAX = 10_000
+MAX = 50_000
 CATS = {"trees": ("Дерева", "Trees"), "plants": ("Кущі й рослини", "Bushes and plants"), "street": ("Вулиця", "Street"),
         "furniture": ("Меблі й речі", "Furniture and things"), "other": ("Інше", "Other")}
 TREE = ("vegetation_trees", "e_", "jumbo_tree")

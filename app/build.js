@@ -112,9 +112,9 @@ function bldState() {
 async function bldServer(what, args) {   // doors, furniture, turning: done by the server
   bldMsg(t('bld.working')); const no = ++B.no;
   try {
-    const r = await api('plan_auto', {plan: B.plan, what, ...args}); if (no !== B.no) return false;
+    const r = await (what === 'attach' ? api('plan_attach', {plan: B.plan, ...args}) : api('plan_auto', {plan: B.plan, what, ...args})); if (no !== B.no) return false;
     bldBegin(); draftKeep(); bldTake(r.things); B.plan = r.plan; B.check = r.check; B.basement = r.basement; B.sel.clear();
-    if (what === 'turn' || what === 'join') { B.pic = null; bldFit(); bldTabs(); }
+    if (what === 'turn' || what === 'join' || what === 'attach') { B.pic = null; bldFit(); bldTabs(); }
     bldSide(); bldState(); bldPicture(); B.dirty = true; return true;
   } catch (e) { bldMsg(e.message, 'bad'); return false; }
 }
@@ -311,7 +311,8 @@ function bldLabels(c, p, g) {
 }
 function bldDrawHover(c, p) {
   const h = B.hover, d = B.drag; if (!h) return;
-  if (d && d.rect) { const [x, y, w, k] = d.rect; bldBox(x, y, w, k, B.tool === 'room' && B.mode !== 'erase' ? '#7fa6ff44' : B.tool === 'select' ? '#7fa6ff22' : '#e8534a44', '#fff', 1.5); const a = bldXY(x + w / 2, y + k / 2); c.font = '600 14px Segoe UI'; c.fillStyle = '#fff'; c.fillText(`${w}×${k}`, a[0] - 14, a[1] + 5); return; }
+  if (d && d.rect) { const [x, y, w, k] = d.rect; bldBox(x, y, w, k, B.tool === 'room' && B.mode !== 'erase' ? '#7fa6ff44' : B.tool === 'select' || B.tool === 'cut' ? '#7fa6ff22' : '#e8534a44', '#fff', 1.5); const a = bldXY(x + w / 2, y + k / 2); c.font = '600 14px Segoe UI'; c.fillStyle = '#fff'; c.fillText(`${w}×${k}`, a[0] - 14, a[1] + 5); return; }
+  if (B.tool === 'part' && B.part) { bldBox(...bldPartBox(h), '#7fa6ff44', '#fff', 1.5); return; }
   if (B.tool === 'edge') { const e = h.edge; bldLine([e[0], e[1]], e[2] === 'N' ? [e[0] + 1, e[1]] : [e[0], e[1] + 1], '#ffe08a', 5); return; }
   if (B.tool === 'stairs') { bldSteps({x: h.x, y: h.y, dir: B.dir}).forEach((q, i) => bldBox(...q, 1, 1, i > 0 && i < 4 ? '#7fa6ff66' : '#7fa6ff22', '#7fa6ff', 1.5)); return; }
   if (B.tool === 'thing' && B.item) {
@@ -342,6 +343,7 @@ const bldRect = (a, b) => [Math.max(0, Math.min(a.x, b.x)), Math.max(0, Math.min
 function bldDown(e) {
   B.cv.setPointerCapture(e.pointerId); const h = B.hover = bldHover(e);
   if (e.button || B.space) { B.drag = {pan: [e.clientX, e.clientY, B.ox, B.oy]}; return; }
+  if (B.tool === 'part') { B.drag = null; return void bldPutPart(h); }
   const d = B.drag = {from: h}, inside = h.x >= 0 && h.y >= 0 && h.x < B.plan.w && h.y < B.plan.h;
   if (B.tool === 'room') {
     if (B.mode !== 'erase' && !B.plan.rooms[B.room - 1]) { B.drag = null; return bldMsg(t('bld.needRoom'), 'bad'); }
@@ -384,6 +386,7 @@ function bldUp() {
     const [x, y, w, k] = d.rect, each = fn => { for (let j = y; j < y + k; j++) for (let i = x; i < x + w; i++) fn(i, j); };
     if (B.tool === 'room') { bldChange(() => { each((i, j) => bldSet(i, j, B.mode === 'erase' ? 0 : B.room)); bldTidy(); }); bldSide(); }
     else if (B.tool === 'clean') bldChange(p => { const hit = q => q[0] >= x && q[0] < x + w && q[1] >= y && q[1] < y + k; p.extra = (p.extra || []).filter(q => q[2] !== B.z || !hit(q)); p.things = p.things.filter(q => q.z !== B.z || !hit([q.x, q.y])); B.sel.clear(); });
+    else if (B.tool === 'cut') bldCut(x, y, w, k);
     else if (B.tool === 'select' && (w > 1 || k > 1)) { B.plan.things.forEach((q, i) => { if (q.z === B.z && q.x >= x && q.x < x + w && q.y >= y && q.y < y + k) B.sel.add(i); }); bldSide(); }
   } else if (d.paint || d.edges) { bldTidy(); bldDone(); if (B.tool === 'room') bldSide(); } else if (d.move) { if (d.moved) bldDone(); else if (d.next !== undefined) { B.sel = new Set([d.next]); bldSide(); } }
 }
@@ -424,6 +427,7 @@ function bldShift(dx, dy) {
 }
 function bldTurn() {
   if (B.tool === 'thing' && B.item) { B.auto = false; if ($('#bldAuto')) $('#bldAuto').checked = false; B.v = (B.v + 1) % B.item.tiles.length; bldThingNow(); B.dirty = true; return; }
+  if (B.tool === 'part') { B.part.turns = (B.part.turns + 1) % 4; B.dirty = true; return; }
   if (B.tool === 'stairs') { B.dir = B.dir === 'N' ? 'W' : 'N'; bldSide(); B.dirty = true; return; }
   if (B.stair >= 0) return bldChange(p => { const s = p.stairs[B.stair]; s.dir = s.dir === 'N' ? 'W' : 'N'; });
   if (B.sel.size) bldChange(p => { for (const i of B.sel) { const q = p.things[i], f = bldInfo(q.tile), n = f.turns.indexOf(q.tile); q.tile = f.turns[(n + 1) % f.turns.length]; } });
@@ -496,7 +500,7 @@ function bldSide() {
   const box = $('#bldSide'), same = box.dataset.tool === B.tool, top = same ? box.scrollTop : 0; $('#bldHint').textContent = t(`bld.hint.${B.tool}`);
   if (same && B.tool === 'thing' && $('#bldPick')) return bldThingNow();   // the search and the list stay as they are
   box.dataset.tool = B.tool;
-  ({select: bldSideSelect, room: bldSideRoom, edge: bldSideEdge, stairs: bldSideStairs, thing: bldSideThing, floor: bldSideFloor, clean: bldSideClean, look: bldSideLook})[B.tool](box);
+  ({select: bldSideSelect, room: bldSideRoom, edge: bldSideEdge, stairs: bldSideStairs, thing: bldSideThing, floor: bldSideFloor, clean: bldSideClean, look: bldSideLook, part: bldSidePart, cut: bldSideCut})[B.tool](box);
   box.scrollTop = top;
 }
 function bldSideSelect(box) {
@@ -511,7 +515,7 @@ function bldSideSelect(box) {
   $('#bnOpen').onclick = () => bldServer('openings', {z: B.z});
   $('#bnFurn').onclick = () => bldServer('furniture', {z: B.z, seed: B.seed = (B.seed || 0) + 1});
   $('#bnBare').onclick = () => bldChange(q => { q.things = q.things.filter(v => v.z !== B.z); });
-  $('#bnTurn').onclick = () => bldServer('turn', {});
+  $('#bnTurn').onclick = () => bldServer('turn', {}); $('#bnCut').onclick = () => bldTool('cut'); $('#bnPart').onclick = () => bldParts().catch(e => bldMsg(e.message, 'bad'));
   $('#bnDrop').onclick = bldDropLevel; $('#bnDrop').disabled = bldLevels().length < 2;
 }
 function bldRoomOptions(cur) {
@@ -664,6 +668,52 @@ async function newBuilding(kind) {
   const got = await api('plan_new', kind === 'house' ? {name: t('bld.nameHouse'), w: 16, h: 14, level: 0} : {name: t('bld.nameBunker'), w: 20, h: 16, level: -1});
   await openBuilding(got);
 }
+// ---- buildings drawn by the program: by a purpose, blocks of flats, ready ones
+async function bldReady(how = 'design') {
+  const c = S.planReady || (S.planReady = await api('plan_ready')), L = {design: S.bldLast || {}, flats: {}, ready: {}};
+  const opt = (rows, cur) => rows.map(q => `<option value="${esc(q.id)}" ${q.id === cur ? 'selected' : ''}>${esc(nm(q))}</option>`).join(''), said = (k, ids) => ids.map(id => ({id, uk: t(`gen.${k}.${id}`), en: t(`gen.${k}.${id}`)}));
+  const styles = [{id: '', uk: t('gen.any'), en: t('gen.any')}, ...said('style', c.styles)], cats = [...new Set(c.ready.map(q => q.cat))];
+  modal(t('gen.form', opt(c.kinds), opt(said('shape', c.shapes)), opt(styles), opt(said('layout', c.layouts)), opt(styles.slice(1), 'brick'),
+    cats.map(k => { const rows = c.ready.filter(q => q.cat === k); return `<optgroup label="${esc(LANG === 'en' ? rows[0].cat_en : rows[0].cat_uk)}">${opt(rows)}</optgroup>`; }).join(''), c.side, c.floors, c.basements));
+  const box = $('#modal .gen'), el = n => box.querySelector(`[name="${n}"]`), pic = box.querySelector('img'), say = box.querySelector('.where'), go = $('#gnOpen'); let seed = 1, no = 0, got = null, wait;
+  const take = () => { const v = {}; box.querySelectorAll(`[data-how="${how}"] [name]`).forEach(q => { v[q.dataset.as || q.name] = q.type === 'checkbox' ? q.checked : q.type === 'number' ? +q.value : q.value; }); return {how, ...v, seed}; };
+  const draw = async () => {
+    const mine = ++no; go.disabled = true; got = null; say.className = 'where'; say.textContent = t('gen.drawing');
+    try {
+      const r = await api('plan_make', take()); if (mine !== no || !box.isConnected) return;
+      const p = r.plan, zs = Object.keys(p.levels).map(Number); got = r; go.disabled = false;
+      say.textContent = t('gen.size', p.w, p.h, zs.filter(z => z >= 0).length, zs.filter(z => z < 0).length, p.things.length);
+      const q = await api('plan_picture', {plan: p, level: Math.max(...zs), roof: true, scale: p.w + p.h > 60 ? 0.25 : 0.5, ground: false}); if (mine === no) { pic.src = 'data:image/jpeg;base64,' + q.jpg; pic.hidden = false; }
+    } catch (e) { if (mine === no) { say.className = 'where msg bad'; say.textContent = e.message; pic.hidden = true; } }
+  };
+  const later = () => { clearTimeout(wait); wait = setTimeout(draw, 350); };
+  const turn = k => { how = k; box.querySelectorAll('[data-how]').forEach(q => { q.hidden = q.dataset.how !== k; }); box.querySelectorAll('[data-go]').forEach(q => { q.classList.toggle('on', q.dataset.go === k); q.setAttribute('aria-pressed', q.dataset.go === k); }); about(); draw(); };
+  const about = () => { const q = c.ready.find(v => v.id === el('id').value); box.querySelector('.about').textContent = LANG === 'en' ? q.about_en : q.about_uk; };
+  box.querySelectorAll('[data-go]').forEach(b => b.onclick = () => turn(b.dataset.go));
+  box.oninput = () => { about(); later(); };
+  $('#gnOther').onclick = () => { seed++; draw(); };
+  go.onclick = async () => { const r = got; closeModal(); await openBuilding(r); B.saved = ''; draftKeep(); bldState(); };
+  turn(how);
+}
+async function bldParts() {   // a ready part goes to the building where the person clicks
+  const c = S.planReady || (S.planReady = await api('plan_ready'));
+  modal(t('gen.parts', c.parts.map((q, i) => `<button class="item" data-i="${i}"><div class="t">${esc(nm(q))}</div><div class="s">${q.w}×${q.h}${q.floors > 1 ? ' · ' + t('bld.levels', q.floors) : ''}</div></button>`).join('')));
+  $$('#modal [data-i]').forEach(b => b.onclick = () => { const q = c.parts[+b.dataset.i]; closeModal(); B.part = {id: q.id, w: q.w, h: q.h, turns: 0, name: nm(q)}; bldTool('part'); });
+}
+const bldPartBox = h => { const q = B.part, odd = q.turns % 2, w = odd ? q.h : q.w, k = odd ? q.w : q.h; return [h.x - (w >> 1), h.y - (k >> 1), w, k]; };
+async function bldPutPart(h) {
+  const [x, y] = bldPartBox(h);
+  if (await bldServer('attach', {x, y, z: Math.max(0, B.z), id: B.part.id, turns: B.part.turns})) bldTool('select');
+}
+function bldSideCut(box) { box.innerHTML = t('gen.cutSide', esc(B.plan.name)); $('#bcNo').onclick = () => bldTool('select'); }
+async function bldCut(x, y, w, h) {
+  const name = $('#bcName') ? $('#bcName').value : ''; bldMsg(t('bld.working'));
+  try { await api('plan_cut', {plan: B.plan, x, y, w, h, name}); bldTool('select'); bldState(); bldMsg(t('gen.cutDone', w, h), 'ok'); } catch (e) { bldMsg(e.message, 'bad'); }
+}
+function bldSidePart(box) {
+  box.innerHTML = t('gen.partSide', esc(B.part.name));
+  $('#bpTurn').onclick = () => { B.part.turns = (B.part.turns + 1) % 4; B.dirty = true; }; $('#bpNo').onclick = () => bldTool('select');
+}
 async function editGameBuilding(args) {
   modal(t('bld.opening'));
   try { const got = await api('plan_from', {...args, mod_id: S.project.mod_id || null}); closeModal(); await openBuilding(got, got.id); } catch (e) { modal(`<p class="msg bad">${esc(e.message)}</p>`); }
@@ -726,6 +776,7 @@ function renderPlans() {
     $('#projPlans [data-draft=open]').onclick = () => draftOpen(p.mod_id).catch(e => msg(esc(e.message), 'bad'));
     $('#projPlans [data-draft=drop]').onclick = () => { if (confirm(t('bld.draftAsk'))) { draftDrop(p.mod_id); renderPlans(); } };
   }
+  $('#plansReady').onclick = () => bldReady().catch(e => msg(esc(e.message), 'bad'));
   $('#plansFile').onclick = bldOpenFile; $('#plansLib').onclick = () => bldLibrary().catch(e => msg(esc(e.message), 'bad'));
   $$('#projPlans [data-new]').forEach(b => b.onclick = () => newBuilding(b.dataset.new).catch(e => msg(esc(e.message), 'bad')));
   $$('#projPlans .item[data-i]').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = async () => {

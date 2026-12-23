@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pzwe import basements, editor_api as E, history, house_copy, placement, plan_api, plan_tools, plans, planstore, pzby, roofs  # noqa: E402
+from pzwe import basements, editor_api as E, history, house_copy, placement, plan_api, plan_tools, plans, planstore, pzby, roofs, tileprops  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
@@ -63,6 +63,17 @@ class Plan(unittest.TestCase):
         self.assertEqual(plans.check(plans.new("x", 5, 5, 0))["status"], "block")
         with self.assertRaisesRegex(ValueError, "Крок 0"):
             plan_tools.draw(p, [{"op": "room", "name": "hall", "rect": [10, 5, 9, 9]}])
+
+    def test_a_shop_has_goods_and_room_to_walk(self):
+        from pzwe import plangen
+        for main, back in (("gunstore", "gunstorestorage"), ("electronicsstore", "electronicsstorage"), ("pharmacy", "pharmacystorage"), ("grocery", "grocerystorage")):
+            for seed in (1, 2):
+                p = plans.furnish(plangen.row(12, 12, [(main, back)], seed=seed), seed=seed)
+                room = next(q for r, z, q in plans.View(p).parts() if p["rooms"][r]["name"] == main)
+                here = [t["tile"] for t in p["things"] if t["z"] == 0 and (t["x"], t["y"]) in room]
+                holds = [t for t in here if "container" in tileprops.props(t)]
+                self.assertGreaterEqual(len(holds), len(room) / 9, main)
+                self.assertLess(len(here), len(room) * .7, main)
 
     def test_furniture_stands_inside(self):
         p = plan_api.plan_auto(house(), "furniture", 0)["plan"]

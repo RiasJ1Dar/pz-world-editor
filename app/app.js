@@ -121,13 +121,13 @@ function zoomAt(mx, my, k) {
 $$('#zoomBar button').forEach(b => b.onclick = () => b.dataset.z === 'all' ? wholeMap() : zoomAt(W / 2, H / 2, b.dataset.z === 'in' ? 1.6 : 0.625));
 
 // ------------------------------------------------------------------ data
-function tile(level, x, y) {
-  const k = level + '/' + x + '/' + y;
+function tile(level, x, y, from = 'tile') {
+  const k = from + '/' + level + '/' + x + '/' + y;
   let t = S.tiles.get(k);
   if (!t) {
     t = new Image(); t.ok = false; t.onload = () => { t.ok = true; redraw(); };
     t.onerror = () => { t.bad = true; };
-    t.src = `tile/${level}/${x}/${y}.png`;
+    t.src = k + '.png';
     S.tiles.set(k, t);
     if (S.tiles.size > 1500) S.tiles.delete(S.tiles.keys().next().value);
   }
@@ -338,7 +338,7 @@ function drawOverlays() {
   if (S.clearing && S.clearing.a && S.mouse) {
     const [x, y, w, h] = clearRect(S.clearing.a, S.clearing.b || S.mouse);
     rectPath(x, y, w, h); ctx.fillStyle = 'rgba(63,191,106,.25)'; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = w > 200 || h > 200 ? '#e8534a' : CLEAR_COL; ctx.stroke();
+    ctx.lineWidth = 2; ctx.strokeStyle = w > 512 || h > 512 ? '#e8534a' : CLEAR_COL; ctx.stroke();
     const [lx, ly] = toScreen(x + w, y + h);
     ctx.font = '600 13px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
     ctx.strokeText(`${w} × ${h}`, lx + 6, ly + 4); ctx.fillStyle = '#fff'; ctx.fillText(`${w} × ${h}`, lx + 6, ly + 4);
@@ -1387,7 +1387,7 @@ function drawExtras() {
 
 // ------------------------------------------------------------------ game zones: parking, zombie types, terrain
 const ZONE_COL = {ParkingStall: '#5fb3ff', ZombiesType: '#ff6fae', TownZone: '#d9a566', TrailerPark: '#c98f5a', Farm: '#e3cf57',
-  FarmLand: '#b9c04a', Forest: '#4fb35f', DeepForest: '#2f8a48', Vegitation: '#86c96a', Nav: '#9aa1ad', density: '#ff5c4d', rooms: '#b08cff'};
+  FarmLand: '#b9c04a', Forest: '#4fb35f', DeepForest: '#2f8a48', Vegitation: '#86c96a', Nav: '#9aa1ad', Ranch: '#ffd27a', AnimalPath: '#ff9f43', AnimalEat: '#a3e36b', AnimalSleep: '#8fa8ff', density: '#ff5c4d', rooms: '#b08cff'};
 async function zonesCat() { return S.zonesCat || (S.zonesCat = await api('zones')); }
 const zoneType = id => nm((S.zonesCat || {types: []}).types.find(x => x.id === id) || {uk: id});
 const zoneName = q => { const l = ((S.zonesCat || {names: {}}).names[q.type] || []).find(x => x.id === q.name); return l ? nm(l) : q.name; };
@@ -1470,7 +1470,7 @@ function zoneForm() {
     f.type === 'ParkingStall' ? '' : 'hidden', Object.entries({N: t('zone.dirN'), S: t('zone.dirS'), E: t('zone.dirE'), W: t('zone.dirW')}).map(([d, l]) => opt(d, l, d === f.dir)).join(''), f.face ? 'checked' : '',
     z.index === undefined ? t('zone.add') : t('zone.save'));
   $('#znType').onchange = e => { f.type = e.target.value; f.name = c.names[f.type] ? c.names[f.type][0].id : ''; zoneForm(); zoneCheck(); };
-  const share = () => { const n = f.type === 'ParkingStall' && (list || []).find(q => q.id === f.name); $('#znCommon').textContent = n && n.common ? t('zone.common', n.common) : ''; };
+  const share = () => { const n = f.type === 'ParkingStall' && (list || []).find(q => q.id === f.name); $('#znCommon').textContent = n && n.common ? t('zone.common', n.common) : ({Ranch: 1, AnimalPath: 1, AnimalEat: 1, AnimalSleep: 1})[f.type] ? t('zone.' + f.type) : ''; };
   $('#znName').onchange = e => { f.name = e.target.value; share(); zoneCheck(); }; share();
   $('#znDir').onchange = e => { f.dir = e.target.value; zoneCheck(); };
   $('#znFace').onchange = e => { f.face = e.target.checked; zoneCheck(); };
@@ -1525,7 +1525,10 @@ function renderZones() {
 }
 function drawZone(q, label) {
   const col = ZONE_COL[q.type];
-  for (const r of q.rects) {
+  if (q.type === 'AnimalPath') {   // a line the animals walk along, not an area
+    const b = q.rect; polyPath(q.points ? q.points.flat() : [b[0], b[1], b[0] + b[2], b[1], b[0] + b[2], b[1] + b[3], b[0], b[1] + b[3]]);
+    ctx.setLineDash([10, 6]); ctx.lineWidth = 4; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([]);
+  } else for (const r of q.rects) {
     rectPath(...r); ctx.fillStyle = col + '38'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = col;
     if (!q.points || q.type === 'ParkingStall') ctx.stroke();
     if (q.type === 'ParkingStall' && S.s > 2) {   // the lines between the places
@@ -1534,7 +1537,7 @@ function drawZone(q, label) {
       for (let x = r[0]; x < r[0] + r[2]; x += w) for (let y = r[1]; y < r[1] + r[3]; y += h) { rectPath(x, y, w, h); ctx.stroke(); }
     }
   }
-  if (q.points) { polyPath(q.points.flat()); ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke(); }
+  if (q.points && q.type !== 'AnimalPath') { polyPath(q.points.flat()); ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke(); }
   if (!label) return;
   const b = zoneBox(q.rects), [x, y] = toScreen(b[0] + b[2], b[1]);
   ctx.font = '600 12px Segoe UI'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
@@ -1626,7 +1629,7 @@ function brushAt(e) {
 }
 function brushStamp(p) {
   const [x, y, n] = brushBox(p), b = S.brush;
-  for (let i = x; i < x + n; i++) for (let j = y; j < y + n; j++) if (i >= 0 && j >= 0 && b.blocks.size < 4096) b.blocks.set(`${i},${j}`, b.erase ? null : b.value);
+  for (let i = x; i < x + n; i++) for (let j = y; j < y + n; j++) if (i >= 0 && j >= 0 && b.blocks.size < 65536) b.blocks.set(`${i},${j}`, b.erase ? null : b.value);
 }
 function densPick(v) {
   return t('dens.pick', DENS_STEPS.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${x} — ${esc(densTitle(x))}</option>`).join('')
@@ -2486,6 +2489,7 @@ async function openProject(id, go) {
   setProject(await api('project?mod_id=' + encodeURIComponent(id)));
   HOST.send('project', {mod_id: id, name: S.project.name || id});
   $('#projSelect').value = id;
+  api('job').then(q => { if (q.running && q.name !== 'preview') jobFollow(q); }).catch(() => {});   // a map still being made
   const q = S.project.placements[0]; if (go && q) goTo(q.x + 20, q.y, Math.max(S.s, 1.5));
 }
 $('#projSelect').onchange = e => { if (e.target.value) openProject(e.target.value, true); };
@@ -2576,10 +2580,37 @@ $('#projGame').onclick = async () => {
   try {
     const r = await api('install_game', {mod_id: S.project.mod_id});
     msg(t('proj.installed', esc(r.name)) + r.steps.map(t => '• ' + esc(t)).join('\n'), 'ok');
-    loadProjects(S.project.mod_id);
+    loadProjects(S.project.mod_id); worldsCheck(S.project.mod_id);
   } catch (e) { msg(esc(e.message), 'bad'); } finally { busyMod(false); }
 };
 $('#projDoctor').onclick = runDoctor;
+// Worlds that already use the mod: do its changes just appear, must the places seen before be made again, or does it take a new world
+async function worldsCheck(id) {
+  const list = (await api('worlds?mod_id=' + encodeURIComponent(id)).catch(() => ({worlds: []}))).worlds.filter(q => q.level !== 'free');
+  if (!list.length) return;
+  const d = document.createElement('dialog'); d.id = 'ask'; d.className = 'wide'; document.body.append(d);
+  const show = () => {
+    d.innerHTML = `<h3>${t('worlds.title')}</h3>` + list.map((q, i) => `<div class="item"><div class="t">${esc(q.name)}</div><div class="note">${esc(q.mode)}, ${new Date(q.played * 1000).toLocaleString(LANG === 'en' ? 'en' : 'uk')}</div>` +
+      `<p>${q.done ? esc(q.done) : q.level === 'new' ? t('worlds.new') + ' ' + q.why.map(w => esc(w.text)).join(' ') : t('worlds.old', q.visited, q.basements.added.length)}${!q.done && q.basements.refused.length ? ' ' + t('worlds.refused', q.basements.refused.length) : ''}</p>` +
+      (q.done ? '' : `<div class="row">${q.visited || q.basements.added.length ? `<button data-refresh="${i}">${t('worlds.refresh')}</button>` : ''}<button class="danger" data-renew="${i}">${t('worlds.renew')}</button></div>`) + '</div>').join('') +
+      `<div class="msg bad" role="alert"></div><div class="row"><button data-close>${t('worlds.close')}</button></div>`;
+    d.querySelector('[data-close]').onclick = () => d.close();
+    const run = async (q, path, body, say) => {
+      d.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      try { const r = await api(path, {mod_id: id, mode: q.mode, name: q.name, ...body}); q.done = say(r); show(); }
+      catch (e) { show(); d.querySelector('.msg').textContent = e.message; }
+    };
+    d.querySelectorAll('[data-refresh]').forEach(b => { b.onclick = async () => { const q = list[+b.dataset.refresh]; if (await sure(t((S.project.new_map ? 'worlds.ask0all' : 'worlds.ask0'), q.name), t('worlds.refresh'))) run(q, 'world_refresh', {}, r => t('worlds.refreshed', r.chunks, r.basements, r.backup)); }; });
+    d.querySelectorAll('[data-renew]').forEach(b => { b.onclick = async () => { const q = list[+b.dataset.renew];
+      if (await sure(t('worlds.ask1', q.name), t('worlds.yes')) && await sure(t('worlds.ask2', q.name), t('worlds.yes2'))) run(q, 'world_renew', {sure: q.name}, r => t(r.server ? 'worlds.renewedserver' : 'worlds.renewed', r.moved)); }; });
+  };
+  show(); d.showModal(); await new Promise(r => { d.onclose = r; }); d.remove();
+}
+function sure(text, yes) {   // one question; «no» is the ready answer
+  const d = document.createElement('dialog'); d.className = 'sure'; d.innerHTML = `<p></p><div class="row"><button data-no autofocus>${t('worlds.no')}</button><button class="danger" data-yes></button></div>`;
+  d.querySelector('p').textContent = text; d.querySelector('[data-yes]').textContent = yes; document.body.append(d);
+  return new Promise(r => { let ok = false; d.querySelector('[data-no]').onclick = () => d.close(); d.querySelector('[data-yes]').onclick = () => { ok = true; d.close(); }; d.onclose = () => { d.remove(); r(ok); }; d.showModal(); });
+}
 function testClock() {   // how long the check in the game has been going
   const from = Date.now(), tick = setInterval(() => {
     if (!S.testing) return clearInterval(tick);
@@ -2678,11 +2709,7 @@ async function ensureSetup() {
 }
 
 // ------------------------------------------------------------------ first run: how to start; is there a newer version
-function tour() {
-  modal(t('tour.body'));
-  localStorage.setItem('pzwe_tour', '1');
-}
-$('#helpBtn').onclick = tour;
+$('#helpBtn').onclick = () => guide();
 async function checkUpdate() {
   try {
     const u = await api('update');
@@ -2726,7 +2753,7 @@ if (EMBEDDED) {
 async function sendToHost() {
   msg(t('host.sending'));
   try {
-    const r = await api('build', {mod_id: S.project.mod_id});
+    const r = await api('build', {mod_id: S.project.mod_id, host: true});
     HOST.send('install', {mod_id: S.project.mod_id, name: S.project.name || S.project.mod_id, dir: r.mod,
       warnings: r.warnings || []});
     msg(t('host.sent', esc(S.project.name || S.project.mod_id)) + (r.warnings.length ? '\n' + r.warnings.map(esc).join('\n') : ''), 'ok');
@@ -2762,13 +2789,12 @@ function langButton() {
   loop();
   await loadCatalog(); await loadProjects();
   checkWorkshopUpdates();
-  if (!EMBEDDED) {  // the host program shows its own first-run help and checks for updates itself
-    checkUpdate();
-    if (!localStorage.getItem('pzwe_tour')) tour();
-  }
+  if (!EMBEDDED) checkUpdate();  // the host program checks for updates itself
   const u = new URLSearchParams(location.search);
   if (u.get('mod')) { await openProject(u.get('mod'), !u.get('x')); tab('project'); }
   if (u.get('x')) goTo(+u.get('x'), +u.get('y'), 2);
+  let known = true; try { known = localStorage.getItem('pzwe_guide') || localStorage.getItem('pzwe_tour'); } catch { /* no storage */ }
+  if (!known && !u.get('mod')) guide();
   HOST.send('ready', {version: S.info.version, lang: LANG, project: S.project.mod_id || null});
   syncLoop();
 })();

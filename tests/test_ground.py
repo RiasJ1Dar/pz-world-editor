@@ -22,7 +22,7 @@ class Brush(unittest.TestCase):
         self.assertEqual([len(ground.squares(points=[[50, 50]], radius=r)) for r in (1, 2, 3, 4, 5)], [1, 9, 25, 45, 77])
         self.assertEqual(len(ground.squares(points=[[0, 0], [6, 3]])), 7)
         self.assertEqual(len(ground.squares("area", rect=[3, 3, 10, 10])), 100)
-        for bad in ({"radius": 0, "points": [[1, 1]]}, {"radius": 25, "points": [[1, 1]]}, {"points": []}, {"shape": "area", "rect": [0, 0, 600, 600]}):
+        for bad in ({"radius": 0, "points": [[1, 1]]}, {"radius": 25, "points": [[1, 1]]}, {"points": []}, {"shape": "area", "rect": [0, 0, 1025, 1025]}):
             with self.assertRaises(ValueError):
                 ground.squares(**bad)
 

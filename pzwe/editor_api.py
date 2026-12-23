@@ -361,6 +361,10 @@ def project_open(mod_id: str) -> dict:
     p["mtime"] = placement.project_mtime(mod_id)
     from . import owntiles
     owntiles.use(p)
+    if (p.get("new_map") or {}).get("city"):
+        from . import bigmap
+        base = bigmap.folder(p)
+        p["city_left"] = (bigmap.waits(base) or int(bigmap.lost(base) > 0)) if base else 0
     return p
 
 
@@ -600,15 +604,25 @@ def project_checks(mod_id: str) -> list[dict]:
     return [placement.check(q["basement"], q["x"], q["y"], p) for q in p["placements"]]
 
 
-def project_build(mod_id: str) -> dict:
-    """Write the mod (mod.info + Basements.lua) from the project; refuses if any placement is blocked."""
+def project_build(mod_id: str, host: bool = False) -> dict:
+    """Write the mod (mod.info + Basements.lua) from the project; refuses if any placement is blocked.
+    host: the program round the editor puts it into the game next (worlds.stamp)."""
+    from . import jobs
     p = project_open(mod_id)
     p.pop("mtime", None)
+    if jobs.holds(mod_id):
+        raise ValueError("Цей проєкт зараз будується. Дочекайтеся кінця або зупиніть роботу")
+    if p.get("city_left"):
+        raise ValueError("Карту міста ще не доробили: спершу натисніть «Продовжити»")
     for q in p["placements"]:
         r = placement.check(q["basement"], q["x"], q["y"], p)
         if r["status"] == "block":
             raise ValueError(f"{q['basement']} на {q['x']},{q['y']}: " + " ".join(r["problems"]))
-    return placement.save_project(p)
+    r = placement.save_project(p)
+    if host:
+        from . import worlds
+        worlds.stamp(Path(r["mod"]), mod_id)
+    return r
 
 
 # ------------------------------------------------------------------ stashes, cars, safe zones, start point
@@ -708,19 +722,52 @@ def map_preview(size: int = 256, base: str = "wild", look: str = "mixed", seed: 
 @history.undoable
 def map_new(mod_id: str, size: int = 256, base: str = "wild", look: str = "mixed", seed: int = 42, forest: int = 35,
             zombies: int = 90, river: bool = False, alone: bool = False, at: list[int] | None = None) -> dict:
-    """Make a map from nothing in the project: size 256…2048 squares (step 256), base wild | town | blank, look mixed |
+    """Make a map from nothing in the project: size 256…4096 squares (step 256), base wild | town | blank, look mixed |
     rural | dry, forest 0…100, zombies 0…255; alone = a world of its own instead of a place beside the game's map; at = its
     first cell [cx, cy] (none: the nearest free place)."""
     from . import newmap
-    return _rules(mod_id, lambda p: newmap.make(p, size=size, base=base, look=look, seed=seed, forest=forest, zombies=zombies,
-                                                river=river, alone=alone, at=at))
+    r = _rules(mod_id, lambda p: newmap.make(p, size=size, base=base, look=look, seed=seed, forest=forest, zombies=zombies,
+                                             river=river, alone=alone, at=at))
+    return _joined(mod_id, r)
 
 
 @history.undoable
-def map_change(mod_id: str, alone: bool | None = None, zombies: int | None = None) -> dict:
-    """Turn a new map into a world of its own or back, or change its usual number of zombies."""
+def map_change(mod_id: str, alone: bool | None = None, zombies: int | None = None, where: str | None = None) -> dict:
+    """Turn a new map into a world of its own or back, change its usual number of zombies, or put it (where) "beside" the game's map,
+    "alone" or in the place of a town of the game (its id): it goes there with all that is on it."""
     from . import newmap
-    return _rules(mod_id, lambda p: newmap.change(p, alone, zombies))
+    r = _rules(mod_id, lambda p: newmap.change(p, alone, zombies, where))
+    return _joined(mod_id, r) if where or alone is not None else r
+
+
+def _joined(mod_id: str, r: dict) -> dict:
+    """A map that has just come into the game's world gets its road and power line; without a way there it stays as it is."""
+    from . import link
+    if not link.can(placement.open_project(mod_id)):
+        return r
+    q = _rules(mod_id, link.lay)
+    q["result"] = {**r["result"], "changed": {**r["result"]["changed"], "link": q["result"]["changed"]}}
+    return q
+
+
+@history.undoable
+def map_link(mod_id: str, road: bool = True, wires: bool = True, sort: str = "") -> dict:
+    """Lay the road and the power line from the new map to the game's world anew (road, wires: which of them; sort: the road of a
+    village, a town or a city, "" = by the size of the map); both false: take away
+    what the program laid. They are common lines of the project: line_edit and line_remove change them."""
+    from . import link
+    return _rules(mod_id, lambda p: link.lay(p, road, wires, sort) if road or wires else {"removed": link.drop(p)})
+
+
+def map_ways(mod_id: str = "", size: int = 0) -> dict:
+    """How a map of this size (or the map of the project) can be added to the world as it is now: beside the game's map, instead of a town
+    of the game, as a world of its own; what stands in its way, and the same for some known towns."""
+    from . import replaced, worldroom
+    p = placement.open_project(mod_id) if mod_id else {}
+    m = p.get("new_map")
+    n = (int(size) // 256) or (max(m["cells"][2:]) if m else 0)
+    return {"ways": worldroom.ways(n, mod_id) if n else None, "problem": worldroom.check(p) if m else None, "samples": worldroom.samples(mod_id),
+            "towns": replaced.towns(n) if n else []}
 
 
 def place_search(text: str, agree: bool = False) -> dict:
@@ -744,22 +791,86 @@ def place_file(data: str, name: str = "") -> dict:
 
 def place_preview(lat: float, lon: float, size: int = 512, scale: float = 1.0, turn: float | None = None, look: str = "mixed", zombies: int = 90,
                   houses: bool = True, paths: bool = True, fences: bool = True, seed: int = 1, alone: bool = False, at: list[int] | None = None,
-                  file: str | None = None, place: str = "", agree: bool = False) -> dict:
+                  file: str | None = None, place: str = "", agree: bool = False, wealth: bool = True, supply: bool = True, form: str = "map", sky: bool = True, straight: bool = True, over: str | None = None,
+                  town: list | None = None, fit: bool = False, extra: list[dict] | None = None) -> dict:
     """What place_new would make: a picture (png in base64), numbers of streets and houses, notes. Writes nothing."""
     from . import realmap
     return realmap.preview(agree, lat=lat, lon=lon, size=size, scale=scale, turn=turn, look=look, zombies=zombies, houses=houses, paths=paths,
-                           fences=fences, seed=seed, alone=alone, at=at, file=file, place=place)
+                           fences=fences, seed=seed, alone=alone, at=at, file=file, place=place, wealth=wealth, supply=supply, form=form, sky=sky, straight=straight, over=over, town=town, fit=fit, extra=extra)
 
 
 @history.undoable
 def place_new(mod_id: str, lat: float, lon: float, size: int = 512, scale: float = 1.0, turn: float | None = None, look: str = "mixed", zombies: int = 90,
               houses: bool = True, paths: bool = True, fences: bool = True, seed: int = 1, alone: bool = False, at: list[int] | None = None,
-              file: str | None = None, place: str = "", agree: bool = False) -> dict:
-    """Make the map of a real place in the project: its centre, size squares a side, scale metres in a square, turn in degrees
-    (none: along the streets), file = an id of place_file instead of the internet."""
+              file: str | None = None, place: str = "", agree: bool = False, wealth: bool = True, supply: bool = True, form: str = "map", sky: bool = True, straight: bool = True, over: str | None = None,
+                  town: list | None = None, fit: bool = False, extra: list[dict] | None = None) -> dict:
+    """Make the map of a real place in the project: its centre, size squares a side (up to 20480), scale metres in a square, turn in
+    degrees (none: along the streets), file = an id of place_file instead of the internet; wealth: loot by the age and height of the
+    houses; supply: shops a town must have are added; form map | game: houses after their outline on the map or like ones of the game;
+    over: the id of a town of the game to put it in the place of;
+    town: the border of a town ([[lon, lat]], from place_search); with fit the program finds the middle and the size that take all of it in;
+    extra: places the data lacks, [{need, addr: "street, number" or "lat, lon"}] (needs: place_needs)."""
     from . import realmap
-    return _rules(mod_id, lambda p: realmap.make(p, agree, lat=lat, lon=lon, size=size, scale=scale, turn=turn, look=look, zombies=zombies, houses=houses,
-                                                 paths=paths, fences=fences, seed=seed, alone=alone, at=at, file=file, place=place))
+    return _joined(mod_id, _rules(mod_id, lambda p: realmap.make(p, agree, lat=lat, lon=lon, size=size, scale=scale, turn=turn, look=look, zombies=zombies, houses=houses,
+                                                 paths=paths, fences=fences, seed=seed, alone=alone, at=at, file=file, place=place, wealth=wealth, supply=supply, form=form, sky=sky, straight=straight, over=over, town=town, fit=fit, extra=extra)))
+
+
+@history.undoable
+def place_continue(mod_id: str) -> dict:
+    """Go on with a big map that was stopped or failed: the parts that are ready stay."""
+    return _joined(mod_id, _rules(mod_id, lambda p: {}))
+
+
+@history.undoable
+def place_again(mod_id: str, agree: bool = False) -> dict:
+    """Make the big map of the project anew at the same place, with today's data and program: what the person added stays."""
+    from . import realmap
+    return _joined(mod_id, _rules(mod_id, lambda p: realmap.again(p, agree)))
+
+
+def map_view(mod_id: str, width: int = 7600) -> dict:
+    """Draw the project's own map from above at an angle, as the game shows it, without the game: a picture up to 7600 pixels wide."""
+    from . import cityview, jobs
+    return cityview.whole(mod_id, width, progress=lambda a, n: jobs.tell("view", a, n))
+
+
+def place_needs() -> dict:
+    """The kinds of places with their own loot that place_new can put at an address (extra)."""
+    from . import needs
+    return {"needs": [{"id": k, "uk": q["uk"], "en": q["en"]} for k, q in needs.NEEDS.items() if any(q.get(v) for v in needs.KEYS)]}
+
+
+def place_estimate(size: int = 512, alone: bool = False, over: bool = False, mod_id: str = "", cells: int = 0) -> dict:
+    """Before a download: does a map of this size fit into this computer and beside the game's map, in how many parts it is made, how long
+    it takes, how many helpers draw; over: also the towns of the game it can take the place of."""
+    from . import bigmap, realmap, replaced, worldroom
+    size = max(256, min(realmap.SIZE_MAX, int(size)))
+    way = worldroom.ways(size // 256, mod_id)
+    return {**bigmap.estimate(size, None, True, int(cells) or None), "beside": bool(alone or over or way["beside"]["at"]), "ways": way, "max": realmap.SIZE_MAX, **({"towns": replaced.towns(size // 256)} if over else {})}
+
+
+def place_start(what: str, mod_id: str = "", **opts) -> dict:
+    """Do place_preview (what = preview), place_new (new), place_continue (continue), place_again (again) or map_view (view) in the background; job_status tells how far it is."""
+    from . import jobs
+    run = {"preview": lambda: place_preview(**opts), "new": lambda: place_new(mod_id, **opts), "continue": lambda: place_continue(mod_id),
+           "again": lambda: place_again(mod_id, **opts),
+           "view": lambda: map_view(mod_id, **opts)}.get(what)
+    if not run:
+        raise ValueError(f"Немає такого завдання: {what}")
+    if what != "preview":
+        placement.open_project(mod_id)
+    return jobs.start(what, run, mod_id=mod_id if what != "preview" else "", place=str(opts.get("place") or ""))
+
+
+def job_status() -> dict:
+    """The long work going on now, or how the last one ended."""
+    from . import jobs
+    return jobs.status()
+
+
+def job_stop() -> dict:
+    from . import jobs
+    return jobs.stop()
 
 
 def district_catalog() -> dict:
@@ -1402,6 +1513,15 @@ def object_remove(mod_id: str, index: int) -> dict:
 
 # ------------------------------------------------------------------ into the player's game
 
+def _size(d: Path, off=lambda *_: ()):
+    """The sizes of the files of a folder that a copy would take."""
+    names = [f.name for f in d.iterdir()]
+    skip = set(off(str(d), names))
+    for f in d.iterdir():
+        if f.name not in skip:
+            yield from _size(f, off) if f.is_dir() else (f.stat().st_size,)
+
+
 def _copy_into_game(src: Path, name: str) -> dict:
     """Copy one mod folder to <player profile>\\mods\\<name>, the folder the game lists mods from. The only place
     in the player's profile this program writes; an older copy there is backed up first (temp\\worlded-backups)."""
@@ -1413,15 +1533,56 @@ def _copy_into_game(src: Path, name: str) -> dict:
     dest = mods / name
     if dest.resolve().parent != mods.resolve() or dest.is_symlink() or (hasattr(dest, "is_junction") and dest.is_junction()):
         raise PermissionError(f"{dest}: not a plain folder of the game's mods, left alone")
+    skip = shutil.ignore_patterns("worlded-project.json", ".worlded-mcp-backup", "*.bak", "own-tiles", "worlded-plans", "worlded-base")
+    need, old = sum(_size(src, skip)), sum(_size(dest)) if dest.exists() else 0
+    free = shutil.disk_usage(config.PLAYER_PROFILE).free
+    if need > free + old:
+        raise ValueError(f"Не вистачає місця на диску гри: потрібно {need // 10**6} МБ, вільно {(free + old) // 10**6} МБ")
     backup = None
     if dest.exists():
-        backup = config.ZOMBOID_ROOT / "temp" / "worlded-backups" / "game-mods" / name / time.strftime("%Y%m%d-%H%M%S")
+        for f in dest.rglob("*"):
+            if f.is_file():
+                try:
+                    f.open("r+b").close()
+                except OSError as e:
+                    raise ValueError("Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть") from e
+        kept, at = config.ZOMBOID_ROOT / "temp" / "worlded-backups" / "game-mods" / name, time.time()
+        while (backup := kept / time.strftime("%Y%m%d-%H%M%S", time.localtime(at))).exists():
+            at += 1
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(dest, backup)
         shutil.rmtree(dest)
     mods.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("worlded-project.json", ".worlded-mcp-backup", "*.bak", "own-tiles", "worlded-plans"))
+    try:
+        shutil.copytree(src, dest, ignore=skip)
+    except OSError as e:  # half a mod is worse than the old one
+        shutil.rmtree(dest, ignore_errors=True)
+        if backup:
+            shutil.copytree(backup, dest)
+        raise ValueError(f"Мод не вдалося скопіювати в гру ({e.strerror or e}). Попередню версію повернуто") from e
+    if backup:
+        for f in sorted(d for d in backup.parent.iterdir() if d.is_dir() and re.fullmatch(r"\d{8}-\d{6}", d.name))[:-3]:  # the three newest are enough
+            shutil.rmtree(f, ignore_errors=True)
     return {"mod": name, "to": str(dest), "backup": str(backup) if backup else None}
+
+
+def worlds_look(mod_id: str) -> dict:
+    """The worlds of this computer that already use the mod and what its changes mean for them: level free (nobody was there, they just
+    appear), old (places seen before must be made again) or new (it takes a new world), and why. Reads only."""
+    from . import worlds
+    return {"worlds": worlds.look(mod_id, worlds.plan(mod_id))}
+
+
+def world_renew(mod_id: str, mode: str, name: str, sure: str = "") -> dict:
+    """Put a world away so that the game makes it anew; only for the window's button with its two questions."""
+    from . import worlds
+    return worlds.renew(mode, name, mod_id, sure)
+
+
+def world_refresh(mod_id: str, mode: str, name: str) -> dict:
+    """Let an existing world take the changes: the places seen before are made again; only for the window's button."""
+    from . import worlds
+    return worlds.refresh(mode, name, mod_id, worlds.plan(mod_id))
 
 
 def install_to_game(mod_id: str) -> dict:
@@ -1434,6 +1595,8 @@ def install_to_game(mod_id: str) -> dict:
     src = Path(built["mod"])
     name = next((l.split("=", 1)[1].strip() for l in (src / "42" / "mod.info").read_text(encoding="utf-8").splitlines()
                  if l.startswith("name=")), mod_id)
+    from . import worlds
+    worlds.stamp(src, mod_id)
     done = [_copy_into_game(src, mod_id)]
     lift = None
     if next(src.glob("42/media/lua/shared/*/BunkerLiftData.lua"), None):
@@ -1924,7 +2087,7 @@ def register(mcp) -> None:
     @mcp.tool(name="editor_map_new")
     def _map_new(mod_id: str, size: int = 256, base: str = "wild", look: str = "mixed", seed: int = 42, forest: int = 35,
                  zombies: int = 90, river: bool = False, alone: bool = False, at: list[int] | None = None) -> dict:
-        """Make a new map from nothing in a project (editor_project_new first): size 256…2048 squares a side, step 256;
+        """Make a new map from nothing in a project (editor_project_new first): size 256…4096 squares a side, step 256;
         base "wild" (meadows and woods) | "town" (streets too) | "blank" (plain meadow); look "mixed" | "rural" | "dry";
         forest 0…100; zombies 0…255 (12 = density 1 of the game); river; the same seed gives the same map. alone=False puts
         it into the game's world beside its map, alone=True makes a world of its own (Map=<mod_id> on a server). at = first
@@ -1940,13 +2103,48 @@ def register(mcp) -> None:
         person first and pass internet_allowed=True only after their yes. Credit: © OpenStreetMap contributors."""
         return place_search(text, internet_allowed)
 
+    @mcp.tool(name="editor_town_new")
+    def _town_new(mod_id: str, name: str, alone: bool = True, over: str | None = None, scale: float = 1.0, internet_allowed: bool = False,
+                  only_look: bool = False) -> dict:
+        """Bring a whole real town or village into a project without a map, by its name: the program takes its administrative
+        border from OpenStreetMap and finds the middle, the size and the turn itself; a big town is made in parts and joined.
+        alone: a separate world, else beside the game's map; over: the id of a town of the game to take the place of
+        (editor_place_estimate lists them). Works in the background: editor_job tells how far it is. only_look: a picture and
+        the numbers, nothing is written. The internet is used only with internet_allowed=True: ask the person first."""
+        q = next((v for v in place_search(name, internet_allowed)["places"] if v["border"]), None)
+        if not q:
+            raise ValueError("На карті немає меж такого міста")
+        a = dict(lat=q["lat"], lon=q["lon"], scale=scale, alone=alone and not over, over=over, town=q["border"], fit=True, agree=internet_allowed,
+                 place=", ".join(v.strip() for v in q["name"].split(",")[:2]))
+        return {"town": q["name"], **place_start("preview" if only_look else "new", mod_id, **a)}
+
+    @mcp.tool(name="editor_job")
+    def _job(stop: bool = False) -> dict:
+        """The long work going on now (a town being made) or how the last one ended. stop=True: stop it; what is ready is kept
+        and editor_town_continue goes on from there."""
+        r = job_stop() if stop else job_status()
+        if isinstance(r.get("result"), dict):
+            r = {**r, "result": {k: v for k, v in r["result"].items() if k not in ("png", "project")}}
+        return r
+
+    @mcp.tool(name="editor_town_continue")
+    def _town_continue(mod_id: str) -> dict:
+        """Go on with a town whose making was stopped, in the background (editor_job)."""
+        return place_start("continue", mod_id)
+
+    @mcp.tool(name="editor_place_estimate")
+    def _place_estimate(size: int, alone: bool = False, over: bool = False) -> dict:
+        """Does a map of size squares a side fit into this computer, in how many parts and how long it takes; over=True: also the
+        towns of the game it can take the place of (their ids)."""
+        return place_estimate(size, alone, over)
+
     @mcp.tool(name="editor_place_new")
     def _place_new(mod_id: str, lat: float, lon: float, size: int = 512, scale: float = 1.0, turn: float | None = None, look: str = "mixed",
                    zombies: int = 90, houses: bool = True, paths: bool = True, fences: bool = True, alone: bool = False, at: list[int] | None = None,
                    file: str | None = None, place: str = "", internet_allowed: bool = False, only_look: bool = False):
         """Make a new map of a real place in a project without a map (editor_project_new first): streets, water, woods, rails,
         fences, car parks from OpenStreetMap, and in place of real buildings the most similar houses of the game. lat, lon =
-        the centre; size 256…2048 squares a side, step 256; scale 0.5…4 metres in a square (1 = as in the game); turn in
+        the centre; size 256…4096 squares a side, step 256; scale 0.5…4 metres in a square (1 = as in the game); turn in
         degrees -45…45, none = so that most streets go along the axes of the map; file = a path to the person's own .osm,
         .osm.pbf or GeoJSON instead of the internet. The internet is used only with internet_allowed=True: ask the person
         first. only_look=True: a picture and the numbers, nothing is written. A big place takes minutes. One step of undo;
@@ -2215,7 +2413,7 @@ def register(mcp) -> None:
         """Add an object to a project; made in the game once per save. kind and its fields:
         door {dir: N|W, key?: number, locked?: true, open?: false, tile?: hang a new door, hp?} - without tile the map's
         own door gets the lock; key {key: the door's number} - put into the container of the square or on the floor;
-        container {tile?: none = the map's container there, fill: kits|loot|empty, kits?, loot?, capacity?: 1-1000, hp?};
+        container {tile?: none = the map's container there, fill: kits|loot|empty, kits?, loot?, capacity?: 1-100, hp?};
         light {color: [r,g,b] 0-1, radius: 1-20, power: always|grid, tile?: a lamp}; obstacle {tile, hp?};
         model {look, use: scenery (walked through)|item (can be picked up)}.
         look {model, mod?, rot: 0-359, scale: 0.01-20, dx, dy: squares, dz: floors} is a 3D model; it may stand in place of
@@ -2449,7 +2647,7 @@ def register(mcp) -> None:
 
     @mcp.tool(name="editor_area_clear_check")
     def _area_clear_check(x: int, y: int, w: int, h: int, what: str = "all", mod_id: str | None = None) -> dict:
-        """How many trees, bushes and undergrowth clearing the area x,y (w x h squares, up to 200x200) would take
+        """How many trees, bushes and undergrowth clearing the area x,y (w x h squares, up to 512x512) would take
         off. what: "trees" (trees only) or "all" (trees, bushes, undergrowth). Nothing is written."""
         return area_clear_check(x, y, w, h, what, mod_id)
 

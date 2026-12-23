@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import io
 import os
 from functools import lru_cache
@@ -53,6 +54,39 @@ def _full(plan: dict) -> dict:
 def plan_new(name: str = "Будинок", w: int = 14, h: int = 12, level: int = 0) -> dict:
     """An empty sheet for a building."""
     return _full(plans.new(name, w, h, level))
+
+
+def plan_ready() -> dict:
+    """What the editor can draw itself: purposes, shapes, styles, ready buildings, parts to put to a building."""
+    from . import plangen, planparts
+    return {"kinds": [{"id": k, "uk": q["uk"], "en": q["en"]} for k, q in plangen.KINDS.items()], "shapes": list(plangen.SHAPES), "styles": list(plangen.STYLES),
+            "layouts": list(plangen.LAYOUTS), "ready": planparts.ready_list(), "parts": planparts.part_list(), "floors": plans.MAX_Z + 1, "basements": -plans.MIN_Z, "side": plangen.BIG}
+
+
+def plan_make(how: str = "design", **opts) -> dict:
+    """A furnished building: how = design (kind, w, h, floors, basements, shape, seed, style), flats (entrances, floors, flats, layout,
+    style, seed, basement) or ready (id, seed). The same numbers give the same building."""
+    from . import plangen, planparts
+    made = {"design": plangen.design, "flats": plangen.apartments, "ready": planparts.ready}.get(how)
+    if not made:
+        raise ValueError(f"unknown {how!r}: design, flats or ready")
+    known = set(inspect.signature(made).parameters) - {"cells"}
+    if set(opts) - known:
+        raise ValueError(f"unknown: {', '.join(sorted(set(opts) - known))}; known: {', '.join(sorted(known))}")
+    return _full(plans.clean(made(**opts)))
+
+
+def plan_attach(plan: dict, x: int, y: int, z: int = 0, id: str = "", other: dict | None = None, turns: int = 0, flip: bool = False) -> dict:
+    """Put a part (id from plan_ready, or another plan) to a building: its north-west corner on x,y, turned by quarters."""
+    from . import planparts
+    got = planparts.turned(other or planparts.part(id), turns, flip)
+    return _full(planparts.attach(plan, got, x, y, z))
+
+
+def plan_cut(plan: dict, x: int, y: int, w: int, h: int, name: str = "") -> dict:
+    """A rectangle of a building, all its floors, kept in the library as a building of its own."""
+    from . import planparts
+    return plan_library_add(planparts.cut(plan, x, y, w, h, name=name))
 
 
 def plan_get(mod_id: str, id: str) -> dict:
@@ -375,8 +409,8 @@ def plan_files_show(what: str = "exports") -> dict:
     return {"dir": str(folder)}
 
 
-ROUTES_GET = {"plan_library": (plan_library, {"search": str}), "plan_catalog": (plan_catalog, {"mod_id": str}), "plan_get": (plan_get, {"mod_id": str, "id": str})}
-ROUTES_POST = {"plan_new": plan_new, "plan_from": plan_from, "plan_look": plan_look, "plan_picture": plan_picture, "plan_auto": plan_auto,
+ROUTES_GET = {"plan_ready": (plan_ready, {}), "plan_library": (plan_library, {"search": str}), "plan_catalog": (plan_catalog, {"mod_id": str}), "plan_get": (plan_get, {"mod_id": str, "id": str})}
+ROUTES_POST = {"plan_new": plan_new, "plan_make": plan_make, "plan_attach": plan_attach, "plan_cut": plan_cut, "plan_from": plan_from, "plan_look": plan_look, "plan_picture": plan_picture, "plan_auto": plan_auto,
                "plan_save": plan_save, "plan_replace": plan_replace, "plan_remove": plan_remove, "plan_import": plan_import,
                "plan_export": plan_export, "plan_library_add": plan_library_add, "plan_library_open": plan_library_open,
                "plan_library_remove": plan_library_remove, "plan_files_show": plan_files_show}

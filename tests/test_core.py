@@ -238,7 +238,7 @@ class BasementMods(unittest.TestCase):
         e0 = house_copy._get(pack0, 6031 - 23 * 256, 5590 - 21 * 256, 0)
         e1 = house_copy._get(pack, 6031 - 23 * 256, 5590 - 21 * 256, 0)
         self.assertEqual(e0, e1)
-        self.assertEqual(house_copy.clear_plan(6032, 5576, 300, 10)["status"], "block")
+        self.assertEqual(house_copy.clear_plan(6032, 5576, house_copy.CLEAR_MAX + 1, 10)["status"], "block")
 
 
 ROSEWOOD_VHS = config.GAME_DIR.parent.parent / "workshop" / "content" / "108600" / "2922087098"

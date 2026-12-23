@@ -185,7 +185,7 @@ def _unzip(zpath: Path, dest: Path) -> None:
             raise ValueError("Архів завеликий (понад 4 ГБ у розпакованому вигляді)")
         for i in names:
             rel = Path(i.filename.replace("\\", "/"))
-            if rel.is_absolute() or ".." in rel.parts:
+            if rel.drive or rel.root or ".." in rel.parts:
                 continue
             out = dest / rel
             out.parent.mkdir(parents=True, exist_ok=True)

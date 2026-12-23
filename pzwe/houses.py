@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 from . import worldmap
@@ -187,6 +188,12 @@ def scan(map_folder: str = "Muldraugh, KY") -> dict:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out
+
+
+@lru_cache(maxsize=1)
+def kept() -> tuple[dict, ...]:
+    """The designs of the game's own map, read once: only to look at, they are shared."""
+    return tuple(scan()["items"])
 
 
 def _cars(garage: int) -> int:

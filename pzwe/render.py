@@ -162,7 +162,7 @@ def _low_wall(fr: Image.Image, name: str, s: float) -> Image.Image:
 def render_squares(squares: dict[tuple[int, int, int], list[str]], x0: int, y0: int, w: int, h: int,
                    scale: float | None = None, outlines: list[dict] | None = None,
                    title: str | None = None, low: frozenset | set = frozenset(),
-                   things: dict | None = None) -> tuple[Image.Image, dict]:
+                   things: dict | None = None, back: tuple = (24, 26, 30, 255)) -> tuple[Image.Image, dict]:
     """things: {(x, y, z): [look]} 3D models drawn over the tiles of their square (objects.py). low: tiles drawn as low walls, only their lowest part. squares: (x, y, z) -> tiles bottom to top, x/y in the same space as x0,y0.
     outlines: [{x, y, w, h, z, label, color}] rectangles drawn as diamonds (rooms, markers)."""
     tiles = _tiles()
@@ -177,7 +177,7 @@ def render_squares(squares: dict[tuple[int, int, int], list[str]], x0: int, y0: 
     top_margin = 448 + (zmax - zmin) * LH
     W = int((w + h) * DW / 2 * s) + 4
     H = int((top_margin + (w + h) * DH / 2 + DH) * s) + 4
-    canvas = Image.new("RGBA", (W, H), (24, 26, 30, 255))
+    canvas = Image.new("RGBA", (W, H), back)
     missing: dict[str, int] = {}
     drawn = 0
 

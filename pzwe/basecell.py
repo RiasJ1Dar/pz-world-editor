@@ -24,7 +24,13 @@ def world(p: dict | None, map_folder: str | None = None) -> str:
     m = (p or {}).get("new_map")
     if not m or "\n" in name:
         return name
-    return f"{name}\n" + ",".join(map(str, [*m["cells"], int(bool(m.get("alone"))), int(m.get("density", 0)), m.get("ground", "grass_dark")]))
+    return f"{name}\n" + ",".join(map(str, [*m["cells"], int(bool(m.get("alone"))), int(m.get("density", 0)), m.get("ground", "grass_dark"), "/".join(m.get("shape") or []),
+                                       "/".join(f"{x}_{y}" for x, y in m.get("road", [])), _base(p)]))
+
+
+def _base(p: dict) -> str:
+    from . import bigmap
+    return str(bigmap.folder(p) or "") if p.get("mod_id") else ""
 
 
 @lru_cache(maxsize=64)
@@ -32,8 +38,9 @@ def parse(name: str) -> tuple[str, dict | None]:
     game, _, own = name.partition("\n")
     if not own:
         return game, None
-    x, y, w, h, alone, density, floor = own.split(",")
-    return game, {"x": int(x), "y": int(y), "w": int(w), "h": int(h), "alone": alone == "1", "density": int(density), "ground": floor}
+    x, y, w, h, alone, density, floor, shape, road, base = (own + ",").split(",", 9)
+    return game, {"x": int(x), "y": int(y), "w": int(w), "h": int(h), "alone": alone == "1", "density": int(density), "ground": floor, "shape": shape.split("/") if shape else None,
+                  "road": frozenset(tuple(map(int, v.split("_"))) for v in road.split("/") if v), "base": base.rstrip(",")}
 
 
 def game_dir(name: str) -> Path:
@@ -42,7 +49,9 @@ def game_dir(name: str) -> Path:
 
 def is_own(name: str, cx: int, cy: int) -> bool:
     m = parse(name)[1]
-    return bool(m) and m["x"] <= cx < m["x"] + m["w"] and m["y"] <= cy < m["y"] + m["h"]
+    if m and (cx, cy) in m["road"]:
+        return True
+    return bool(m) and m["x"] <= cx < m["x"] + m["w"] and m["y"] <= cy < m["y"] + m["h"] and (not m["shape"] or m["shape"][cy - m["y"]][cx - m["x"]] == "1")
 
 
 def in_game(name: str, cx: int, cy: int) -> bool:
@@ -59,6 +68,8 @@ def folder(name: str, cx: int, cy: int) -> Path | None:
     """The folder with the three files of the cell and maps/biomemap_X_Y.png."""
     if is_own(name, cx, cy):
         m = parse(name)[1]
+        if m["base"] and (Path(m["base"]) / f"{cx}_{cy}.lotheader").exists():
+            return Path(m["base"])
         return blank(cx, cy, m["density"], m["ground"])
     return game_dir(name) if in_game(name, cx, cy) else None
 

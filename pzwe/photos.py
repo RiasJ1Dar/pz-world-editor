@@ -330,7 +330,7 @@ def _host(url: str) -> str:
     """The host of an address the editor may read: Mapillary itself or the store of its pictures."""
     u = urllib.parse.urlsplit(url)
     host = u.hostname or ""
-    ok = host == "graph.mapillary.com" or re.fullmatch(r"scontent(-[a-z0-9-]{1,54})?\.xx\.fbcdn\.net", host)
+    ok = host == "graph.mapillary.com" or re.fullmatch(r"scontent[a-z0-9-]{0,54}(\.[a-z0-9-]{1,40}){1,3}\.fbcdn\.net", host)  # scontent-waw1-1.xx, scontent.fiev25-1.fna
     if not ok or u.scheme != "https" or u.port not in (None, 443) or u.username or u.password or u.fragment or len(url) > 8192 \
             or "access_token" in urllib.parse.parse_qs(u.query):
         raise ValueError("Mapillary дав непідтримувану адресу")
@@ -378,7 +378,8 @@ def _shot(q: dict) -> dict:
     """One picture of Mapillary as the editor writes it down."""
     try:
         lon, lat = (float(v) for v in (q.get("computed_geometry") or q["geometry"])["coordinates"][:2])
-        turn = q.get("computed_compass_angle", q.get("compass_angle"))
+        turn = q.get("computed_compass_angle")
+        turn = q.get("compass_angle") if turn is None else turn
         when = q.get("captured_at")
         day = datetime.fromtimestamp(when / 1000, timezone.utc).strftime("%Y-%m-%d") if isinstance(when, (int, float)) else str(when or "")[:10]
         id, who = str(q["id"]), str(q["creator"]["username"])  # noqa: A001
@@ -413,7 +414,7 @@ def search(lat: float, lon: float, radius: int = 150, agree: bool = False) -> di
     b = min(180, a / max(.001, math.cos(math.radians(lat))))
     south, north, w, e = max(-90, lat - a), min(90, lat + a), lon - b, lon + b
     spans = [(w, 180), (-180, e - 360)] if e > 180 else [(w + 360, 180), (-180, e)] if w < -180 else [(w, e)]
-    found, complete = {}, True
+    found, complete, closed = {}, True, set()
     for w, e in spans:
         d = _graph("images?" + urllib.parse.urlencode({"fields": FIELDS, "limit": 50, "bbox": f"{w:.7f},{south:.7f},{e:.7f},{north:.7f}"}))
         rows = d.get("data")
@@ -423,9 +424,13 @@ def search(lat: float, lon: float, radius: int = 150, agree: bool = False) -> di
         for q in rows:
             s = _shot(q)
             s["metres"] = round(_metres(lat, lon, s["lat"], s["lon"]))
-            if s["metres"] <= radius:
+            if s["metres"] > radius:
+                continue
+            if not q.get("thumb_1024_url"):  # it is on the list, but Mapillary shows it to nobody (most of Ukraine now)
+                closed.add(s["source_id"])
+            else:
                 found[s["source_id"]] = s
-    return {"items": sorted(found.values(), key=lambda s: s["metres"]), "complete": complete}
+    return {"items": sorted(found.values(), key=lambda s: s["metres"]), "complete": complete, "closed": len(closed)}
 
 
 def photo_import(mod_id: str, source_id: str, at: list[int] | None = None, plan: str | None = None, agree: bool = False) -> dict:
@@ -437,6 +442,8 @@ def photo_import(mod_id: str, source_id: str, at: list[int] | None = None, plan:
     tie = _tie(mod_id, at, plan)
     q = _graph(f"{source_id}?" + urllib.parse.urlencode({"fields": FIELDS}))
     about, url = _shot(q), q.get("thumb_1024_url")
+    if not url:
+        raise ValueError("Цей знімок закритий: Mapillary не дає самої картинки. Виберіть інший")
     if about["source_id"] != str(source_id) or not isinstance(url, str) or _host(url) == "graph.mapillary.com" or _key() in urllib.parse.unquote(url):
         raise ValueError("Mapillary прислав незрозумілі дані про знімок")
     return _keep(mod_id, _net(url, 8 << 20), about, tie)

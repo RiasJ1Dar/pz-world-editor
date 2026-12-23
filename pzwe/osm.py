@@ -11,9 +11,13 @@ into the project and into the mod.
 from __future__ import annotations
 
 import hashlib
+import http.client
+import itertools
 import json
 import math
+import queue
 import re
+import socket
 import struct
 import threading
 import time
@@ -42,6 +46,7 @@ WAYS = ("highway", "building", "natural", "landuse", "waterway", "railway", "bar
 USED = set(WAYS) | {"shop", "tourism", "office", "man_made", "healthcare", "craft"}
 _gate = threading.Lock()
 _last = [0.0]
+LATE = 7  # seconds a server may think before the next one is asked too
 PAUSE = 6  # seconds
 
 
@@ -54,9 +59,42 @@ def _agreed(agree: bool) -> None:
         raise ValueError("Для цього потрібен інтернет: дозвольте редактору звертатися до серверів OpenStreetMap")
 
 
+def _connect(address, timeout=60, source_address=None, **_):
+    """Where the newer addresses (IPv6) of a server do not work, Windows waits 21 seconds for each: the common ones go first,
+    and none is waited for long while there is another."""
+    some = sorted(socket.getaddrinfo(*address, type=socket.SOCK_STREAM), key=lambda a: a[0] != socket.AF_INET)
+    for i, (family, kind, proto, _, at) in enumerate(some, 1):
+        s = socket.socket(family, kind, proto)
+        try:
+            s.settimeout(timeout if i == len(some) else min(timeout or 60, 5))
+            s.connect(at)
+            s.settimeout(timeout)
+            return s
+        except OSError:
+            s.close()
+            if i == len(some):
+                raise
+    raise OSError("no address")
+
+
+class _Https(http.client.HTTPSConnection):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _connect
+
+
+class _Handler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Https, req, context=self._context)
+
+
+def _open(req, timeout):
+    return urllib.request.build_opener(_Handler).open(req, timeout=timeout)
+
+
 def _read(url: str, data: bytes | None = None, limit: int = ANSWER_MAX, timeout: int = 60) -> bytes:
     req = urllib.request.Request(url, data=data, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _open(req, timeout) as r:
         raw = r.read(limit + 1)
     if len(raw) > limit:
         raise ValueError("Забагато даних для цієї ділянки: зменште її")
@@ -87,18 +125,18 @@ def _wait() -> None:
 
 
 def search(text: str, agree: bool = False) -> list[dict]:
-    """Up to five places with this name: [{name, lat, lon, box: [west, south, east, north]}]"""
+    """Up to five places with this name: [{name, lat, lon, box: [west, south, east, north], border: [[lon, lat]] when the map has its limits}]"""
     text = " ".join(str(text).split())
     if not text or len(text) > 180:
         raise ValueError("Введіть назву місця, до 180 символів")
     _agreed(agree)
-    name = "s_" + hashlib.sha256(text.lower().encode()).hexdigest()[:32] + ".json"
+    name = "s2_" + hashlib.sha256(text.lower().encode()).hexdigest()[:32] + ".json"
     raw = _kept(name)
     if raw is None:
         with _gate:
             _wait()
             try:
-                raw = _read(SEARCH + "?" + urllib.parse.urlencode({"q": text, "format": "jsonv2", "limit": 5}), limit=2_000_000, timeout=30)
+                raw = _read(SEARCH + "?" + urllib.parse.urlencode({"q": text, "format": "jsonv2", "limit": 5, "polygon_geojson": 1, "polygon_threshold": .0003}), limit=12_000_000, timeout=30)
                 rows = json.loads(raw)
             except (OSError, ValueError) as e:
                 raise NoAnswer("Пошук місць не відповів. Спробуйте ще раз трохи пізніше") from e
@@ -109,10 +147,20 @@ def search(text: str, agree: bool = False) -> list[dict]:
     for q in json.loads(raw):
         try:
             s, n, w, e = (float(v) for v in q.get("boundingbox", []))
-            out.append({"name": str(q["display_name"]), "lat": float(q["lat"]), "lon": float(q["lon"]), "box": [w, s, e, n]})
+            out.append({"name": str(q["display_name"]), "lat": float(q["lat"]), "lon": float(q["lon"]), "box": [w, s, e, n], "border": _border(q)})
         except (KeyError, ValueError, TypeError):
             continue
     return out
+
+
+def _border(q: dict) -> list | None:
+    """The outer line of a town, village or district (its biggest part), up to 1500 points; None for a street, a house, a point."""
+    g = q.get("geojson") or {}
+    if q.get("category") not in ("boundary", "place") or g.get("type") not in ("Polygon", "MultiPolygon"):
+        return None
+    area = lambda r: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:])))  # noqa: E731
+    ring = max((part[0] for part in ([g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"])), key=area)
+    return [[round(float(v[0]), 6), round(float(v[1]), 6)] for v in ring[::len(ring) // 1500 + 1]]
 
 
 def tile(z: int, x: int, y: int, agree: bool = False) -> bytes:
@@ -149,12 +197,14 @@ def _query(box: list[float]) -> str:
     w, s, e, n = box
     at = f"({s:.6f},{w:.6f},{n:.6f},{e:.6f})"
     parts = [f'way["{k}"]{at};' for k in WAYS] + [f'relation["type"="multipolygon"]["{k}"]{at};' for k in ("building", "natural", "landuse", "leisure", "amenity")]
-    parts += [f'node["{k}"]{at};' for k in ("shop", "amenity")] + [f'node["natural"="tree"]{at};', f'node["barrier"~"gate"]{at};']
+    parts += [f'node["{k}"]{at};' for k in ("shop", "amenity", "craft", "healthcare")] + [f'node["natural"="tree"]{at};', f'node["barrier"~"gate"]{at};']
     return f"[out:json][timeout:50];({''.join(parts)});out geom;"
 
 
-def fetch(box: list[float], agree: bool = False, progress=None) -> dict:
-    """Everything of the area from OpenStreetMap: {items, date, requests, credit}. All of it or an error."""
+def fetch(box: list[float], agree: bool = False, progress=None, patience: float | None = None) -> dict:
+    """Everything of the area from OpenStreetMap: {items, date, requests, credit}. All of it or an error.
+    patience: seconds after which NoAnswer is raised (what came is kept), for a caller that has another way."""
+    until = time.monotonic() + patience if patience else None
     todo = pieces(box)
     _agreed(agree)
     have: dict[str, dict] = {}
@@ -165,7 +215,7 @@ def fetch(box: list[float], agree: bool = False, progress=None) -> dict:
         name = "a_" + hashlib.sha256(("v1 " + " ".join(f"{v:.6f}" for v in b)).encode()).hexdigest()[:32] + ".json"
         raw = _kept(name)
         if raw is None:
-            raw, n = _ask(_query(b), b if len(todo) <= SMALL_PIECES else None)
+            raw, n = _ask(_query(b), b if len(todo) <= SMALL_PIECES else None, until)
             asked += n
             _keep(name, raw)
         if raw.lstrip()[:1] == b"<":
@@ -182,34 +232,67 @@ def fetch(box: list[float], agree: bool = False, progress=None) -> dict:
     return {"items": list(have.values()), "date": max(dates) if dates else "", "requests": asked, "credit": CREDIT}
 
 
+BUSY = "Сервери OpenStreetMap не відповіли або перевантажені. Спробуйте пізніше, зменште ділянку або відкрийте файл із даними"
+
+
 def _points(q: dict) -> int:
     return len(q.get("line", ())) + sum(map(len, q.get("rings", ()))) + sum(map(len, q.get("holes", ())))
 
 
-def _ask(query: str, small: list[float] | None = None) -> tuple[bytes, int]:
+def _whole(url: str, data: bytes, timeout: int) -> bytes | None:
+    try:
+        if url.startswith(SMALL):
+            raw = _read(url, timeout=timeout)
+            return raw if osm_xml(raw) else None
+        raw = _read(url, data, timeout=timeout)
+        d = json.loads(raw)
+    except (OSError, ET.ParseError, http.client.HTTPException, json.JSONDecodeError):
+        return None
+    return raw if isinstance(d.get("elements"), list) and not d.get("remark") else None  # a remark: the answer is not whole
+
+
+def _race(data: bytes, timeout: int, urls: tuple) -> tuple[bytes | None, int]:
+    """Ask the first server; when it fails or thinks for too long, the next one too. The first whole answer counts."""
+    done: queue.Queue = queue.Queue()
+
+    def ask(url):
+        try:
+            done.put((_whole(url, data, timeout), None))
+        except ValueError as e:  # too much data: the others would say the same
+            done.put((None, e))
+    n = back = 0
+    for n, url in enumerate(urls, 1):
+        _wait()
+        threading.Thread(target=ask, args=(url,), daemon=True).start()
+        end = time.monotonic() + (LATE if n < len(urls) else timeout + LATE)
+        while back < n:
+            try:
+                raw, wrong = done.get(timeout=max(.01, end - time.monotonic()))
+            except queue.Empty:
+                break
+            back += 1
+            if wrong:
+                raise wrong
+            if raw:
+                return raw, n
+    return None, n
+
+
+def _ask(query: str, small: list[float] | None = None, until: float | None = None) -> tuple[bytes, int]:
     data = urllib.parse.urlencode({"data": query}).encode()
     n = 0
+    urls = (*OVERPASS, SMALL + "?bbox=" + ",".join(f"{v:.6f}" for v in small)) if small else OVERPASS
     with _gate:
-        for n, url in enumerate((*OVERPASS, *OVERPASS), 1):
-            _wait()
-            if n == len(OVERPASS) + 1:  # they ask to come again a little later when all their places are taken
+        for again in (False, True):
+            if until and time.monotonic() > until:
+                raise NoAnswer(BUSY)
+            if again:  # they ask to come again a little later when all their places are taken
                 time.sleep(PAUSE)
-            try:
-                raw = _read(url, data)
-                d = json.loads(raw)
-            except (OSError, json.JSONDecodeError):
-                continue
-            if isinstance(d.get("elements"), list) and not d.get("remark"):  # a remark: the answer is not whole
+            raw, asked = _race(data, max(5, min(60, until - time.monotonic())) if until else 60, urls)
+            n += asked
+            if raw:
                 return raw, n
-        if small:
-            _wait()
-            try:
-                raw = _read(SMALL + "?bbox=" + ",".join(f"{v:.6f}" for v in small))
-                if osm_xml(raw):
-                    return raw, n + 1
-            except (OSError, ET.ParseError, ValueError):
-                pass
-    raise NoAnswer("Сервери OpenStreetMap не відповіли або перевантажені. Спробуйте пізніше, зменште ділянку або відкрийте файл із даними")
+    raise NoAnswer(BUSY)
 
 
 # ---------------------------------------------------------------- forms of data
@@ -383,8 +466,72 @@ def _sums(b: bytes) -> list[int]:
 
 def pbf(raw: bytes, box: list[float] | None = None) -> list[dict]:
     """Nodes far from box are left out: a file of a whole region gives only what lies there."""
-    w, s, e, n = [box[0] - .02, box[1] - .02, box[2] + .02, box[3] + .02] if box else (-181, -91, 181, 91)
+    got = {}, {}, [], []
+    _read_pbf(raw, box, *got)
+    return _assemble(*got)
+
+
+def _around(box) -> tuple:
+    return (box[0] - .02, box[1] - .02, box[2] + .02, box[3] + .02) if box else (-181, -91, 181, 91)
+
+
+def read_blobs(path: str, at: int, size: int, box: list[float]) -> list:
+    """The points of a piece of a big file that lie in the box: [[[id, lon, lat], ...], [[id, tags], ...]] (a job of workers.py)"""
+    with open(path, "rb") as f:
+        f.seek(at)
+        raw = f.read(size)
+    nodes, named = {}, []
+    _read_pbf(raw, box, nodes, {}, [], named)
+    return [[[i, *p] for i, p in nodes.items()], named]
+
+
+def pbf_file(path, box: list[float], progress=None) -> list[dict]:
+    """What lies in the box, from the file of a region; what was read once is kept beside it. progress(done, all)"""
+    from . import workers
+    path = Path(path)
+    key = hashlib.sha256(json.dumps(["v1", path.name, path.stat().st_mtime, [round(v, 6) for v in box]]).encode()).hexdigest()[:32]
+    kept = _kept(f"r_{key}.json")
+    if kept:
+        return json.loads(kept)
+    raw, i, spans, rest = path.read_bytes(), 0, [], []
+    while i + 4 <= len(raw):  # points come first in these files, then lines, then areas
+        size, = struct.unpack(">I", raw[i:i + 4])
+        head = dict(_fields(raw[i + 4:i + 4 + size]))
+        end = i + 4 + size + head[3]
+        if head.get(1) == b"OSMData":
+            kinds = _groups(raw[i + 4 + size:end])
+            if kinds & {1, 2}:
+                if spans and spans[-1][1] == i and end - spans[-1][0] < 1_500_000:
+                    spans[-1][1] = end
+                else:
+                    spans.append([i, end])
+            if kinds & {3, 4}:
+                rest.append((i, end))
+        i = end
     nodes, ways, rels, named = {}, {}, [], []
+    todo = len(spans) + max(1, len(rest) // 4)
+    for ps, ts in workers.run("nodes", [[str(path), a, b - a, box] for a, b in spans], progress and (lambda q, _: progress(q, todo))):
+        nodes.update((p[0], (p[1], p[2])) for p in ps)
+        named += ts
+    for q, (a, b) in enumerate(rest):
+        _read_pbf(raw[a:b], box, nodes, ways, rels, [], points=False)
+        if progress:
+            progress(len(spans) + q // 4, todo)
+    items = _assemble(nodes, ways, rels, named)
+    _keep(f"r_{key}.json", json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode())
+    return items
+
+
+def _groups(blob: bytes) -> set[int]:
+    """What a block of a .pbf holds: 1, 2 points, 3 lines, 4 areas."""
+    data = dict(_fields(blob))
+    if 1 not in data and 3 not in data:
+        raise ValueError("Файл .osm.pbf стиснуто способом, якого редактор не знає")
+    return {k for q, v in _fields(data[1] if 1 in data else zlib.decompress(data[3])) if q == 2 for k, _ in itertools.islice(_fields(v), 1)}
+
+
+def _read_pbf(raw: bytes, box, nodes: dict, ways: dict, rels: list, named: list, points: bool = True) -> None:
+    w, s, e, n = _around(box)
     i = 0
     while i + 4 <= len(raw):
         size, = struct.unpack(">I", raw[i:i + 4])
@@ -411,7 +558,9 @@ def pbf(raw: bytes, box: list[float] | None = None) -> list[dict]:
         deg = lambda q, o: (o + grain * q) * 1e-9  # noqa: E731
         for g in groups:
             for k, v in _fields(g):
-                q = dict(_fields(v)) if k in (1, 2, 3, 4) else {}
+                q = dict(_fields(v)) if k in ((1, 2, 3, 4) if points else (3, 4)) else {}
+                if not q:
+                    continue
                 if k == 2:  # many nodes together
                     ids = _sums(q.get(1, b""))
                     kv, at = _ints(q.get(10, b"")), 0
@@ -440,7 +589,6 @@ def pbf(raw: bytes, box: list[float] | None = None) -> list[dict]:
                             ways[q[1]] = (t, refs)
                     elif t.get("type") == "multipolygon":
                         rels.append((q[1], t, [(words[r], m) for r, m, kind in zip(_ints(q.get(8, b"")), _sums(q.get(9, b"")), _ints(q.get(10, b""))) if kind == 1]))
-    return _assemble(nodes, ways, rels, named)
 
 
 # ---------------------------------------------------------------- the person's files

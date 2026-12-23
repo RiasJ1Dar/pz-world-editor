@@ -1,0 +1,396 @@
+"""The buildings of a real place on the map: none gets lost without a reason, none stands where it is not."""
+import json
+import math
+import os
+import random
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pzwe import bigmap, config, editor_api, footprints, history, house_copy, i18n_en, jobs, leftovers, newmap, outline, placement, plangen, plans, realmap, spawns, worldroom, zones  # noqa: E402
+
+M = 111320.0  # metres in a degree of latitude
+LAT, LON = 10.0, 20.0
+
+
+def ring(x, y, w, h):
+    """A rectangle of the map in metres from the middle, as the data has it."""
+    from math import cos, radians
+    k = M * cos(radians(LAT))
+    return [(LON + a / k, LAT - b / M) for a, b in ((x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y))]
+
+
+def house(i, box, **tags):
+    return {"id": f"way/{i}", "tags": {"building": "yes", **{k.replace("__", ":"): v for k, v in tags.items()}}, "rings": [ring(*box)], "holes": []}
+
+
+def road(i, a, b, kind):
+    from math import cos, radians
+    k = M * cos(radians(LAT))
+    return {"id": f"way/r{i}", "tags": {"highway": kind}, "line": [(LON + x / k, LAT - y / M) for x, y in (a, b)]}
+
+
+def town(items, size=512):
+    m = {"cells": [40, 40, size // 256, size // 256], "alone": True, "base": "real", "look": "mixed", "ground": "grass", "seed": 1, "size": size, "zombies": 90,
+         "real": {"lat": LAT, "lon": LON, "scale": 1.0, "turn": 0.0, "houses": True, "paths": True, "fences": True, "wealth": True, "supply": False, "form": "map"}}
+    q = realmap._all_of(m, {"items": items, "date": "", "credit": ""}, False)
+    return m, q
+
+
+class Places(unittest.TestCase):
+    def test_every_building_is_counted(self):
+        items = [house(i, (-200 + 40 * i, -100, 14, 11), addr__housenumber=str(i)) for i in range(8)]
+        _, q = town(items)
+        self.assertEqual((q["count"]["given"], q["count"]["lost"]), (8, 0), q["notes"])
+        self.assertGreaterEqual(len(q["houses"]), 8)
+        self.assertFalse([h for h in q["houses"] if "of" in h])
+
+    def test_stepped_towers_stay_apart(self):
+        items = [house(i, (-60 + 22 * i, -60 + 22 * i, 19, 19), building="apartments", building__levels="10") for i in range(4)]
+        _, q = town(items)
+        tall = [h for h in q["houses"] if h["floors"] == 10]
+        self.assertEqual(len(tall), 4, tall)
+
+    def test_a_path_gives_way_and_a_street_does_not(self):
+        block = house(1, (10, 20, 60, 13), building="apartments", building__levels="5")
+        _, q = town([block, road(1, (40, -100), (41, 120), "footway")])
+        self.assertEqual(q["count"]["lost"], 0)
+        _, q = town([block, road(1, (-200, 26), (200, 26.5), "primary")])
+        streets = [h for h in q["houses"] if h["bbox"][1] < 40 * 256 + 256 + 26 < h["bbox"][1] + h["bbox"][3]]
+        self.assertFalse(streets)
+
+    def test_a_big_nameless_building_is_no_block_of_flats(self):
+        park = {"id": "way/9", "tags": {"leisure": "park"}, "rings": [ring(-150, -150, 300, 300)], "holes": []}
+        blocks = [house(10 + i, (-240, -240 + 30 * i, 40, 14), building="apartments", building__levels="5") for i in range(3)]
+        _, q = town([park, house(1, (20, 20, 40, 30)), *blocks])
+        there = [h for h in q["houses"] if h["bbox"][0] > 41 * 256]
+        self.assertTrue(there)
+        self.assertLessEqual(max(h["floors"] for h in there), 2)
+
+    def test_a_row_of_garages_is_one_building(self):
+        items = [house(i, (-100 + 4 * i, 40, 4, 6), building="garage") for i in range(12)]
+        _, q = town(items)
+        self.assertEqual(q["count"]["lost"], 0)
+        self.assertLessEqual(len(q["houses"]), 3)
+
+    def test_the_edge_of_a_cell_goes_along_a_block(self):
+        _, q = town([house(1, (-7, 20, 14, 70), building="apartments", building__levels="5")])  # the middle of the map is such an edge
+        self.assertEqual(q["count"]["lost"], 0)
+        for h in q["houses"]:
+            x, y, w, k = h["bbox"]
+            self.assertEqual((x // 256, y // 256), ((x + w - 1) // 256, (y + k - 1) // 256))
+
+
+    def test_a_house_beside_a_garage_stays_a_house(self):
+        _, q = town([house(1, (20, 20, 8, 6), building="house"), house(2, (28, 20, 4, 6), building="garage")])
+        self.assertIn("home", {h["type"] for h in q["houses"]})
+
+    def test_a_row_mostly_under_a_street_is_not_all_there(self):
+        items = [house(i, (-100 + 4 * i, 40, 4, 6), building="garage") for i in range(12)]
+        _, q = town([*items, road(1, (-76, 43), (0, 43), "primary")])
+        self.assertGreater(q["count"]["lost"], 2)
+        self.assertLess(q["count"]["lost"], 12)
+
+    def test_what_is_sold_is_counted_when_it_stands(self):
+        shop = house(1, (20, 20, 14, 12), shop="supermarket")
+        _, q = town([shop])
+        self.assertEqual(sum(q["count"]["needs"].values()), 1)
+        _, q = town([shop, road(1, (0, 24), (60, 24), "primary"), road(2, (0, 30), (60, 30), "primary")])
+        self.assertEqual(bool(q["count"]["needs"]), q["count"]["lost"] == 0)
+
+
+class Shapes(unittest.TestCase):
+    def test_a_long_building_keeps_its_yard(self):
+        shape = frozenset((x, y) for x in range(50) for y in range(116) if x < 12 or y < 12 or y > 103)
+        parts = realmap._slices((100, 200, 50, 116), shape, 2)
+        self.assertEqual(sum(len(s) if s else b[2] * b[3] for b, s in parts), len(shape))
+        self.assertTrue(all(s for _, s in parts))
+        self.assertEqual([round(b[1]) for b, _ in parts], [200, 258])
+
+    def test_a_bent_row_becomes_straight_pieces(self):
+        bent = [(0, 0), (60, 40), (56, 46), (24, 25), (4, 60), (-3, 56), (0, 0)]
+        got = outline.pieces(bent)
+        self.assertGreater(len(got), 1)
+        self.assertAlmostEqual(sum(abs(realmap._area([p if p[0] == p[-1] else [*p, p[0]]])) for p in got), abs(realmap._area([bent])), delta=12)
+        corner = [(0, 0), (20, 0), (20, 8), (8, 8), (8, 18), (0, 18), (0, 0)]
+        self.assertEqual(len(outline.pieces(corner)), 1)
+
+    def test_holes_in_a_map_are_filled(self):
+        self.assertEqual(realmap._no_holes(["111", "101", "111"]), ["111", "111", "111"])
+
+
+class Limits(unittest.TestCase):
+    """The limits are those of the game: a building in a cell, levels to 31, a world to cell 250."""
+
+    def test_the_world_goes_to_its_edge(self):
+        self.assertEqual(zones.EDGE, newmap.ROOM * 256)
+        self.assertEqual(spawns.make(45000, 50000)["x"], 45000)
+        z = zones.make("Forest", rect=[40000, 40000, 3000, 1500])
+        text = zones.lua({"game_zones": [z]})
+        self.assertEqual(text.count('type = "Forest"'), 6)  # the game takes 1200 squares a side at once
+        self.assertNotIn("w = 3000", text)
+
+    def test_big_buildings(self):
+        self.assertFalse(plans.check(plangen.design("warehouse", 240, 30, 1, seed=2)).get("problems"))
+        tower = plangen.block(20, 12, 31, seed=1)
+        self.assertFalse(plans.check(tower).get("problems"))
+
+
+    def test_a_hall_is_furnished_in_parts(self):
+        hall = {(x, y) for x in range(90) for y in range(50)}
+        parts = plans._bays(hall)
+        self.assertGreater(len(parts), 4)
+        self.assertEqual(set().union(*parts), hall)
+        self.assertEqual(sum(map(len, parts)), len(hall))
+        small = {(x, y) for x in range(20) for y in range(20)}
+        self.assertEqual(plans._bays(small), [small])
+
+    def test_no_roof_like_a_tower(self):
+        for seed in range(40):
+            p = plangen.design("house", 9, 12, 1, seed=seed, furniture=False)
+            self.assertNotEqual(p["roof"]["type"], "shed", seed)
+
+
+class Work(unittest.TestCase):
+    """What a review found: the work that is stopped, moved, or done by two copies of the program."""
+
+    def test_moving_takes_the_density_and_the_start_along(self):
+        p = {"mod_id": "x", "new_map": {"cells": [40, 40, 2, 2], "size": 512}, "spawn": {"x": 40 * 256 + 5, "y": 40 * 256 + 5, "z": 0},
+             "density": {"areas": [{"rect": [40 * 256, 40 * 256, 64, 64], "value": 9, "cells": [[40, 40]]}, {"rect": [0, 0, 64, 64], "value": 3, "cells": [[0, 0]]}],
+                         "paint": {f"{40 * 8 + 1},{40 * 8}": 7, "3,3": 1}}}
+        worldroom.shift(p, 2, -1)
+        self.assertEqual((p["spawn"]["x"], p["spawn"]["y"]), (42 * 256 + 5, 39 * 256 + 5))
+        self.assertEqual(p["density"]["areas"][0]["rect"][:2], [42 * 256, 39 * 256])
+        self.assertEqual(p["density"]["areas"][1]["rect"][:2], [0, 0])
+        self.assertEqual(p["density"]["paint"], {f"{42 * 8 + 1},{39 * 8}": 7, "3,3": 1})
+
+    def test_the_way_back_can_not_be_stopped(self):
+        done = []
+
+        def work():
+            try:
+                while True:
+                    jobs.tell("a", 1, 2)
+                    time.sleep(.01)
+            except jobs.Stopped:
+                with jobs.quiet():
+                    jobs.tell("back", 1, 2)
+                    done.append(1)
+                raise
+        jobs.start("t", work)
+        jobs.stop()
+        for _ in range(300):
+            if not jobs.status()["running"]:
+                break
+            time.sleep(.02)
+        self.assertTrue(jobs.status()["stopped"])
+        self.assertEqual(done, [1])
+
+    def test_another_copy_of_the_program(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(jobs, "_file", lambda m: Path(d) / f"{m}.json"):
+            self.assertFalse(jobs.holds("WETestJobs"))
+            jobs._file("WETestJobs").write_text("1", encoding="utf-8")
+            self.assertTrue(jobs.holds("WETestJobs"))
+            with self.assertRaises(ValueError):
+                jobs.start("t", lambda: None, mod_id="WETestJobs")
+            os.utime(jobs._file("WETestJobs"), (1, 1))  # that copy has ended long ago
+            self.assertFalse(jobs.holds("WETestJobs"))
+
+    def test_the_maps_of_the_steps_back(self):
+        text = lambda c: json.dumps({"new_map": {"city": c}})  # noqa: E731
+        steps = {"undo": [{"before": None, "after": text("a")}, {"before": text("a"), "after": text("b")}], "redo": [{"before": text("b"), "after": text("c")}]}
+        with mock.patch.object(history, "_load", lambda m: steps):
+            self.assertEqual(history.bases("x"), {"a", "b", "c"})
+
+
+class Second(unittest.TestCase):
+    """What the second review found."""
+
+    def test_a_fence_leaves_the_path_to_the_door(self):
+        out = {"yard": [{"kind": "road", "width": 1, "points": [[130, 90], [130, 110]]}], "lines": []}
+        realmap._fences(out, [([(110, 100), (150, 100)], "wood_low")], [], [bytearray(256) for _ in range(256)], 256, 0, 0)
+        self.assertEqual(len(out["lines"]), 2)
+        for q in out["lines"]:
+            xs = [v[0] for v in q["points"]]
+            self.assertFalse(min(xs) <= 130 <= max(xs), q["points"])
+
+    def test_old_files_of_the_caches_go(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "files").mkdir()
+            for name, days in (("a.json", 90), ("b.json", 1), ("c.part", 10), ("files/mine.osm", 400)):
+                (d / name).write_text("x")
+                os.utime(d / name, (time.time() - days * 86400,) * 2)
+            self.assertEqual(leftovers.sweep(d, keep=("files",)), 2)
+            self.assertEqual(sorted(f.name for f in d.rglob("*") if f.is_file()), ["b.json", "mine.osm"])
+
+    def test_a_copy_that_fails_brings_the_old_mod_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            src, dest = d / "src", d / "me" / "mods" / "WETestCopy"
+            for f in (src, dest):
+                (f / "42").mkdir(parents=True)
+            (src / "42" / "mod.info").write_text("new")
+            (dest / "42" / "mod.info").write_text("old")
+            true, calls = shutil.copytree, []
+
+            def copy(a, b, *rest, **kw):  # called again for every folder in it
+                if Path(b) == dest and not calls:  # the copy into the game itself
+                    calls.append(b)
+                    Path(b).mkdir()
+                    raise OSError(28, "No space left")
+                return true(a, b, *rest, **kw)
+            with mock.patch.object(config, "PLAYER_PROFILE", d / "me"), mock.patch.object(config, "ZOMBOID_ROOT", d), mock.patch.object(shutil, "copytree", copy):
+                with self.assertRaises(ValueError):
+                    editor_api._copy_into_game(src, "WETestCopy")
+            self.assertEqual((dest / "42" / "mod.info").read_text(), "old")
+            with mock.patch.object(config, "PLAYER_PROFILE", d / "me"), mock.patch.object(config, "ZOMBOID_ROOT", d):
+                editor_api._copy_into_game(src, "WETestCopy")
+            self.assertEqual((dest / "42" / "mod.info").read_text(), "new")
+
+    def test_a_step_back_that_fails_can_be_tried_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.json"
+            f.write_text("{}", encoding="utf-8")
+            with mock.patch.object(history, "_file", lambda m: f), mock.patch.object(history, "_cells", lambda t: {(1, 1): [t]}), \
+                    mock.patch.object(placement, "check_writable", lambda q: q), mock.patch.object(placement, "write_project_file", lambda q, t: q.write_text(t, encoding="utf-8")), \
+                    mock.patch.object(house_copy, "rebuild_cells", side_effect=OSError("disk")):
+                with self.assertRaises(OSError):
+                    history._switch("x", "{}", '{"a": 1}', "l")
+            self.assertEqual(f.read_text(encoding="utf-8"), "{}")
+
+    def test_a_map_that_never_got_into_the_mod_is_noticed(self):
+        with tempfile.TemporaryDirectory() as d:
+            mod = Path(d) / "M"
+            base, out = mod / "worlded-base" / "a", mod / "42" / "media" / "maps" / "M"
+            base.mkdir(parents=True)
+            out.mkdir(parents=True)
+            for f in (base / "1_1.lotheader", base / "1_2.lotheader", out / "1_1.lotheader", out / "9_9.lotheader"):
+                f.write_bytes(b"")
+            self.assertEqual(bigmap.lost(base), 1)
+            (out / "1_2.lotheader").write_bytes(b"")
+            self.assertEqual(bigmap.lost(base), 0)
+
+    def test_a_town_moved_keeps_its_border_and_picture(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            old = d / "worlded-base" / "a"
+            (old / "pic").mkdir(parents=True)
+            (old / "pic" / "0-0-0.png").write_bytes(b"x")
+            (old / "town.json").write_text("[[1, 2]]")
+            (old / "base.json").write_text(json.dumps({"m": {"cells": [40, 40, 2, 2], "size": 512}, "parts": {}}))
+            with mock.patch.object(worldroom, "check_writable", lambda q: q, create=True), mock.patch.object(config, "check_writable", lambda q: q), mock.patch.object(bigmap, "mains", lambda q: {}):
+                out = worldroom.base(old, "b", 1, 1)
+            self.assertTrue((out / "town.json").exists() and (out / "pic" / "0-0-0.png").exists())
+
+
+class Footprints(unittest.TestCase):
+    def test_only_where_the_map_is_empty(self):
+        have = [house(i, (-200 + 20 * i, -100, 10, 10)) for i in range(12)]
+        new = [ring(-195 + 20 * i, -98, 10, 10) for i in range(12)]
+        far = [ring(2000 + 20 * i, 2000, 10, 10) for i in range(12)]
+        got = footprints.add(have, new + far)
+        added = [v for v in got if v["id"].startswith("seen/")]
+        self.assertEqual(len(added), 12)
+        self.assertTrue(all(v["holes"] == [] and v["tags"]["building"] == "yes" for v in added))
+
+    def test_a_big_hall_nobody_has_drawn(self):
+        k = 1 / 111320  # metres in degrees, on the equator
+        box = lambda x, y, w, h: [(x * k, y * k), ((x + w) * k, y * k), ((x + w) * k, (y + h) * k), (x * k, (y + h) * k), (x * k, y * k)]  # noqa: E731
+        item = lambda i, tags, **q: {"id": str(i), "tags": tags, "rings": [], "holes": [], **q}  # noqa: E731
+        have = [item(i, {"building": "yes"}, rings=[box(20 + 20 * i, 20, 10, 10)]) for i in range(10)]
+        have.append(item("two", {"building": "yes"}, rings=[box(20, 40, 5, 5), box(20, 60, 30, 30)]))  # a building of two parts
+        road = item("road", {"highway": "primary"}, line=[(20 * k, 210 * k), (300 * k, 210 * k)])
+        del road["rings"]
+        have += [road, item("pond", {"landuse": "basin"}, rings=[box(20, 240, 60, 60)])]
+        hall, shed, there, cars, pool = box(100, 100, 40, 30), box(100, 150, 9, 9), box(25, 65, 20, 20), box(100, 200, 40, 20), box(30, 250, 30, 30)
+        got = footprints.add(have, [hall, shed, there, cars, pool])
+        self.assertEqual([v["rings"][0] for v in got if v["id"].startswith("seen/")], [hall])
+
+
+class Storeys(unittest.TestCase):
+    def test_as_in_the_blocks_round_it(self):
+        box = lambda x, y, w=40, h=12: [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]  # noqa: E731
+        t = lambda n="", year="": {"building": "apartments", **({"building:levels": n} if n else {}), **({"start_date": year} if year else {})}  # noqa: E731
+        homes = [(box(60 * i, 0), t("5", "1972")) for i in range(6)] + [(box(60 * i, 100), t("9", "1991-05")) for i in range(6)]
+        homes += [(box(100, 50), t("", "1974")), (box(100, 50), t("", "1990")), (box(100, 130), t()), (box(5000, 5000), t()), (box(100, 50, 10, 10), t()),
+                  (box(100, 50), {"building": "yes"})]
+        realmap._storeys(homes, 1)
+        self.assertEqual([v.get(realmap.GUESS) for _, v in homes[12:]], ["5", "9", "9", "9", None, None])
+        self.assertTrue(all(realmap.GUESS not in v for _, v in homes[:12]))
+
+
+class Yards(unittest.TestCase):
+    """Blocks of flats joined into one, round a yard or bent: the outline stays, and the yard is not built over."""
+
+    @staticmethod
+    def box(x, y, w, h):
+        return [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+
+    def town(self, ring, holes, tags):
+        m = realmap.options(50.0, 25.0)
+        f = realmap.frame_of(m)
+        back = lambda r: [f.back(x + 128, y + 128) for x, y in r]  # noqa: E731
+        q = realmap.convert([{"id": "way/1", "tags": tags, "rings": [back(ring)], "holes": [back(h) for h in holes]},
+                             {"id": "way/2", "tags": {"highway": "residential"}, "line": [f.back(20, 60), f.back(236, 60)]}], m)
+        x0, y0 = (v * 256 + 128 for v in m["cells"][:2])
+        have = []
+        for h in q["houses"]:
+            x, y, w, k = h["bbox"]
+            o = h["own"]
+            have += [(x + i - x0, y + j - y0) for i, j in (outline.turn(outline.cells(o[5]), o[1], o[2], o[4]) if len(o) > 5 else ((i, j) for i in range(w) for j in range(k)))]
+        return q, have
+
+    def test_flats_and_schools_keep_the_outline(self):
+        ring = [(48 * math.cos(math.radians(a)), 48 * math.sin(math.radians(a))) for a in range(0, 361, 10)]
+        inner = [(33 * math.cos(math.radians(a)), 33 * math.sin(math.radians(a))) for a in range(0, 361, 10)]
+        cases = {"yard": (self.box(-40, -35, 80, 70), [self.box(-26, -21, 52, 42)]), "ring": (ring, [inner]),
+                 "horseshoe": ([(-40, -40), (40, -40), (40, 40), (26, 40), (26, -26), (-26, -26), (-26, 40), (-40, 40), (-40, -40)], [])}
+        for tags in ({"building": "apartments", "building:levels": "9"}, {"building": "school", "building:levels": "2"}):
+            for name, (out, holes) in cases.items():
+                with self.subTest(name, tags=tags):
+                    q, have = self.town(out, holes, tags)
+                    area = outline._area(out) - sum(map(outline._area, holes))
+                    self.assertGreater(len(have), .65 * area)
+                    self.assertLess(len(have), 1.15 * area)
+                    self.assertEqual(len(have), len(set(have)))
+                    self.assertFalse([p for p in have if abs(p[0]) < 14 and abs(p[1]) < 14])  # the yard is free
+                    self.assertTrue(any("жоден не стоїть" in v for v in q["notes"]))
+
+    def test_a_building_round_a_yard_is_whole(self):
+        area = outline.squares(outline.with_yard(self.box(0, 0, 50, 44), [self.box(13, 13, 24, 18)]))
+        p = realmap._own_bare("school", 50, 44, 2, [outline.text(area, 44)], 5)
+        self.assertEqual({(x, y) for y, r in enumerate(p["levels"]["0"]) for x, v in enumerate(r) if v}, area)
+        self.assertEqual(plans.check(p)["status"], "ok")
+
+    def test_no_pole_beside_a_block(self):
+        for kind, w, h in (("flats", 3, 5), ("flats", 6, 9), ("home", 5, 5), ("shop", 6, 12)):
+            taken = [bytearray(80) for _ in range(80)]
+            self.assertFalse(realmap._own({"houses": [], "lots": [], "yard": []}, {}, kind, 9, (30, 30, w, h), taken, 80, 0, 0, None, random.Random(1)))
+
+    def test_a_long_outline_in_parts(self):
+        self.assertEqual([tuple(map(round, outline._box(r))) for r in outline.lengths(self.box(0, 0, 90, 12), 3)], [(0, 0, 30, 12), (30, 0, 60, 12), (60, 0, 90, 12)])
+
+    def test_the_last_look(self):
+        ground = [bytearray(60) for _ in range(60)]
+        for r in ground:
+            r[20:26] = b"\1" * 6
+            r[50:60] = b"\3" * 10
+        boxes = [(2, 2, 10, 10), (15, 2, 10, 10), (45, 2, 10, 10), (8, 8, 10, 10), (30, 30, 10, 10)]
+        out = {"houses": [{"bbox": (100 + x, 200 + y, w, h)} for x, y, w, h in boxes], "lots": [(99 + x, 199 + y, w + 2, h + 2) for x, y, w, h in boxes], "notes": []}
+        realmap._review(out, ground, 100, 200)
+        self.assertEqual([h["bbox"][:2] for h in out["houses"]], [(102, 202), (130, 230)])
+        self.assertEqual(len(out["lots"]), 2)
+        self.assertEqual(out["notes"], ["Перевірка прибрала будинки, що стояли не на місці: на дорозі 1, у воді 1, в іншому будинку 1"])
+        self.assertEqual(i18n_en.tr(out["notes"][0]).count("1"), 3)
+        self.assertNotRegex(i18n_en.tr(out["notes"][0]), "[а-яі]")
+
+
+if __name__ == "__main__":
+    unittest.main()

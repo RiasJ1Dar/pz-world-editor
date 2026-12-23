@@ -28,10 +28,12 @@ class Files(unittest.TestCase):
         self.assertEqual(bad, {})
 
     def test_js_keys_exist(self):
-        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "place.js", "models.js", "photos.js"))
+        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "place.js", "models.js", "photos.js", "guide.js"))
         html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
         used = set(re.findall(r"\bt\('([\w.]+)'", js)) | set(re.findall(r'data-i18n(?:-\w+)?="([\w.]+)"', html))
-        self.assertEqual(used - set(texts("en")), set())
+        have = set(texts("en"))
+        used = {k for k in used if not (k.endswith((".", "_")) and any(h.startswith(k) for h in have))}  # t('job.' + stage)
+        self.assertEqual(used - have, set())
 
     def test_label_belongs_to_its_field(self):
         """An <output> inside a <label> takes the label away from the slider after it."""

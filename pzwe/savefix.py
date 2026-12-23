@@ -18,6 +18,7 @@ to a stopped server's save after a backup; `apply` here is the same thing in Pyt
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import struct
@@ -89,7 +90,8 @@ def chunks_of(x: int, y: int, w: int, h: int) -> set[tuple[int, int]]:
 
 def plan(p: dict) -> dict:
     """What a project changes in an existing world: {api, basements: [placement records],
-    edits: [{kind: moved|moved_from|demolished|cleared, rect: [x, y, w, h]}], chunks: [[wx, wy]]}."""
+    edits: [{kind: moved|demolished|cleared, rect: [x, y, w, h]}], chunks: [[wx, wy]]}; with a new map also
+    cells: [[cx, cy]] (whole cells of 256 squares to forget); new_world: why only a new world shows all of it (WHY)."""
     recs, chunks = [], set()
     for q in p.get("placements", []):
         r = placement(q["basement"], q["x"], q["y"], q.get("z", 0))
@@ -104,24 +106,108 @@ def plan(p: dict) -> dict:
                 chunks |= chunks_of(a["x"], a["y"], a["w"] + 1, a["h"] + 1)
     edits = []
     for m in p.get("moved", []):
-        x, y, w, h = m["bbox"]
-        edits.append({"kind": "moved", "rect": list(m.get("deep") or [m["to"][0] + (x - m["src"][0]), m["to"][1] + (y - m["src"][1]), w, h])})
-        if m.get("clear"):
-            edits.append({"kind": "moved_from", "rect": [x, y, w, h]})
+        x, y, w, h = m.get("deep") or m["bbox"]  # where it stands now, with the ground cleared round it
+        r = max(m.get("margin") or 0, m.get("clear") or 0)
+        edits.append({"kind": "moved", "rect": [x - r, y - r, w + 2 * r, h + 2 * r]})
     for d in p.get("demolished", []):
         edits.append({"kind": "demolished", "rect": list(d["bbox"])})
     for c in p.get("cleared", []):
         edits.append({"kind": "cleared", "rect": list(c["rect"])})
     for e in edits:
         chunks |= chunks_of(*e["rect"])
-    return {"api": 1, "basements": recs, "edits": edits, "chunks": sorted([list(c) for c in chunks])}
+    new = p.get("new_map") or {}
+    cells = sorted(_own(p)) if new else []
+    chunks |= _painted(p)
+    own = set(map(tuple, cells))
+    inside = {c for c in chunks if (c[0] // 32, c[1] // 32) in own}  # what is changed on the new map itself
+    chunks -= inside
+    why = [k for k, on in (("alone", new.get("alone")), ("town", new.get("over")), ("zones", p.get("game_zones") or new.get("city"))) if on]
+    return {"api": 1, "basements": recs, "edits": edits, "chunks": sorted([list(c) for c in chunks]),
+            **({"cells": [list(c) for c in cells]} if cells else {}), **({"new_world": why} if why else {}),
+            **({"inside": sorted([list(c) for c in inside])} if inside else {}),
+            "ids": {"map": _id([new.get("base"), new.get("alone"), new.get("over"), new.get("cells"), *([new["city"]] if new.get("city") else [])]) if new else "",
+                    "zones": _id([p.get("game_zones"), new.get("city")]) if "zones" in why else ""}}
+
+
+def _id(v) -> str:
+    return hashlib.sha1(json.dumps(v, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def later(pl: dict, seen: dict, made: float) -> dict:
+    """The same plan for a world that was made (time) when the mod was already in the game: the map and the zones the game had
+    then are in it. seen: {map: {id, at}, zones: {id, at}} of the mod in the game (worlds.stamp)."""
+    had = {k for k, i in pl.get("ids", {}).items() if i and (seen.get(k) or {}).get("id") == i and made > seen[k]["at"]}
+    out = dict(pl)
+    if "map" in had:
+        out["chunks"] = sorted(pl.get("chunks", []) + pl.get("inside", []))
+        out["cells"] = []
+    out["new_world"] = [k for k in pl.get("new_world", []) if ("zones" if k == "zones" else "map") not in had]
+    return out
+
+
+WHY = {"alone": "Це окремий світ: зі старого світу в нього не потрапити.",
+       "town": "Місто гри замінено іншим: у старому світі лишилися б сліди старих будинків.",
+       "zones": "Зони (худоба, стежки тварин, паркінги, багатший і бідніший лут) гра читає лише під час створення світу."}
+
+
+def _own(p: dict) -> set:
+    from . import newmap
+    return newmap.own_cells(p)
+
+
+def _painted(p: dict) -> set[tuple[int, int]]:
+    """The chunks with ground, lines or objects of the project."""
+    from . import ground, roads
+    out: set = set()
+    for (cx, cy), r in ground.rasters(roads.merged(p)).items():
+        for y in range(256):
+            row = r[y * 256:y * 256 + 256]
+            if row.count(0) != 256:
+                out |= {(cx * 32 + i, cy * 32 + y // CHUNK) for i in range(32) if row[i * CHUNK:i * CHUNK + CHUNK].count(0) != CHUNK}
+    for q in p.get("lines", []):  # what stands along them lies off the painted squares
+        r = int(q.get("width") or 1) // 2 + int(q.get("walk") or 0) + 2
+        for (ax, ay), (bx, by) in zip(q["points"], q["points"][1:] or q["points"]):
+            n = max(1, int(max(abs(bx - ax), abs(by - ay)) // 4) + 1)
+            for i in range(n + 1):
+                out |= chunks_of(int(ax + (bx - ax) * i / n) - r, int(ay + (by - ay) * i / n) - r, 2 * r + 1, 2 * r + 1)
+    for q in p.get("decor", []):
+        for v in q.get("parts") or [[0, 0]]:
+            out |= chunks_of(int(q["x"] + v[0]), int(q["y"] + v[1]), 1, 1)
+    return out
+
+
+def visited(save: Path, pl: dict) -> list[Path]:
+    """The kept chunks of a world that the changes lie on: files map/<wx>/<wy>.bin."""
+    d = Path(save) / "map"
+    out = [f for wx, wy in pl.get("chunks", []) if (f := d / str(wx) / f"{wy}.bin").exists()]
+    rows: dict = {}
+    for cx, cy in pl.get("cells", []):
+        rows.setdefault(cx, set()).add(cy)
+    for cx, ys in rows.items():
+        for wx in range(cx * 32, cx * 32 + 32):
+            if (d / str(wx)).is_dir():
+                out += [f for f in (d / str(wx)).glob("*.bin") if f.stem.lstrip("-").isdigit() and int(f.stem) // 32 in ys]
+    return sorted(out)
+
+
+def check(save: Path, pl: dict) -> dict:
+    """What the changes mean for a world that already exists: level free (nobody was there: they just appear), old (the kept
+    chunks must be forgotten first) or new (only a new world shows all of it); visited chunks, basements to add, why."""
+    save = Path(save)
+    there = visited(save, pl)
+    mb, add = save / "map_basements.bin", {"added": [], "present": [], "refused": []}
+    if pl["basements"] and mb.exists():
+        add = merge(mb.read_bytes(), pl["basements"])[1]
+    why = pl.get("new_world", [])
+    level = "new" if why else "old" if there or add["added"] or add["refused"] else "free"
+    return {"level": level, "visited": len(there), "basements": add, "why": [{"id": k, "text": WHY[k]} for k in why if k in WHY]}
 
 
 def write_plan(root: Path, p: dict) -> str | None:
     """42/worlded-reset.json in the built mod (removed when the mod changes nothing on the map)."""
     f = Path(root) / "42" / RESET_FILE
     pl = plan(p)
-    if not pl["basements"] and not pl["chunks"]:
+    if not any(pl.get(k) for k in ("basements", "chunks", "cells", "new_world")):
         f.unlink(missing_ok=True)
         return None
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -213,20 +299,18 @@ def merge(data: bytes, recs: list[dict]) -> tuple[bytes, dict]:
     return write_basements(d), {"added": added, "present": present, "refused": refused}
 
 
-def apply(save: Path, pl: dict, dry_run: bool = True) -> dict:
-    """Apply a plan to a save folder (only a copy in the work folder: check_writable). The reference for
-    PZ Server Studio, which does the same on a stopped server's save after a backup."""
-    save = Path(save)
+def apply(save: Path, pl: dict, dry_run: bool = True, allowed: bool = False) -> dict:
+    """Apply a plan to a save folder (only a copy in the work folder: check_writable; allowed: worlds.refresh, where the user said yes and
+    the old files are copied). The reference for PZ Server Studio, which does the same on a stopped server's save after a backup."""
+    save, own = Path(save), Path if allowed else check_writable
     mb = save / "map_basements.bin"
     out = {"basements": {"added": [], "present": [], "refused": []}, "chunks_deleted": []}
     if pl["basements"] and mb.exists():
         new, out["basements"] = merge(mb.read_bytes(), pl["basements"])
         if not dry_run and out["basements"]["added"]:
-            check_writable(mb).write_bytes(new)
-    for wx, wy in pl["chunks"]:
-        f = save / "map" / str(wx) / f"{wy}.bin"
-        if f.exists():
-            out["chunks_deleted"].append(f"map/{wx}/{wy}.bin")
-            if not dry_run:
-                check_writable(f).unlink()
+            own(mb).write_bytes(new)
+    for f in visited(save, pl):
+        out["chunks_deleted"].append(f.relative_to(save).as_posix())
+        if not dry_run:
+            own(f).unlink()
     return out

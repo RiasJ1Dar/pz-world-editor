@@ -2,6 +2,7 @@
 import json
 import struct
 import sys
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
@@ -9,7 +10,23 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pzwe import osm, realmap, roads  # noqa: E402
+from pzwe import config, osm, placement, realmap, roads  # noqa: E402
+
+_mods = tempfile.TemporaryDirectory(dir=config.RUNS_DIR, prefix="test-")
+_there = mock.patch.object(placement, "MODS_DIR", Path(_mods.name))
+_alone = mock.patch.object(realmap.footprints, "fill", lambda d, box, agree: d)
+
+
+def setUpModule():
+    """The buildings of the test's own mod do not go among the person's mods."""
+    _there.start()
+    _alone.start()
+
+
+def tearDownModule():
+    _there.stop()
+    _alone.stop()
+    _mods.cleanup()
 
 LAT, LON = 50.0, 30.0
 
@@ -88,9 +105,9 @@ class Net(unittest.TestCase):
 
     def test_small_place_from_the_last_server(self):
         xml = b'<osm><node id="1" lat="50" lon="30"/><node id="2" lat="50" lon="30.001"/><way id="5"><nd ref="1"/><nd ref="2"/><tag k="highway" v="path"/></way></osm>'
-        self.read(*[OSError()] * 4, xml)
+        self.read(*[OSError()] * 2, xml)
         self.assertEqual(osm.fetch([30, 50, 30.001, 50.001], True)["items"][0]["id"], "way/5")
-        self.read(*[OSError()] * 5)
+        self.read(*[OSError()] * 6)
         with self.assertRaises(osm.NoAnswer):
             osm.fetch([31, 50, 31.001, 50.001], True)
 
@@ -195,7 +212,7 @@ class Layout(unittest.TestCase):
         d = {"items": osm.overpass({"elements": town()}), "date": "2026-12-01", "credit": osm.CREDIT, "requests": 1}
         p = {"mod_id": "x", "name": "x"}
         with mock.patch.object(osm, "fetch", return_value=d):
-            r = realmap.make(p, True, lat=LAT, lon=LON, size=256, at=[90, 90], place="Тест")
+            r = realmap.make(p, True, lat=LAT, lon=LON, size=256, at=[90, 90], place="Тест", sky=False)
             with self.assertRaises(ValueError):
                 realmap.make(p, True, lat=LAT, lon=LON)
         self.assertEqual((len(p["moved"]), p["districts"][0]["real"], p["new_map"]["real"]["credit"]), (2, True, osm.CREDIT))

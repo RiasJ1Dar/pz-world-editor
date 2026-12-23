@@ -231,6 +231,9 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
     pz = _pz()
     from .basements import with_lift_mod
     mods = with_lift_mod(mods)
+    bare = [Path(m).name for m in mods if not pz.find_mods([m])]
+    if bare:  # the game would start without them and say nothing
+        raise ValueError(f"Мод ще не збережено: {', '.join(bare)}. Натисніть «Зберегти мод» і повторіть")
     found = pz.find_mods(mods)
     profile = (RUNS_DIR / f"worlded-session-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
     probe = RUNS_DIR / f"_session_{x}_{y}_{z}.lua"

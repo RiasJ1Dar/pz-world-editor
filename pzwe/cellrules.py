@@ -18,8 +18,8 @@ from .config import GAME_DIR, GAME_MAPS
 C = lotsrc.CELL
 BLOCK = 8
 USUAL = 10       # the game's own maps never go higher
-MAX_CELLS = 16   # cells of the map one record may touch: each is written again
-PAINT_MAX = 4096
+MAX_CELLS = 256   # cells of the map one record may touch: each is written again
+PAINT_MAX = 65536
 MAP = "Muldraugh, KY"
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 

@@ -13,12 +13,15 @@ mods; a debug scenario: world "<mod_id>;Muldraugh, KY"), so the mod's cell repla
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import marshal
+import os
 from functools import lru_cache
 
-from . import atlas, basecell, biome, cellrules, decor, district, gamebasements, ground, lotbin, lotsrc, newmap, placement, roads, tileprops
+from . import atlas, basecell, bigmap, biome, cellrules, decor, district, gamebasements, ground, jobs, link, lotbin, lotsrc, newmap, placement, replaced, roads, tileprops
 from .backup import backup_files, new_stamp
-from .config import GAME_MAPS, check_writable
+from .config import GAME_MAPS, check_writable, swap
 from .placement import MODS_DIR
 
 C = lotsrc.CELL
@@ -94,8 +97,8 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
         if b["missing_tilesets"]:
             problems.append("Будинок зроблено з тайлів самого мода, яких у грі немає: " + ", ".join(b["missing_tilesets"][:6])
                             + ". Такі будинки поки не переношу")
-        if bw > 120 or bh > 120:
-            problems.append("Завелика будівля (понад 120 клітинок)")
+        if bw > C - 6 or bh > C - 6:
+            problems.append(f"Завелика будівля (понад {C - 6} клітинок)")
         if b.get("deep"):
             ux, uy, uw, uh = _under(b, dst_x, dst_y)
             if ux // C != dst_x // C or uy // C != dst_y // C or (ux + uw) // C != dst_x // C or (uy + uh) // C != dst_y // C:
@@ -167,7 +170,37 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
 @lru_cache(maxsize=600)
 def _cut(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
     """A house of the game cut out of its cell with the squares round it: {bbox, rooms, zs, squares: {(z, x, y): (room, tiles)}}
-    in world squares; room = number in rooms, -1 outside, None: a room of another building."""
+    in world squares; room = number in rooms, -1 outside, None: a room of another building. Kept on disk: reading a whole cell for
+    one house is slow."""
+    f = cut_file(src_x, src_y, margin, map_folder)
+    if f and f.exists():
+        try:
+            return marshal.loads(f.read_bytes())
+        except (OSError, ValueError, EOFError, TypeError):
+            pass
+    out = _cut_new(src_x, src_y, margin, map_folder)
+    if f:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        t = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+        t.write_bytes(marshal.dumps(out))
+        try:
+            swap(t, f)
+        except OSError:  # another helper keeps the same house now
+            t.unlink(missing_ok=True)
+    return out
+
+
+def cut_file(src_x: int, src_y: int, margin: int, map_folder: str) -> Path | None:
+    from . import planstore
+    g = basecell.game_dir(map_folder) / f"{src_x // C}_{src_y // C}.lotheader"
+    if "\n" in map_folder or not g.exists():
+        return None
+    s = g.stat()
+    key = hashlib.md5(f"2 {map_folder} {src_x} {src_y} {margin} {s.st_mtime_ns} {s.st_size}".encode()).hexdigest()[:20]
+    return planstore.CACHE.parent / "worlded-cuts" / f"{key}.bin"
+
+
+def _cut_new(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
     b = placement.building_at(src_x, src_y, map_folder)
     if not b:
         raise ValueError(f"На {src_x},{src_y} немає будівлі")
@@ -186,7 +219,8 @@ def _cut(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
                     zs.add(z)
                     if e[1]:
                         squares[z, X, Y] = (ids.get(e[0], -1), tuple(e[1]))
-    return {"bbox": b["bbox"], "rooms": rooms, "zs": sorted(zs), "levels": (spack.min_level, spack.max_level), "squares": squares}
+    return {"bbox": b["bbox"], "rooms": rooms, "zs": sorted(zs), "levels": (spack.min_level, spack.max_level), "squares": squares,
+            "map": atlas.house_features(b, map_folder)}
 
 
 def _apply(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict, map_folder: str,
@@ -682,14 +716,26 @@ def change_rules(mod_id: str, change, map_folder: str = "Muldraugh, KY") -> dict
     decor.tidy(p)
     if p.get("districts"):
         district.tidy(p)
+    link.tidy(p)
     now = _content(p)
-    cells = sorted(c for c in set(was) | set(now) if was.get(c) != now.get(c))
+    cells = {c for c in set(was) | set(now) if was.get(c) != now.get(c)}
     placement.save_draft(p)
+    base = bigmap.folder(p)
+    same = (before.get("new_map") or {}).get("city") == (p.get("new_map") or {}).get("city")
+    whole = bool(base and (bigmap.waits(base) or same and bigmap.lost(base)))
     try:
-        built = rebuild_cells(mod_id, cells, map_folder)
+        if whole:  # new, or stopped on the way: all of it goes into the mod
+            bigmap.finish(base, jobs.tell)
+            cells |= set(newmap.own_cells(p))
+        built = rebuild_cells(mod_id, sorted(cells), map_folder)
+        if base:
+            bigmap.joined(base)
     except Exception:
+        if whole:
+            raise  # the parts that are ready stay: editor_api.place_continue goes on, "undo" brings the old map back
         placement.save_draft(before)
-        rebuild_cells(mod_id, cells, map_folder)
+        with jobs.quiet():  # "stop" must not stop the way back
+            rebuild_cells(mod_id, sorted(cells), map_folder)
         raise
     return {"changed": out, "cells": [b["cell"] for b in built], "rooms_renamed": sum(b.get("rooms_renamed", 0) for b in built)}
 
@@ -737,16 +783,66 @@ def _side_files(mod_id: str, out: Path, p: dict, map_folder: str) -> str | None:
     newmap.write(out, p)
     biome.update(out, p, map_folder)
     gamebasements.update(mod_id, out, p, map_folder)
+    replaced.write(mod_id, out, p, map_folder)
     return lua
 
 
 def rebuild_cells(mod_id: str, cells: list, map_folder: str = "Muldraugh, KY") -> list[dict]:
     """Several cells; what goes with all of them is written once, at the end."""
     todo = {tuple(c) for c in cells}
-    lots = {(*m["src"], m.get("margin", 6)) for m in placement.open_project(mod_id).get("moved", []) if m.get("lot") and tuple(m["cell"]) in todo}
+    lots = {(*m["src"], m.get("margin", 6)) for m in placement.open_project(mod_id).get("moved", []) if m.get("lot") and not m.get("source") and tuple(m["cell"]) in todo}
     for x, y, margin in sorted(lots, key=lambda q: (q[0] // C, q[1] // C)):  # the houses of one cell of the game together: it is read once
         _cut(x, y, margin, map_folder)
+    p = placement.open_project(mod_id)
+    if (p.get("new_map") or {}).get("city"):  # cells of a big map nobody changed: files of its base
+        own, rules = newmap.own_cells(p), set(cellrules.cells(p)) | _drawn(_drawing(p))[2]
+        rules |= {tuple(r["cell"]) for k in ("moved", "demolished") for r in p.get(k, [])} | {tuple(c) for a in p.get("cleared", []) for c in a["cells"]}
+        base = bigmap.folder(p)
+        plain = [tuple(c) for c in cells if tuple(c) in own and tuple(c) not in rules and (base / f"{c[0]}_{c[1]}.lotheader").exists()]
+        off = {tuple(c) for c in cells if tuple(c) not in own and tuple(c) not in rules}
+        if len(off) > 16:  # the map went to another place: its old files are copies of the old base
+            cells, out = [c for c in cells if tuple(c) not in off], check_writable(map_dir(mod_id))
+            for x, y in off:
+                for f in (f"{x}_{y}.lotheader", f"world_{x}_{y}.lotpack", f"chunkdata_{x}_{y}.bin"):
+                    (out / f).unlink(missing_ok=True)
+        if plain:
+            out = check_writable(map_dir(mod_id))
+            out.mkdir(parents=True, exist_ok=True)
+            old = [f for c in plain for f in _cell_files(out, *c)] if len(plain) < 64 else []
+            backup_files(old, new_stamp()) if old else None
+            for f in old:
+                f.unlink()
+            bigmap.copy_cells(p, out, plain, jobs.tell)
+            rest = [c for c in cells if tuple(c) not in set(plain)]
+            done = [{"cell": list(c), "moves": 0, "demolished": 0, "copied": True, "backup": ""} for c in plain]
+            if not rest:
+                jobs.tell("side")
+                _shells(out, p, map_folder)
+                _side_files(mod_id, out, p, map_folder)
+                return done
+            return done + [rebuild_cell(mod_id, *c, map_folder=map_folder, last=i == len(rest) - 1) for i, c in enumerate(rest)]
     return [rebuild_cell(mod_id, *c, map_folder=map_folder, last=i == len(cells) - 1) for i, c in enumerate(cells)]
+
+
+def compose(p: dict, dcx: int, dcy: int, map_folder: str = "Muldraugh, KY", whole: dict | None = None) -> tuple:
+    """A cell with all the project puts into it, in memory: (header, squares, what was done).
+    whole = the project the lines and the ground are taken from, when p has only the houses of this cell."""
+    whole = whole or p
+    here = [dcx, dcy]
+    gone, areas = [d for d in p.get("demolished", []) if d["cell"] == here], [a for a in p.get("cleared", []) if here in a["cells"]]
+    world = basecell.world(whole, map_folder)
+    dhdr, dpack = lotbin.load(basecell.folder(world, dcx, dcy), dcx, dcy)
+    if (whole.get("new_map") or {}).get("city") and (dcx, dcy) in newmap.own_cells(whole):
+        dhdr.density_text = lotsrc.density_text(bytes([whole["new_map"]["density"]]) * 1024)
+    did = {"dem": _demolish(dhdr, dpack, dcx, dcy, gone, map_folder) if gone else {"squares": 0}, "cut": _clear(dpack, dcx, dcy, areas) if areas else {"removed": 0},
+           "done": [_apply(dhdr, dpack, dcx, dcy, m, map_folder, p.get("mod_id")) for m in p.get("moved", []) if m["cell"] == here]}
+    link.fill(dpack, whole, dcx, dcy, world)
+    did["land"] = ground.apply(dhdr, dpack, roads.merged(whole), dcx, dcy, world) if (dcx, dcy) in _drawn(_drawing(whole))[1] else {"squares": 0}
+    roads.apply(dhdr, dpack, whole, dcx, dcy, world)
+    did["things"] = decor.apply(dpack, whole, dcx, dcy)
+    dhdr.min_level, dhdr.max_level = min(dhdr.min_level, dpack.min_level), max(dhdr.max_level, dpack.max_level)
+    did["named"] = cellrules.apply(dhdr, whole, dcx, dcy, world)
+    return dhdr, dpack, did
 
 
 def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, KY", title: str | None = None, last: bool = True) -> dict:
@@ -768,7 +864,6 @@ def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, 
             f.unlink()
     found, painted, drawn_on = _drawn(_drawing(p))
     rules, laid = (dcx, dcy) in found, (dcx, dcy) in drawn_on
-    land_p = roads.merged(p)
     if not moves and not gone and not areas and not rules:
         if not last:
             return {"cell": [dcx, dcy], "moves": 0, "demolished": 0, "copied": True, "backup": stamp}
@@ -784,15 +879,8 @@ def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, 
     game, new = basecell.folder(world, dcx, dcy), (dcx, dcy) in newmap.own_cells(p)
     if game is None:
         raise ValueError(f"Клітинки карти {dcx},{dcy} немає в грі")
-    dhdr, dpack = lotbin.load(game, dcx, dcy)
-    dem = _demolish(dhdr, dpack, dcx, dcy, gone, map_folder) if gone else {"squares": 0}
-    cut = _clear(dpack, dcx, dcy, areas) if areas else {"removed": 0}
-    done = [_apply(dhdr, dpack, dcx, dcy, m, map_folder, mod_id) for m in moves]
-    land = ground.apply(dhdr, dpack, land_p, dcx, dcy, world) if (dcx, dcy) in painted else {"squares": 0}
-    roads.apply(dhdr, dpack, p, dcx, dcy, world)
-    things = decor.apply(dpack, p, dcx, dcy)
-    dhdr.min_level, dhdr.max_level = min(dhdr.min_level, dpack.min_level), max(dhdr.max_level, dpack.max_level)
-    named = cellrules.apply(dhdr, p, dcx, dcy, world)
+    dhdr, dpack, did = compose(p, dcx, dcy, map_folder)
+    dem, cut, done, land, things, named = (did[k] for k in ("dem", "cut", "done", "land", "things", "named"))
     if new or moves or gone or areas or laid:
         imp = lotbin.save(out, dcx, dcy, dhdr, dpack, base=game)
     else:
@@ -817,7 +905,7 @@ CLEAR_KINDS = {
     "trees": ("vegetation_trees", "e_"),
     "all": ("vegetation_trees", "e_", "vegetation_foliage", "f_bushes", "vegetation_groundcover", "d_plants"),
 }
-CLEAR_MAX = 200
+CLEAR_MAX = 512
 
 
 def _clear(pack: lotsrc.Pack, cx: int, cy: int, areas: list[dict]) -> dict:

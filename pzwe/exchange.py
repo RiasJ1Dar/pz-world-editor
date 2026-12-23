@@ -157,7 +157,7 @@ def read_tbx(data: bytes, name: str = "", under: bool = False) -> tuple[dict, li
     names = [r.get("InternalName") or r.get("Name") or "" for r in rooms]
     props = {p.get("name"): p.get("value", "") for p in root.findall("properties/property")}
     floors = root.findall("floor")
-    if not 1 <= len(floors) <= plans.MAX_Z - plans.MIN_Z:
+    if not 1 <= len(floors) <= plans.MAX_Z - plans.MIN_Z + 1:
         raise ValueError("У файлі немає жодного поверху")
     low = -len(floors) if under or "PZBYLevels" in props else -int(props[GROUND]) if props.get(GROUND, "").isdigit() else 0
     if low < plans.MIN_Z or low + len(floors) - 1 > plans.MAX_Z:

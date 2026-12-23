@@ -12,11 +12,11 @@ import json
 import random
 from functools import lru_cache
 
-from . import basecell, ground, houses, lotsrc, placement, roads, tileprops
+from . import basecell, ground, houses, lotsrc, placement, plans, roads, tileprops
 from .config import GAME_MAPS
 
 C = lotsrc.CELL
-AREA_MAX, HOUSES_MAX = 512, 250
+AREA_MAX, HOUSES_MAX = 2048, 4000
 MARGIN, CLEAR = 3, 2  # squares round a house taken along with it (porch, steps, eaves), and cleared of trees beyond
 HOME = ("Будинок",)
 FLATS = ("Багатоквартирний будинок", "Будинок на дві сім'ї")
@@ -150,14 +150,14 @@ def _fronts(cx: int, cy: int) -> dict[str, dict]:
     return out
 
 
-def _pool(parts: list, floors: list[int], rnd: random.Random, want: int = 9) -> dict[str, list[dict]]:
+def _pool(parts: list, floors: list[int], rnd: random.Random, want: int = 9, suits=None) -> dict[str, list[dict]]:
     """Houses to choose from by the side they look to: a few neighbourhoods of the game, so that they suit one another."""
     out: dict[str, list] = {s: [] for s in OUT}
     fresh = len(_known())
     for weight, types, kinds, small, big in parts:
         by_cell: dict = {}
-        for d in houses.scan()["items"]:
-            if d["type"] in types and (d["kind"] in kinds if kinds else d["kind"] not in _DULL) and small <= d["area"] <= big \
+        for d in houses.kept():
+            if (suits(d) if suits else d["type"] in types and (d["kind"] in kinds if kinds else d["kind"] not in _DULL)) and small <= d["area"] <= big \
                     and floors[0] <= d["floors"] <= floors[1] and not d["basement"] and max(d["w"], d["h"]) <= 60:
                 for x, y in d["places"]:
                     by_cell.setdefault((x // C, y // C), []).append((x, y, d))
@@ -177,7 +177,7 @@ def _pool(parts: list, floors: list[int], rnd: random.Random, want: int = 9) -> 
                     seen.add((d["id"], f["side"]))
                     took[f["side"]] = took.get(f["side"], 0) + 1
                     have[f["side"]].append({**f, "weight": weight, "part": types[0], "type": d["type"], "floors": d["floors"], "title": d["title"],
-                                            "title_en": d["title_en"], "kind": d["kind"], "rooms": sum(d["rooms"].values()), "used": 0})
+                                            "title_en": d["title_en"], "kind": d["kind"], "rooms": sum(d["rooms"].values()), "area": d["area"], "used": 0})
         for s in OUT:
             out[s] += have[s]
     if len(_known()) != fresh:
@@ -195,8 +195,8 @@ def rules(use="homes", density=80, setback=5, floors=None, fences=True, drives=T
         raise ValueError("Щільність: від 5 до 100")
     if not 2 <= int(setback) <= 20:
         raise ValueError("Відстань від дороги: від 2 до 20")
-    if not 1 <= lo <= hi <= 8:
-        raise ValueError("Поверхи: від 1 до 8, найменше не більше за найбільше")
+    if not 1 <= lo <= hi <= plans.MAX_Z:
+        raise ValueError(f"Поверхи: від 1 до {plans.MAX_Z}, найменше не більше за найбільше")
     return {"use": use, "density": int(density), "setback": int(setback), "floors": [lo, hi], "fences": bool(fences), "drives": bool(drives),
             "trees": bool(trees), "seed": int(seed)}
 
@@ -428,8 +428,10 @@ def settle(p: dict, d: dict, replace: str | None = None, real: bool = False) -> 
         raise ValueError(f"Забагато ліній у проєкті: найбільше {roads.LINES_MAX}")
     for q in d["houses"]:
         x, y, w, h = q["bbox"]
-        p.setdefault("moved", []).append({"src": q["src"], "to": [x, y], "margin": MARGIN, "clear": CLEAR, "bbox": q["bbox"], "cell": [x // C, y // C],
-                                          "type": q["type"], "floors": q["floors"], "rooms": q["rooms"], "lot": True, "group": name})
+        own = q.get("source")  # a building of the project, drawn for this place
+        p.setdefault("moved", []).append({"src": q["src"], "to": [x, y], "margin": 1 if own else MARGIN, "clear": 2 if own else CLEAR, "bbox": q["bbox"],
+                                          "cell": [x // C, y // C], "type": q["type"], "floors": q["floors"], "rooms": q["rooms"], "lot": True, "group": name,
+                                          **({"source": own} if own else {}), **({"wealth": q["wealth"]} if q.get("wealth") else {})})
     p.setdefault("lines", []).extend(roads.make({**q, "group": name}) for q in d["lines"])
     if d["decor"]:
         p.setdefault("decor", []).extend({**decor.make(q["tile"], q["x"], q["y"]), "group": name} for q in d["decor"])
@@ -446,6 +448,14 @@ def _bare(p: dict, name: str) -> None:
     from . import house_copy
     wood, built, near = ground.KINDS[ground.FOREST][0], set(), set()
     for m in (q for q in p["moved"] if q.get("group") == name):
+        if (m.get("source") or {}).get("plan"):
+            from . import planstore
+            pl = planstore.load(p["mod_id"], m["source"]["file"])
+            b = planstore.bounds(pl)
+            built |= {(x + m["to"][0] - b[0], y + m["to"][1] - b[1]) for x, y, z in plans.View(pl).at_ if z == 0}
+            x, y, w, h = m["bbox"]
+            near |= {(a, c) for a in range(x - 3, x + w + 3) for c in range(y - 3, y + h + 3)}
+            continue
         cut = house_copy._cut(*m["src"], MARGIN, basecell.MAP)
         i, j = (m["to"][k] - cut["bbox"][k] for k in (0, 1))
         built |= {(x + i, y + j) for (z, x, y), (room, ts) in cut["squares"].items() if z == 0 and (room >= 0 or made(ts))}

@@ -8,11 +8,12 @@ leaves them alone, and what the map file has there stays. (Value 254, bare dirt,
 """
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from PIL import Image, ImageChops, PngImagePlugin
 
-from . import basecell, decor, ground, newmap, roads
+from . import basecell, bigmap, decor, ground, newmap, roads
 
 WOOD, TOWN = 230, 115  # a mixed forest; a town, for the foraging of painted grass where water was
 BARE = 64  # biome_map_config: a foraging zone without a biome
@@ -64,7 +65,7 @@ def _ours(f: Path) -> bool:
         return im.info.get("Software") == MARK
 
 
-def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY") -> int:
+def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY", only: set | None = None) -> int:
     """Write the pictures of the cells the project works on and take away those not needed. Returns their number."""
     d, world = folder / "maps", basecell.world(p, map_folder)
     rects = bare_rects(p)
@@ -73,14 +74,24 @@ def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY") -> int:
     p = roads.merged(p)
     painted = ground.rasters(p)
     todo |= {(cx - i, cy - j) for cx, cy in painted for i in (0, 1) for j in (0, 1)} | newmap.own_cells(p)
+    if only is not None:
+        todo &= only
     names = {f"biomemap_{cx}_{cy}.png": (cx, cy) for cx, cy in todo}
-    for f in d.glob("biomemap_*.png") if d.is_dir() else ():
+    for f in d.glob("biomemap_*.png") if d.is_dir() and only is None else ():
         if f.name not in names and _ours(f):
             f.unlink()
     n = 0
     for name, (cx, cy) in names.items():
         game = basecell.folder(world, cx, cy)
         if not game or not (game / "maps" / name).exists() or ((d / name).exists() and not _ours(d / name)):
+            continue
+        if game.parent.name == bigmap.DIR and not any((cx + i, cy + j) in painted for i in (0, 1) for j in (0, 1)) \
+                and not any(x < cx * C + C and x + w > cx * C and y < cy * C + C and y + h > cy * C for x, y, w, h in rects):
+            a, b = game / "maps" / name, d / name  # nobody changed anything here
+            if not b.exists() or b.stat().st_mtime_ns != a.stat().st_mtime_ns:
+                d.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(a, b)
+            n += 1
             continue
         with Image.open(game / "maps" / name) as im:
             red, green, blue = im.convert("RGB").split()

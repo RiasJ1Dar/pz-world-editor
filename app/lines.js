@@ -1,5 +1,5 @@
 // Roads, bridges, tracks, fences, parkings: lines drawn on the map by their points. Uses the globals of app.js, like build.js.
-const LINE_COL = {rail: '#b98a5a', fence: '#ff9f43', parking: '#5aa9e6', zebra: '#ffffff'};
+const LINE_COL = {rail: '#b98a5a', fence: '#ff9f43', parking: '#5aa9e6', zebra: '#ffffff', power: '#7fe3ff'};
 async function linesCat() { if (!S.linesCat) S.linesCat = await api('lines'); return S.linesCat; }
 const lineSteps = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
 const lineLength = q => Math.round(q.points.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - q.points[i][0], p[1] - q.points[i][1]), 0));
@@ -21,12 +21,20 @@ function drawLine(q, now) {
     if (pts[1]) { rectPath(...dragRect(pts[0], pts[1])); ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 1.5; ctx.stroke(); }
     return ctx.restore();
   }
+  if (q.kind === 'power') {   // the wires and the towers, where power.towers() puts them
+    const path = pts.map(p => toScreen(p[0] + .5, p[1] + .5)); ctx.globalAlpha = 1; ctx.lineWidth = 1.5;
+    ctx.beginPath(); path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+    pts.forEach((b, i) => { const a = pts[i - 1] || b, n = i ? Math.max(1, Math.round(lineSteps(a, b) / Math.max(q.span || 300, 40))) : 1;
+      for (let k = 1; k <= n; k++) { const [x, y] = toScreen(a[0] + (b[0] - a[0]) * k / n + .5, a[1] + (b[1] - a[1]) * k / n + .5), r = Math.max(3, 2.5 * S.s); ctx.strokeRect(x - r, y - r, 2 * r, 2 * r); ctx.beginPath(); ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); ctx.stroke(); } });
+    return ctx.restore();
+  }
   const off = q.kind !== 'fence' && (q.width || 1) % 2 ? .5 : 0;   // the middle of an even road lies between two squares
   const way = (q.curve && pts.length > 2 ? lineCurve(pts) : pts).map(p => [p[0] + off, p[1] + off]), path = way.map(p => toScreen(...p));
   ctx.beginPath(); path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
   if (q.kind === 'fence') { ctx.lineWidth = 3; ctx.stroke(); }
   else inWorld(() => {   // as wide as it will be on the ground
     ctx.beginPath(); way.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    if (q.narrow && q.narrow !== q.width) return lineWedge(way, q.width, q.narrow);
     ctx.lineWidth = Math.max(2 / (flat ? S.s : a3d()), q.width || 1); if (q.kind === 'zebra') ctx.setLineDash([1, 1]); ctx.stroke();
   });
   ctx.globalAlpha = 1; ctx.strokeStyle = q.level ? '#6c4bb0' : '#000'; ctx.lineWidth = q.level ? 2 : 1;
@@ -137,18 +145,26 @@ function lineField(k) {   // one field of the form
     const rows = S.linesCat.surfaces.filter(q => q.id !== 'forest').map(q => [q.id, nm(q)]);
     return sel([...rows, ...(rows.some(r => r[0] === v) ? [] : [[v, v]]), ['?', t('line.otherFloor')]]);
   }
-  if (k === 'center' || k === 'edge') return sel(lineColours(true));
+  if (k === 'center' || k === 'edge') return sel([...lineColours(true), ...(k === 'center' ? [['double', t('line.double')]] : [])]);
   if (k === 'color') return sel(lineColours());
   if (k === 'dir') return sel(['N', 'S', 'E', 'W'].map(d => [d, t(`zone.dir${d}`)]));
   if (k === 'access') return sel([['', t('line.none')], ['stairs', t('line.stairs')], ['ramps', t('line.ramps')]]);
   if (k === 'level') return sel([-2, -1, 0, 1, 2, 3].map(z => [z, z ? t(z < 0 ? 'line.under' : 'line.over', Math.abs(z)) : t('line.ground')]));
-  return num(...{width: [1, 32], walk: [0, 8], lamps: [0, 80], piers: [0, 64]}[k]);
+  return num(...{width: [1, 32], narrow: [0, 32], walk: [0, 8], lamps: [0, 80], piers: [0, 64], span: [40, 2000]}[k]);
+}
+function lineWedge(way, wide, last) {   // a road that comes to another width at its end
+  const d = way.map((p, i) => i ? Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0), all = d.reduce((a, b) => a + b, 0) || 1;
+  let gone = 0; ctx.lineCap = 'round';
+  for (let i = 1; i < way.length; i++) for (let k = 0, n = Math.max(1, Math.ceil(d[i] / 4)), a = way[i - 1], b = way[i]; k < n; k++) {
+    const u = (gone += d[i] / n) / all, at = v => [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v];
+    ctx.beginPath(); ctx.moveTo(...at(k / n)); ctx.lineTo(...at((k + 1) / n)); ctx.lineWidth = wide + (last - wide) * u * u * (3 - 2 * u); ctx.stroke();
+  }
 }
 function lineForm() {
   const L = S.lining, f = L.f, c = S.linesCat, box = $('#check'), fence = f.kind === 'fence', open = $('#lnMore')?.open;
-  const main = {road: ['surface', 'width'], rail: ['surface', 'width'], parking: ['dir', 'surface', 'color', 'zone'], zebra: ['width'], fence: []}[f.kind];
+  const main = {road: ['surface', 'width'], rail: ['surface', 'width'], parking: ['dir', 'surface', 'color', 'zone'], zebra: ['width'], power: ['span'], fence: []}[f.kind];
   const more = f.kind !== 'road' ? [] : f.level ? ['level', 'access', 'piers', 'center', 'edge', 'guard', 'curve']
-    : ['walk', ...(f.walk ? ['walk_surface'] : []), 'center', 'edge', 'lamps', 'level', 'curb', 'drains', 'curve', 'bridge', ...(f.bridge ? ['guard'] : [])];
+    : ['narrow', 'walk', ...(f.walk ? ['walk_surface'] : []), 'center', 'edge', 'lamps', 'level', 'curb', 'drains', 'curve', 'bridge', ...(f.bridge ? ['guard'] : [])];
   const st = fence && c.fences.find(q => q.id === f.style);
   box.innerHTML = t('line.form', esc(t(fence ? 'line.titleFence' : 'line.titleRoad')),
     fence ? `<label class="zn"><span>${esc(t('line.f_style'))}</span><select id="lnPreset">${lineOpt(c.fences.map(q => [q.id, nm(q)]), f.style)}</select></label>
@@ -156,7 +172,7 @@ function lineForm() {
       + (L.gate ? `<p class="note">${esc(t('line.gateHint'))}</p>` : '')
       : `<label class="zn"><span>${esc(t('line.f_preset'))}</span><select id="lnPreset">${lineOpt(c.presets.map(q => [q.id, nm(q)]), L.preset)}</select></label>`,
     main.map(lineField).join(''), more.length ? `<details id="lnMore" ${open ? 'open' : ''}><summary>${esc(t('line.more'))}</summary>${more.map(lineField).join('')}</details>` : '',
-    `<label class="chk ${f.kind === 'parking' ? 'hidden' : ''}"><input type="checkbox" id="lnStraight" ${L.straight ? 'checked' : ''} ${f.kind === 'rail' || f.kind === 'zebra' ? 'disabled' : ''}> ${esc(t('line.straight'))}</label>`,
+    `<label class="chk ${f.kind === 'parking' ? 'hidden' : ''}"><input type="checkbox" id="lnStraight" ${L.straight ? 'checked' : ''} ${['rail', 'zebra', 'power'].includes(f.kind) ? 'disabled' : ''}> ${esc(t('line.straight'))}</label>`,
     esc(t(L.index === undefined ? 'line.apply' : 'zone.save')));
   $('#lnPreset').onchange = e => { fence ? (f.style = e.target.value, L.gate = null, f.gates = []) : linePreset(e.target.value); lineForm(); lineCheck(); };
   $('#lnStraight').onchange = e => { L.straight = e.target.checked; };
@@ -231,7 +247,7 @@ function renderLines() {
   const item = (q, i) => t('line.item', i, lineCol(q), i + 1, esc(q.name || name(q)), esc(t('line.info', lineLength(q), q.points[0].join(', ')) + (q.gates && q.gates.length ? ' · ' + t('line.gates', q.gates.length) : '')));
   const sets = new Map(); ls.forEach((q, i) => { const k = q.group || `#${i}`; if (k.startsWith('district-')) return; sets.set(k, [...(sets.get(k) || []), i]); });
   $('#projLines').innerHTML = t('line.head', ls.filter(q => !(q.group || '').startsWith('district-')).length, [...sets].map(([k, ids]) => k[0] === '#' ? item(ls[ids[0]], ids[0])
-    : `<details class="item"><summary class="t">${esc(nm(c.templates.find(v => v.id === k.split('-')[0]) || {uk: k, en: k}))} <span class="muted">(${ids.length})</span></summary>
+    : `<details class="item"><summary class="t">${esc(k === 'link' ? t('link.name') : nm(c.templates.find(v => v.id === k.split('-')[0]) || {uk: k, en: k}))} <span class="muted">(${ids.length})</span></summary>
       <div class="row"><button data-act="go" data-i="${ids[0]}">${esc(t('line.show'))}</button><button data-act="delg" data-i="${ids[0]}">${esc(t('line.delSet'))}</button></div>${ids.map(i => item(ls[i], i)).join('')}</details>`).join(''));
   $('#lnRoad').onclick = () => startLine('road').catch(e => alert(e.message)); $('#lnFence').onclick = () => startLine('fence').catch(e => alert(e.message)); $('#lnSet').onclick = () => startSet().catch(e => alert(e.message));
   $$('#projLines [data-act]').forEach(b => b.onclick = () => {

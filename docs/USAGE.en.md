@@ -59,7 +59,7 @@ These changes are a map mod that overrides the changed 256×256 cell. The game s
 
 - **Move**: house card → move → click the new north-west corner → «Перенести сюди». The original stays until you press «Знести старий будинок».
 - **Demolish**: house card → «Знести будинок» → «Знести». Rooms, roof and basement go, and grass takes their place.
-- **Clear**: click empty ground → «Вирубати ділянку» → two corners (up to 200×200) → trees only, or trees, bushes and undergrowth → «Вирубати».
+- **Clear**: click empty ground → «Вирубати ділянку» → two corners (up to 512×512) → trees only, or trees, bushes and undergrowth → «Вирубати».
 
 ## Stashes, cars, zombie-free zones, start point
 
@@ -147,7 +147,21 @@ These changes rewrite 256×256 map cells; in an existing world they are seen onl
 
 - **New map**: empty ground, wilderness or a small town with streets, 256 to 2048 squares a side, beside the game's map or as a world of its own.
 - **District**: click two corners of an area with roads, and houses of the game line the streets, facing them. A district is removed or made anew in one step.
-- **Map of a real place** (OpenStreetMap): find a town, set the frame and press “Show what comes out”. Streets, woods, water and fences come from the map, and similar houses of the game stand where the real ones are. OpenStreetMap is asked only with your consent, and gets only the name and the coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works without the internet. Data © OpenStreetMap contributors, ODbL: the credit is written into the mod, keep it when you publish the map.
+- **Map of a real place** (OpenStreetMap): type the name of a town or village and the program brings all of it, by its administrative border. You can also set a square by hand. “Show what comes out” draws a picture and changes nothing in the mod.
+  - **Houses** follow their outlines on the map, with flats, furniture, stairs, basements and loot by wealth. Switched off, similar houses of the game stand there instead.
+  - **Straighten each quarter**: walls in the game run along two axes only, so every quarter is turned together with its streets. The town differs a little from the map in shape, but its houses stand square to the roads.
+  - **Compare with the satellite**: fields get their real colours, and woods, meadows, water and marshes appear where OpenStreetMap has none. When the pictures cannot be reached, the map is made without them and the program says so.
+  - **Is there room**: the program says beforehand whether the town fits beside the game's map, in the place of a town of the game or only as a world of its own, how long it will take and how much disk it needs.
+  - **Places missing from the map**: choose what it is and type the address, or click the house on the picture.
+  - **A road and power line** to the game's world are laid by themselves: a highway to a town, a road to a village. The kind of road and the line can be changed or drawn by hand.
+  - **Houses missing from OpenStreetMap** come from Microsoft's open data: in many villages the map has only a few buildings. In quarters that are drawn well only big buildings (from 150 m²) missing from the map are added.
+  - **Floors**: a block of flats without them in the data gets as many as the blocks of similar years round it.
+  - **Shape**: corner houses, horseshoes, arcs, rings and blocks round a yard keep their outline. A block of flats of such a shape is made of several straight houses side by side, because walls in the game run in two directions only; a school or a warehouse keeps the yard inside one building.
+  - **The last check**: the finished town is looked over once more, and houses that stand on a street, on rails, in the water or in one another are taken away. The notes say how it went.
+  - **The tally**: how many buildings the data has and how many of them stand on the map. Only those smaller than the smallest house of the game, right on a street or grown together with a neighbour are left out.
+  - **Make anew** takes fresh data and builds the same town at the same place. Your buildings, zones, roads and starting points stay. For a world that already exists it is another map: such a world has to be recreated.
+  - **The view from above, as in the game** shows the finished map without starting the game.
+  - The editor goes to the internet only with your consent and sends only the name and coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works too. Data © OpenStreetMap contributors (ODbL), ESA WorldCover 2021 (CC BY 4.0), Sentinel-2 cloudless by EOX and Microsoft Global ML Building Footprints (ODbL): the credit is added to the mod by itself, keep it when you publish the map.
 
 ## Zombies, room names, own tiles
 
@@ -201,7 +215,12 @@ Items already downloaded are never downloaded twice. Each downloaded mod opens i
 
 «Перевірити в грі» (check in game) launches the game itself, with a throw-away profile in `temp\runs`; your own profile is not touched.
 
-«Встановити в гру» (install into the game) saves the mod and copies it into `%USERPROFILE%\Zomboid\mods\<mod id>` (plus Bunker Lift for deep bunkers); an older copy is backed up first. Then in the game: Mods → enable it → start a **new** world (for moved or demolished houses pick the mod's map above Muldraugh, KY).
+«Встановити в гру» (install into the game) saves the mod and copies it into `%USERPROFILE%\Zomboid\mods\<mod id>` (plus Bunker Lift for deep bunkers); an older copy is backed up first (the three newest are kept), and it stays in place when the game holds its files or the disk is full. Then in the game: Mods → enable it → start a **new** world (for moved or demolished houses pick the mod's map above Muldraugh, KY).
+
+If you already have worlds with this mod, the program shows at once what the changes mean for each of them:
+- nobody has been there yet: the changes just appear, nothing to do;
+- the place has been visited: "Refresh the places seen" lets the game make them anew, the rest of the world stays;
+- a new world is needed (another map, zones): "Make the world anew". The program asks twice and erases nothing: the old world is put away in `%USERPROFILE%\Zomboid\worlded-old-worlds`.
 
 ## Troubleshooting
 

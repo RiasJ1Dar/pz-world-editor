@@ -25,6 +25,7 @@ from pathlib import Path
 from . import __version__
 from . import editor_api as E
 from . import inside
+from . import leftovers
 from . import plan_api
 from . import worldvec
 from .config import RUNS_DIR
@@ -177,6 +178,7 @@ GET = {  # name -> (function, {param: type})
     "model_look": (E.model_look, {"id": str, "mod": str, "rot": _i, "scale": float, "item": lambda v: v in ("1", "true")}),
     "light": (E.light_check, {"x": _i, "y": _i, "z": _i, "size": _i, "time": str, "sky": str, "power": lambda v: v in ("1", "true"),
                               "mod_id": str}),
+    "place_needs": (E.place_needs, {}), "place_estimate": (E.place_estimate, {"size": _i, "alone": lambda v: v in ("1", "true"), "over": lambda v: v in ("1", "true"), "mod_id": str, "cells": _i}), "map_ways": (E.map_ways, {"mod_id": str, "size": _i}), "worlds": (E.worlds_look, {"mod_id": str}), "job": (E.job_status, {}),
     "own_tiles": (E.own_tiles, {"mod_id": str}),
     "mod_tiles": (E.mod_tiles, {"id": str}),
     "doctor": (E.doctor, {"mod_id": str}),
@@ -214,8 +216,8 @@ POST = {
     "density_add": E.density_add, "density_edit": E.density_edit, "density_paint": E.density_paint,
     "density_remove": E.density_remove, "room_rename_check": E.room_rename_check, "room_rename": E.room_rename,
     "room_rename_remove": E.room_rename_remove,
-    **plan_api.ROUTES_POST, "layer_lock": E.layer_lock, "map_preview": E.map_preview, "map_new": E.map_new, "place_search": E.place_search, "place_file": E.place_file, "place_preview": E.place_preview, "place_new": E.place_new,
-    "map_change": E.map_change, "district_plan": E.district_plan, "district_put": E.district_put, "district_remove": E.district_remove, "ground_paint": E.ground_paint, "line_check": E.line_check, "line_add": E.line_add, "line_edit": E.line_edit,
+    **plan_api.ROUTES_POST, "layer_lock": E.layer_lock, "map_preview": E.map_preview, "map_new": E.map_new, "place_search": E.place_search, "place_file": E.place_file, "place_preview": E.place_preview, "place_new": E.place_new, "place_start": E.place_start, "job_stop": E.job_stop,
+    "map_change": E.map_change, "map_link": E.map_link, "world_renew": E.world_renew, "world_refresh": E.world_refresh, "district_plan": E.district_plan, "district_put": E.district_put, "district_remove": E.district_remove, "ground_paint": E.ground_paint, "line_check": E.line_check, "line_add": E.line_add, "line_edit": E.line_edit,
     "line_remove": E.line_remove, "line_template": E.line_template, "template_check": E.template_check, "decor_check": E.decor_check, "decor_add": E.decor_add, "decor_move": E.decor_move,
     "decor_remove": E.decor_remove,
     "zone_check": E.zone_check, "zone_add": E.zone_add, "zone_edit": E.zone_edit, "zone_remove": E.zone_remove,
@@ -276,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
         if STATE["token"]:
             return hmac.compare_digest(self.headers.get(TOKEN_HEADER) or "", STATE["token"])
         origin = self.headers.get("Origin")
+        if not origin and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site") and self.headers.get("Sec-Fetch-Mode") != "navigate":
+            return False  # a picture or a script on a page of another site
         return not origin or origin.lower() in (f"http://127.0.0.1:{port}", f"http://localhost:{port}") \
             or origin in STATE["origins"]
 
@@ -301,6 +305,13 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and parts[0] == "tile" and len(parts) == 4:
                 data = E.tile(int(parts[1]), int(parts[2]), int(parts[3].split(".")[0]))
                 return self._send(200, data or _EMPTY_PNG, "image/png", cache=True)
+            if method == "GET" and parts[0] == "city_tile" and len(parts) == 6:  # a town made by the program (bigmap.py)
+                from . import bigmap
+                return self._send(200, bigmap.picture(parts[1], parts[2], int(parts[3]), int(parts[4]), int(parts[5].split(".")[0])) or _EMPTY_PNG, "image/png", cache=True)
+            if method == "GET" and parts[0] == "city_view" and len(parts) == 2:  # the whole map as the game shows it (cityview.py)
+                from . import cityview
+                f = cityview.file(parts[1])
+                return self._file(f) if f.is_file() else self._send(404, b"not found", "text/plain")
             if method == "GET" and parts[0] == "place_tile" and len(parts) == 4:  # a picture of OpenStreetMap, only after a yes
                 return self._send(200, E.place_tile(int(parts[1]), int(parts[2]), int(parts[3].split(".")[0]), q.get("agree") == "1"), "image/png", cache=True)
             if method == "GET" and parts[0] == "sprite":  # one game tile as a picture
@@ -366,6 +377,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"  # on Windows it would let two copies of the program share a port
     request_queue_size = 128   # the default 5 drops connections when the page asks for many things at once
 
 
@@ -387,6 +399,7 @@ def _embedded(a) -> int:
         _watch_parent(a.parent_pid)
     port = a.port if a.port != E.APP_PORT else 0  # the default fixed port belongs to the standalone window
     srv = serve(port)
+    leftovers.later()
     from .config import ZOMBOID_ROOT
     from .placement import MODS_DIR
     # work: where the editor keeps PZ Mapping Tools, caches and projects (PZWE_ZOMBOID_ROOT sets it);
@@ -437,6 +450,7 @@ def main(argv=None):
             webbrowser.open(url)
         return 0
     srv = serve(a.port)
+    leftovers.later()
     print("Редактор світу:", url, flush=True)
     if a.no_window or not EDGE.exists():
         if not a.no_window:

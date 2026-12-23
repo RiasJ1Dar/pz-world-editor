@@ -99,7 +99,7 @@ async function phLinks(q) {   // street views of the place: opened in the browse
   const box = $('#photoBox [data-links]'); if (!box || !r.links || mod !== PH.mod || sel !== PH.sel) return;
   PH.where = r;
   box.innerHTML = `<div class="muted">${esc(t('ph.look'))} ${['street', 'google', 'mapillary', 'osm'].map(k => `<a href="${esc(r.links[k])}" target="_blank" rel="noopener noreferrer">${esc(t(`ph.link.${k}`))}</a>`).join(' · ')}</div>
-    ${PH.mapillary ? `<div class="row"><button data-find="1">${esc(t('ph.find'))}</button></div><p class="muted">${esc(t('ph.findNote'))}</p>` : `<p class="muted">${esc(t('ph.noKey', PH.key))}</p>`}<div class="list" data-found="1"></div>`;
+    ${PH.mapillary ? `<div class="row"><button data-find="1">${esc(t('ph.find'))}</button></div><p class="muted">${esc(t('ph.findNote'))}</p>` : `<p class="muted">${esc(EMBEDDED ? t('ph.noKeyHost') : t('ph.noKey', PH.key))}</p>`}<div class="list" data-found="1"></div>`;
   if (PH.mapillary) box.querySelector('[data-find]').onclick = () => phFind(r);
   if (PH.found) phFound();
 }
@@ -111,7 +111,8 @@ function phFound() {
   const box = $('#photoBox [data-found]'), d = PH.found; if (!box) return;
   box.innerHTML = d.items.map((q, i) => `<div class="item"><div class="s">${esc([t('ph.metres', q.metres), q.author, q.date, q.heading === null ? '' : t('ph.heading', Math.round(q.heading))].filter(Boolean).join(' · '))}</div>
     <div class="row"><a href="https://www.mapillary.com/app/?pKey=${encodeURIComponent(q.source_id)}" target="_blank" rel="noopener noreferrer">${esc(t('ph.peek'))}</a><button data-get="${i}">${esc(t('ph.get'))}</button></div></div>`).join('')
-    + `<p class="muted">${esc(d.items.length ? (d.complete ? t('ph.facade') : t('ph.more')) : t('ph.foundNone'))}</p>`;
+    + `<p class="muted">${esc(d.items.length ? (d.complete ? t('ph.facade') : t('ph.more')) : d.closed ? '' : t('ph.foundNone'))}</p>`
+    + (d.closed ? `<p class="note">${esc(t('ph.closed', d.closed))}</p>` : '');
   box.querySelectorAll('[data-get]').forEach(b => b.onclick = async () => {
     b.disabled = true; phSay(t('ph.finding'));
     try { const r = await api('photo_import', {mod_id: PH.mod, source_id: d.items[+b.dataset.get].source_id, at: PH.at, plan: PH.plan || null, agree: true}); PH.sel = r.id; await phLoad(); }

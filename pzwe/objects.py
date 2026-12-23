@@ -32,8 +32,8 @@ HIDDEN = "invisible_01_0"  # the game's empty tile: a model stands on it
 BOX = 8  # a model takes at most BOX x BOX squares
 KINDS = {"door": "Двері", "key": "Ключ", "container": "Контейнер", "light": "Світло", "obstacle": "Перешкода",
          "model": "3D-модель"}
-MAX_OBJECTS = 500
-KEY_MAX, HP_MAX, CAPACITY, RADIUS = 2147483647, 100000, (1, 1000), (1, 20)
+MAX_OBJECTS = 5000
+KEY_MAX, HP_MAX, CAPACITY, RADIUS = 2147483647, 2147483647, (1, 100), (1, 20)
 LOOT = [  # lists worth offering first (each is in ProceduralDistributions of 42.23)
     ("GunStoreGuns", "Зброя з магазину", "Gun store"), ("ArmyStorageGuns", "Армійська зброя", "Army guns"),
     ("ArmyStorageAmmunition", "Армійські набої", "Army ammunition"), ("PoliceStorageGuns", "Зброя поліції", "Police guns"),
@@ -785,7 +785,7 @@ function make.container(o, sq)
     end
     local c = obj and obj:getContainer()
     if not c then return false end
-    if o.capacity then c:setCapacity(o.capacity) end
+    if o.capacity then c:setCapacity(math.min(o.capacity, 100)) end
     c:clear()
     c:setExplored(true)  -- the game must not add its own loot
     if o.list then

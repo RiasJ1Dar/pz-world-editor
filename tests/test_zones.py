@@ -45,7 +45,7 @@ class Geometry(unittest.TestCase):
                     [(0, 0), (8, 0), (8, 8), (4, 0), (0, 8)],  # a corner touches a side
                     [(0, 0), (4, 0), (0, 0), (0, 4)],          # a corner twice
                     [(0, 0), (4.5, 0), (0, 4)],
-                    [(i, i * i) for i in range(129)]):
+                    [(i, i * i) for i in range(zones.MAX_POINTS + 1)]):
             with self.assertRaises(ValueError, msg=str(pts[:5])):
                 zones.check_polygon(pts)
 
@@ -67,7 +67,7 @@ class Geometry(unittest.TestCase):
         for bad in ({"type": "Lake", "rect": [0, 0, 9, 9]}, {"type": "ZombiesType", "rect": [0, 0, 9, 9]},
                     {"type": "ParkingStall", "rect": [0, 0, 4, 2]}, {"type": "ParkingStall", "rect": [0, 0, 9, 9], "z": 1},
                     {"type": "Forest"}, {"type": "Forest", "rect": [0, 0, 9, 9], "points": [[0, 0], [9, 0], [0, 9]]},
-                    {"type": "Forest", "rect": [0, 0, 1201, 9]}, {"type": "Forest", "rect": [0, 0, 0, 9]},
+                    {"type": "Forest", "rect": [0, 0, zones.EDGE + 1, 9]}, {"type": "Forest", "rect": [0, 0, 0, 9]},
                     {"type": "Forest", "name": "a\nb", "rect": [0, 0, 9, 9]}, {"type": "Forest", "rect": [-1, 0, 9, 9]},
                     {"type": "ZombiesType", "name": "Police", "points": [[0, 0], [1, 0], [0, 1]]}):
             with self.assertRaises(ValueError, msg=str(bad)):
@@ -93,6 +93,43 @@ class Geometry(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_GAME, "the game is not installed")
+class Animals(unittest.TestCase):
+    def test_a_path_gets_places_to_eat_and_sleep(self):
+        path = zones.make("AnimalPath", "deer", points=[[100, 100], [160, 100], [170, 170], [90, 150]])
+        got = zones.animal_lines({"game_zones": [path]})
+        self.assertEqual([(a, k) for _, a, k in got], [("Follow", "deer"), ("Eat", ""), ("Sleep", "")])
+        self.assertEqual(got[0][0][0], got[0][0][-1])  # closed: they walk round
+        for line, _, _ in got[1:]:
+            self.assertIn(line[0], path["points"])  # a branch starts on the path: that is how the game joins them
+
+    def test_a_drawn_place_joins_the_near_path(self):
+        path = zones.make("AnimalPath", "rabbit", rect=[100, 100, 60, 60])
+        near, far = zones.make("AnimalEat", rect=[165, 120, 6, 6]), zones.make("AnimalEat", rect=[11000, 9000, 6, 6])
+        eat = [v for v, a, _ in zones.animal_lines({"game_zones": [path, near, far]}) if a == "Eat"]
+        self.assertEqual(eat, [[[160, 123], [168, 123]]])
+        there = {"game_zones": [zones.make("AnimalPath", "rabbit", rect=[10990, 8940, 60, 40])]}
+        self.assertFalse([w for w in zones.check(far, there)["warnings"] if "стежки" in w])
+        self.assertTrue(zones.check(far, {"game_zones": [path]})["warnings"])
+
+    def test_wrong(self):
+        for bad in ({"type": "Ranch", "rect": [0, 0, 9, 9]}, {"type": "Ranch", "name": "cow", "rect": [0, 0, 9, 9], "z": 1}):
+            with self.assertRaises(ValueError):
+                zones.make(**bad)
+
+    def test_names_and_lua(self):
+        n = zones.names()
+        for lst, t in ((zones.RANCH_NAMES, "Ranch"), (zones.PATH_NAMES, "AnimalPath")):
+            self.assertEqual(set(lst) ^ set(n[t]), set())
+        p = {"game_zones": [zones.make("AnimalPath", "deer", rect=[100, 100, 60, 60]), zones.make("Ranch", "cow", rect=[300, 300, 20, 20])]}
+        text = zones.lua(p)
+        self.assertIn('type = "Ranch", x = 300', text)
+        self.assertNotIn('type = "AnimalPath"', text)  # not a zone type of the game
+        self.assertIn('registerGeometryZone("", "Animal"', text)
+        if LUAC.is_file():
+            r = subprocess.run([str(LUAC), "-p", "-"], input=text.encode(), capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class Project(unittest.TestCase):
     def setUp(self):
         self.tearDown()

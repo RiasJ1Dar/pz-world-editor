@@ -176,7 +176,13 @@ def _conflicts(mods: list[dict]) -> list[dict]:
                             add("edit", x, y, [bb["x"], bb["y"]],
                                 f"Мод {x['id']} змінює карту там, де мод {y['id']} ставить підвал "
                                 f"({bb['x']},{bb['y']})")
-            for cell in sorted(set(a["cells"]) & set(b["cells"])):
+            both = sorted(set(a["cells"]) & set(b["cells"]))
+            if len(both) > 3:  # a map of a town: one line says it, not hundreds
+                add("cell", a, b, [both[0][0] * CELL, both[0][1] * CELL],
+                    f"Карти модів {a['id']} і {b['id']} лежать одна на одній, спільних клітинок: {len(both)}. "
+                    f"Разом вони не працюватимуть: у кожній клітинці діятиме лише та, що вище в Map=")
+                both = []
+            for cell in both:
                 add("cell", a, b, [cell[0] * CELL, cell[1] * CELL],
                     f"Моди {a['id']} і {b['id']} обидва замінюють клітинку карти {cell[0]},{cell[1]}: "
                     f"діятиме лише одна з них (порядок задає Map=)")

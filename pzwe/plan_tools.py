@@ -184,6 +184,28 @@ def register(mcp) -> None:
         """A building of the project: rooms (numbers, rectangles), doors, stairs, what the check says; things = also the furniture list."""
         return describe(mod_id, id, things, z)
 
+    @mcp.tool(name="editor_plan_ready")
+    def _ready() -> dict:
+        """What the editor draws by itself: purposes, shapes, styles, layouts of blocks of flats, ready buildings, parts."""
+        return plan_api.plan_ready()
+
+    @mcp.tool(name="editor_plan_make")
+    def _make(mod_id: str, how: str = "design", options: dict | None = None, name: str = "") -> dict:
+        """Draw a furnished building and keep it in the project (then editor_plan_put puts it on the map). how and options:
+        design {kind, w, h, floors, basements, shape, style, seed}; flats {entrances, floors, flats, layout, style, seed, basement}; ready {id, seed}."""
+        got = plan_api.plan_make(how, **(options or {}))
+        if name:
+            got["plan"]["name"] = name
+        r = plan_api.plan_save(mod_id, got["plan"])
+        return {"id": r["id"], "check": got["check"], "w": got["plan"]["w"], "h": got["plan"]["h"], "levels": sorted(map(int, got["plan"]["levels"]))}
+
+    @mcp.tool(name="editor_plan_attach")
+    def _attach(mod_id: str, id: str, part: str, x: int, y: int, z: int = 0, turns: int = 0, flip: bool = False) -> dict:
+        """Put a ready part (editor_plan_ready: parts) to a building of the project, its north-west corner on x,y of the sheet."""
+        got = plan_api.plan_attach(plan_api.plan_get(mod_id, id)["plan"], x, y, z, part, None, turns, flip)
+        plan_api.plan_save(mod_id, got["plan"], id)
+        return {"id": id, "check": got["check"], "w": got["plan"]["w"], "h": got["plan"]["h"]}
+
     @mcp.tool(name="editor_plan_picture")
     def _picture(mod_id: str, id: str, z: int = 0, roof: bool = False, walls: str = "near", scale: float = 0.4):
         """A building of the project as the game shows it: floor z or whole with its roof. walls: all, near (without the near outer ones), low or none."""

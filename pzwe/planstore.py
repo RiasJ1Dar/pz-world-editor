@@ -17,9 +17,10 @@ from . import basements, lotsrc, placement, plans
 from .config import ZOMBOID_ROOT, check_writable
 
 DIR = "worlded-plans"
+GIVEN: dict[str, dict] = {}  # plans at hand that are not files of a mod (bigmap.build_part)
 CACHE = ZOMBOID_ROOT / "temp" / "worlded-plans"
 C = lotsrc.CELL
-MAP_MAX = 120  # a building of one map cell
+MAP_MAX = plans.MAX  # a building of one map cell
 
 
 def _dir(mod_id: str) -> Path:
@@ -32,6 +33,8 @@ def _read(path: str) -> str:
 
 
 def load(mod_id: str, file: str) -> dict:
+    if file in GIVEN:
+        return GIVEN[file]
     if not file.isalnum():
         raise ValueError(f"bad plan file {file!r}")
     f = _dir(mod_id) / f"{file}.json"
@@ -208,6 +211,18 @@ def save(mod_id: str, plan: dict, pid: str | None = None) -> dict:
         for q in placed:
             q["stairDir"] = d["stairDir"]
     return _finish(mod_id, p, {tuple(m["cell"]) for m in moved}, {"plan": r, "check": chk})
+
+
+def add(p: dict, plan: dict) -> tuple[dict, dict]:
+    """A new building of a project that is open in memory: (its record, what it is like). The caller saves the project."""
+    plan = plans.clean(plan)
+    b = building(plan)
+    n = 1 + max([int(q["id"][1:]) for q in p.get("plans", [])], default=0)
+    r = {"id": f"b{n}", "name": plan["name"], "file": _write(p["mod_id"], plan), "kind": "basement" if plans.is_basement(plan) else "house",
+         "w": b["bbox"][2], "h": b["bbox"][3], "levels": [min(b["levels"]), max(b["levels"])], "rooms": sum(v for q, v in b["rooms"].items() if q != plans.PORCH),
+         "type": b["type"], **({"draft": True} if plans.check(plan)["status"] == "block" else {})}
+    p.setdefault("plans", []).append(r)
+    return r, b
 
 
 def _finish(mod_id: str, p: dict, cells: set, out: dict) -> dict:

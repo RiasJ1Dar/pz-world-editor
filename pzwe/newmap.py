@@ -8,6 +8,7 @@ changed with the usual tools. The same numbers give the same map. Around the cel
 """
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from . import basecell, ground
 from .config import GAME_MAPS
 
 C = 256
-SIZE_MAX = 2048
+SIZE_MAX = 4096
 BASES = {"wild": ("Дика місцевість", "Wilderness"), "town": ("Містечко з вулицями", "Town with streets"), "blank": ("Рівна галявина", "Plain meadow")}
 # id: (names, ground everywhere, ground of clearings, street, side street)
 LOOKS = {
@@ -24,7 +25,7 @@ LOOKS = {
     "dry": (("Суха місцевість", "Dry land"), "grass_light", "dirt_grass", "asphalt_light", "gravel"),
 }
 MARK = "Made by World Editor (Редактор світу)"
-ROOM = 100  # cells: how far from the corner of the world a new map may lie
+ROOM = 250  # cells: how far from the corner of the world a new map may lie
 
 
 def catalog() -> dict:
@@ -34,10 +35,13 @@ def catalog() -> dict:
 
 
 def own_cells(p: dict) -> set[tuple[int, int]]:
+    """The cells of the new map. A town taken by its border has a shape: rows of 0 and 1, one for each cell of its rectangle;
+    road: cells of plain ground added for the lines that lead to it (link.py)."""
     if not p.get("new_map"):
         return set()
     x, y, w, h = p["new_map"]["cells"]
-    return {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+    rows = p["new_map"].get("shape")
+    return {(i, j) for i in range(x, x + w) for j in range(y, y + h) if not rows or rows[j - y][i - x] == "1"} | {tuple(c) for c in p["new_map"].get("road", [])}
 
 
 def cells(p: dict) -> dict[tuple[int, int], list]:
@@ -45,8 +49,8 @@ def cells(p: dict) -> dict[tuple[int, int], list]:
     m = p.get("new_map")
     if not m:
         return {}
-    first = tuple(m["cells"][:2])
-    return {c: [["map", m["ground"], m["density"]] + ([m["cells"], m["alone"]] if c == first else [])] for c in own_cells(p)}
+    first = min(own_cells(p))
+    return {c: [["map", m["ground"], m["density"], *([m["city"]] if m.get("city") else [])] + ([m["cells"], m["alone"]] if c == first else [])] for c in own_cells(p)}
 
 
 def free(x: int, y: int, w: int, h: int, gap: int = 0) -> bool:
@@ -63,40 +67,92 @@ def _game_cells(_cache: dict = {}) -> set[tuple[int, int]]:  # noqa: B006
     return _cache["have"]
 
 
-def _mod_cells(_cache: dict = {}) -> set[tuple[int, int]]:  # noqa: B006
-    """The cells of the map mods on this computer: better not to lie on them."""
+def _mod_maps(_cache: dict = {}) -> list[dict]:  # noqa: B006
+    """The map mods on this computer that lie beside the game's map or on it: [{name, cells}]."""
     if "have" not in _cache:
         from . import modcheck, modimport, placement
-        have: set = set()
+        have = []
         try:
             for m in modimport.available():
                 d = Path(m["path"])
                 for r in [d] if (d / "mod.info").exists() or (d / "42").is_dir() else sorted(d.glob("mods/*")):
-                    if not (r / placement.PROJECT_FILE).exists():
-                        have |= set(modcheck._own_cells(r))
+                    if not (r / placement.PROJECT_FILE).exists() and (cells := set(modcheck._own_cells(r))):
+                        have.append({"name": m.get("name") or r.name, "cells": cells})
         except OSError:
             pass
         _cache["have"] = have
     return _cache["have"]
 
 
-def suggest(n: int) -> list[int]:
+def _own_maps(but: str = "") -> list[dict]:
+    """The maps made in this editor for the game's world; one of its own world is in nobody's way."""
+    from . import placement
+    out = []
+    for f in placement.MODS_DIR.glob(f"*/{placement.PROJECT_FILE}"):
+        if f.parent.name == but:
+            continue
+        try:
+            q = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        m = q.get("new_map")
+        if m and not m.get("alone"):
+            out.append({"name": q.get("name") or f.parent.name, "cells": own_cells(q)})
+    return out
+
+
+def _spots(n: int, taken: set) -> list[tuple[int, int]]:
+    """Where n x n cells hold none of the taken ones."""
+    row = [0] * (ROOM + 1)
+    sums = [row]
+    for x in range(ROOM):
+        last, line = 0, [0]
+        for y in range(ROOM):
+            last += (x, y) in taken
+            line.append(sums[-1][y + 1] + last)
+        sums.append(line)
+    return [(x, y) for x in range(ROOM - n + 1) for y in range(ROOM - n + 1) if not sums[x + n][y + n] - sums[x][y + n] - sums[x + n][y] + sums[x][y]]
+
+
+def _wide(cells: set) -> set:
+    return {(x + i, y + j) for x, y in cells for i in (-1, 0, 1) for j in (-1, 0, 1)}
+
+
+def room(n: int, but: str = "") -> dict:
+    """Is there room for n x n cells beside the game's map and the maps made here (all but the mod "but"): {at (None: no), clear: no map
+    of another mod on this computer is touched, maps: those it would lie on, biggest: the side in cells of the biggest map there is
+    still room for, own: names of the maps made here that take room}."""
+    have, others, own = _game_cells(), _mod_maps(), _own_maps(but)
+    mx, my = (sum(c[i] for c in have) / len(have) for i in (0, 1))
+    full = _wide(have).union(*(q["cells"] for q in own))
+    busy = full.union(*(q["cells"] for q in others))
+    far = lambda q: (math.hypot(q[0] + n / 2 - mx, q[1] + n / 2 - my), q)  # noqa: E731
+    clear = _spots(n, busy)
+    spots = clear or _spots(n, full)
+    at = min(spots, key=far) if spots else None
+    lo, hi = 0, ROOM
+    while lo < hi:  # the biggest side with a place
+        mid = (lo + hi + 1) // 2
+        lo, hi = (mid, hi) if _spots(mid, full) else (lo, mid - 1)
+    on = [q["name"] for q in others if at and not clear and any((x, y) in q["cells"] for x in range(at[0], at[0] + n) for y in range(at[1], at[1] + n))]
+    return {"at": list(at) if at else None, "clear": bool(clear), "maps": on, "biggest": lo, "own": [q["name"] for q in own]}
+
+
+def suggest(n: int, alone: bool = False, but: str = "") -> list[int]:
     """The free place for n x n cells nearest to the game's towns, one cell away from its map and, if there is one, off the
     maps of other mods here."""
-    have, other = _game_cells(), _mod_cells()
-    mx, my = (sum(c[i] for c in have) / len(have) for i in (0, 1))
-    spots = [(math.hypot(x + n / 2 - mx, y + n / 2 - my), x, y) for x in range(ROOM - n + 1) for y in range(ROOM - n + 1) if free(x, y, n, n, 1)]
-    clear = [q for q in spots if not any((i, j) in other for i in range(q[1], q[1] + n) for j in range(q[2], q[2] + n))]
-    spots = clear or spots
-    if not spots:
-        raise ValueError("Для карти такого розміру немає вільного місця")
-    return list(min(spots)[1:])
+    if alone:  # a world of its own: nothing to keep away from
+        return [max(0, 40 - n // 2)] * 2
+    at = room(n, but)["at"]
+    if not at:
+        raise ValueError("Для карти такого розміру поруч із картою гри немає вільного місця: виберіть окремий світ або місто гри, замість якого вона стане")
+    return at
 
 
-def options(size=256, base="wild", look="mixed", seed=42, forest=35, zombies=90, river=False, alone=False, at=None) -> dict:
+def options(size=256, base="wild", look="mixed", seed=42, forest=35, zombies=90, river=False, alone=False, at=None, most=SIZE_MAX, over=None) -> dict:
     size, seed, forest, zombies = int(size), int(seed), int(forest), int(zombies)
-    if size % C or not C <= size <= SIZE_MAX:
-        raise ValueError("Розмір карти: від 256 до 2048 з кроком 256")
+    if size % C or not C <= size <= most:
+        raise ValueError(f"Розмір карти: від 256 до {most} з кроком 256")
     if base not in BASES or look not in LOOKS:
         raise ValueError("Невідомий вид нової карти")
     if not 0 <= forest <= 100:
@@ -106,12 +162,20 @@ def options(size=256, base="wild", look="mixed", seed=42, forest=35, zombies=90,
     if abs(seed) > 2 ** 31:
         raise ValueError("Число для випадкової карти завелике")
     n = size // C
-    x, y = (int(at[0]), int(at[1])) if at else suggest(n)
-    if not free(x, y, n, n):
+    if over:
+        if alone:
+            raise ValueError("Місто гри можна замінити лише у світі гри, а не в окремому світі")
+        from . import replaced
+        town = next((t for t in replaced.towns(n) if t["id"] == over), None)
+        if not town:
+            raise ValueError("Такого міста у грі немає")
+        at = at or town["at"]
+    x, y = (int(at[0]), int(at[1])) if at else suggest(n, bool(alone))
+    if not (0 <= x <= ROOM - n and 0 <= y <= ROOM - n if alone or over else free(x, y, n, n)):
         raise ValueError("Тут уже є карта гри: виберіть вільне місце")
     return {"cells": [x, y, n, n], "alone": bool(alone), "base": base, "look": look, "ground": LOOKS[look][1],
             "density": 0 if base == "blank" else round(zombies / 12), "size": size, "seed": seed, "forest": forest, "zombies": zombies,
-            "river": bool(river)}
+            "river": bool(river), **({"over": over} if over else {})}
 
 
 # ---------------------------------------------------------------- the generator
@@ -162,15 +226,16 @@ def streets(m: dict) -> list[dict]:
     return out
 
 
-def start(m: dict, rows: list[bytearray], taken=frozenset()) -> tuple[int, int]:
-    """The square nearest to the middle where a player can stand."""
+def start(m: dict, rows: list[bytearray], taken=frozenset(), near: tuple[int, int] | None = None) -> tuple[int, int]:
+    """The square nearest to the middle (or to near, squares of the map) where a player can stand."""
     n = m["size"]
+    mx, my = near or (n // 2, n // 2)
     bad = {ground.KINDS[ground.WATER][0], ground.KINDS[ground.FOREST][0]}
-    for r in range(n // 2):
+    for r in range(n if near else n // 2):
         for d in range(-r, r + 1):
             for x, y in ((d, -r), (d, r), (-r, d), (r, d)):
-                X, Y = n // 2 + x, n // 2 + y
-                if rows[Y][X] not in bad and (X, Y) not in taken:
+                X, Y = mx + x, my + y
+                if 0 <= X < n and 0 <= Y < n and rows[Y][X] not in bad and (X, Y) not in taken:
                     return m["cells"][0] * C + X, m["cells"][1] * C + Y
     raise ValueError("На карті немає місця, де може з'явитися гравець: зменште ліс")
 
@@ -212,8 +277,8 @@ def _only_own(p: dict, m: dict) -> None:
         raise ValueError("У проєкті є зміни на карті гри: окремою може бути лише карта без них")
 
 
-def change(p: dict, alone=None, zombies=None) -> dict:
-    """Another way to play the map (alone) or another number of zombies."""
+def change(p: dict, alone=None, zombies=None, where: str | None = None) -> dict:
+    """Another way to play the map (alone, or where: worldroom.put) or another number of zombies."""
     m = p.get("new_map")
     if not m:
         raise ValueError("У цьому проєкті немає нової карти")
@@ -222,9 +287,10 @@ def change(p: dict, alone=None, zombies=None) -> dict:
             raise ValueError("Зомбі: від 0 до 255")
         m["zombies"], m["density"] = int(zombies), round(int(zombies) / 12)
     if alone is not None:
-        if alone:
-            _only_own(p, m)
-        m["alone"] = bool(alone)
+        where = "alone" if alone else "beside"
+    if where:
+        from . import worldroom
+        worldroom.put(p, where)
     return {k: m[k] for k in ("alone", "zombies", "density")}
 
 
@@ -305,12 +371,18 @@ def _palette(base: str) -> bytes:
 
 def picture(p: dict, size: int = 256):
     """The whole new map in the colours of its ground."""
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     from . import roads
     x, y, w, h = p["new_map"]["cells"]
     q = roads.merged(p)
     rs = ground.rasters(q)
+    from . import bigmap
+    d = bigmap.folder(p)
+    if d and (d / "map.png").exists():
+        Image.MAX_IMAGE_PIXELS = None  # our own picture; that of a big town is over Pillow's limit
+        with Image.open(d / "map.png") as im:
+            return ImageOps.pad(im.convert("RGB"), (size, size), Image.LANCZOS)
     im = Image.new("P", (w * C, h * C), 0)
     im.putpalette(_palette(p["new_map"]["ground"]))
     for (cx, cy), r in rs.items():
@@ -382,4 +454,4 @@ def summary(p: dict) -> list[str]:
     m = p.get("new_map")
     if not m:
         return []
-    return [f"Нова карта: {m['size']}×{m['size']} квадратів, " + ("окремий світ" if m["alone"] else "поруч із картою гри")]
+    return [f"Нова карта: {m['cells'][2] * C}×{m['cells'][3] * C} квадратів, " + ("окремий світ" if m["alone"] else "поруч із картою гри")]

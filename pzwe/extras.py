@@ -14,7 +14,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from . import basements
+from . import basements, zones
 from .config import EDITOR_ROOT, GAME_DIR
 
 LUA_NAME = "WorldEdExtras.lua"
@@ -73,7 +73,7 @@ def has_any(p: dict) -> bool:
 
 def _xyz(x, y, z=0) -> dict:
     x, y, z = int(x), int(y), int(z)
-    if not (0 <= x < 30000 and 0 <= y < 30000 and -32 <= z <= 31):
+    if not (0 <= x < zones.EDGE and 0 <= y < zones.EDGE and -32 <= z <= 31):
         raise ValueError(f"координати поза картою: {x},{y},{z}")
     return {"x": x, "y": y, "z": z}
 

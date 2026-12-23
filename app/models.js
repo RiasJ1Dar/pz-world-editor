@@ -181,7 +181,7 @@ function lightPanel(X, Y, Z) {
   box.setAttribute('aria-label', t('light.title'));
   box.innerHTML = `<div class="row"><b>${esc(t('light.title'))}</b><button data-x="1" aria-label="${esc(t('light.close'))}">×</button></div>
     <div class="row">${sel('time', SKY_TIMES.map(k => [k, t(`light.time.${k}`)]), a.time, t('light.time'))}${sel('size', [16, 32, 64].map(n => [n, `${n}×${n}`]), a.size, t('light.size'))}
-    <label>${esc(t('obj.level'))}<input type="number" data-k="z" min="-31" max="30" value="${a.z}"></label></div>
+    <label>${esc(t('obj.level'))}<input type="number" data-k="z" min="-32" max="31" value="${a.z}"></label></div>
     <label data-sky="1" class="${a.time === 'own' ? '' : 'hidden'}">${esc(t('light.sky'))}<input type="color" data-k="sky" value="${a.sky}"></label>
     <label class="chk"><input type="checkbox" data-k="power" ${a.power ? 'checked' : ''}><span>${esc(t('light.power'))}</span></label>
     <p class="muted" data-say="1" role="status"></p>`;
