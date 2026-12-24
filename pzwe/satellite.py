@@ -3,7 +3,9 @@ Sentinel-2 picture without clouds. OpenStreetMap says what people wrote down; th
 trees and meadows nobody has drawn. Both may be used for any purpose, with their names given."""
 from __future__ import annotations
 
+import http.client
 import math
+import os
 import struct
 import threading
 import time
@@ -21,7 +23,9 @@ PER = 12000  # pixels of WorldCover in a degree
 TILES_MAX = 160
 HEAD = 65536
 AT_ONCE = 6
+PART_MAX = 4_000_000  # bytes
 _heads: dict = {}
+_asked: dict = {}  # a lock for each file
 _lock = threading.Lock()
 
 
@@ -31,6 +35,13 @@ class NoAnswer(ValueError):
 
 def _get(url: str, name: str, first: int | None = None, count: int = 0) -> bytes:
     """A file or a part of it, kept on the disk: these pictures do not change."""
+    with _lock:
+        mine = _asked.setdefault(name, threading.Lock())
+    with mine:  # several threads may want the same part at once
+        return _fetched(url, name, first, count)
+
+
+def _fetched(url: str, name: str, first: int | None, count: int) -> bytes:
     f = osm.CACHE / "sky" / name
     if f.is_file():
         return f.read_bytes()
@@ -40,9 +51,13 @@ def _get(url: str, name: str, first: int | None = None, count: int = 0) -> bytes
     for again in (True, False):
         try:
             with osm._open(urllib.request.Request(url, headers=head), 15) as r:
-                b = r.read(4_000_000)
+                b = r.read(PART_MAX)
+                told = getattr(r, "headers", None) or {}
+                if len(b) < min(int(told.get("Content-Length") or count), PART_MAX) or str(told.get("Content-Type") or "").startswith("text/") \
+                        or first is not None and getattr(r, "status", 206) != 206:  # cut on the way, or a page of the network instead of the file
+                    raise OSError("not the whole answer")
             break
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             code = getattr(e, "code", None)
             if code in (403, 404) and name.endswith(".head"):  # nothing there: the sea
                 if code == 403:  # or the server does not let us in now: ask again the next time
@@ -52,10 +67,13 @@ def _get(url: str, name: str, first: int | None = None, count: int = 0) -> bytes
             if not again:
                 raise NoAnswer("Супутникові знімки зараз недоступні") from e
             time.sleep(1)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(f".{threading.get_ident()}.tmp")
-    tmp.write_bytes(b)
-    tmp.replace(f)
+    tmp = f.with_suffix(f".{os.getpid()}_{threading.get_ident()}.tmp")
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(b)
+        tmp.replace(f)
+    except OSError:  # another program has just written the same, or the disk is full: the answer is here anyway
+        tmp.unlink(missing_ok=True)
     return b
 
 
@@ -79,8 +97,9 @@ def _sheet(name: str) -> dict | None:
         if tag[259][0] not in (8, 32946) or tag.get(317, (1,))[0] != 1:
             raise NoAnswer("Супутникові знімки зараз недоступні")
         out = {"wide": tag[256][0], "side": tag[322][0], "at": tag[324], "long": tag[325]}
-    with _lock:
-        _heads[name] = out
+    if out or (osm.CACHE / "sky" / (name + ".head")).is_file():  # without a file the server only did not let us in: ask again the next time
+        with _lock:
+            _heads[name] = out
     return out
 
 
@@ -187,18 +206,26 @@ def step(size: int) -> int:
 
 
 def on_map(frame, agree: bool) -> dict:
-    """Both pictures turned and stretched as the map lies: {"cover", "photo"}, a pixel for step() squares."""
-    from PIL import Image
+    """Both pictures turned and stretched as the map lies: {"cover", "photo"}, a pixel for step() squares; and, when their servers answer,
+    "high" (metres of the crowns, a pixel for trees.STEP squares) and "works" (square metres of roofs that are no homes, of 100)."""
+    from PIL import Image, ImageChops
+    from . import sheets, trees
     if not agree:
         raise ValueError("Для цього потрібен інтернет: дозвольте редактору звертатися до серверів OpenStreetMap")
     box = frame.box(40)
     n = math.ceil(frame.size / (s := step(frame.size)))
-    with ThreadPoolExecutor(2) as pool:
-        a, b = pool.submit(cover, box), pool.submit(photo, box)
-        (land, west, north), (pic, z, first) = a.result(), b.result()
+    def may(f):
+        try:
+            return f(box)
+        except Exception:  # a damaged file must not stop the map: this is a help, not a need
+            return None
+    with ThreadPoolExecutor(4) as pool:
+        a, b, c, d = pool.submit(cover, box), pool.submit(photo, box), pool.submit(may, sheets.crowns), pool.submit(may, sheets.works)
+        (land, west, north), (pic, z, first), crowns, works = a.result(), b.result(), c.result(), d.result()
 
-    def lay(im, where, how):
+    def lay(im, where, how, s=s):
         """where(lon, lat) -> the pixel; over a town the Earth is flat, three corners tell everything when the town is not bent."""
+        n = math.ceil(frame.size / s)
         if frame.bend:
             k = 32 // s * 2
             at = {(i, j): where(*frame.back(i * s, j * s)) for i in range(0, n + k, k) for j in range(0, n + k, k)}
@@ -208,5 +235,14 @@ def on_map(frame, agree: bool) -> dict:
         o, x, y = (where(*frame.back(*p)) for p in ((0, 0), (n * s, 0), (0, n * s)))
         k = [((x[i] - o[i]) / n, (y[i] - o[i]) / n, o[i]) for i in (0, 1)]
         return im.transform((n, n), Image.Transform.AFFINE, (*k[0], *k[1]), how)
-    return {"cover": lay(land, lambda lon, lat: ((lon - west) * PER, (north - lat) * PER), Image.Resampling.NEAREST),
-            "photo": lay(pic, lambda lon, lat: tuple((v - w) * 256 for v, w in zip(_tile(lon, lat, z), first)), Image.Resampling.BILINEAR)}
+
+    def on(q, to):
+        return lambda lon, lat: (lambda x, y: ((x - q[1]) / q[3], (q[2] - y) / q[3]))(*to(lon, lat))
+    out = {"cover": lay(land, lambda lon, lat: ((lon - west) * PER, (north - lat) * PER), Image.Resampling.NEAREST),
+           "photo": lay(pic, lambda lon, lat: tuple((v - w) * 256 for v, w in zip(_tile(lon, lat, z), first)), Image.Resampling.BILINEAR)}
+    for q in crowns or ():
+        im = lay(q[0], on(q, sheets.mercator), Image.Resampling.BILINEAR, trees.STEP)
+        out["high"] = ImageChops.lighter(out["high"], im) if "high" in out else im
+    if works:
+        out["works"] = lay(works[0], on(works, sheets.mollweide), Image.Resampling.NEAREST)
+    return out

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import mimetypes
 import hmac
 import os
 import secrets
@@ -263,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
                    "application/json; charset=utf-8")
 
     def _file(self, f: Path, cache: bool = False):
-        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        ctype = TYPES.get(f.suffix.lower(), "application/octet-stream")
         if ctype.startswith("text/") or ctype == "application/javascript":
             ctype += "; charset=utf-8"
         self._send(200, f.read_bytes(), ctype, cache)
@@ -374,6 +373,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._route("POST")
+
+
+# not from Python's mimetypes: it reads the whole registry of Windows, in every thread that asks at the start, and other programs change it
+TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".txt": "text/plain", ".ico": "image/x-icon", ".svg": "image/svg+xml",
+         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".woff2": "font/woff2", ".wasm": "application/wasm",
+         ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf", ".zip": "application/zip"}
 
 
 class Server(ThreadingHTTPServer):

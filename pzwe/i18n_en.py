@@ -206,6 +206,10 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Із супутника додано ліс і гаї, яких немає в OpenStreetMap: {} га": "Woods and groves OpenStreetMap lacks, added from the satellite: {0} ha",
     "Супутникові знімки зараз недоступні: колір полів узято навмання": "Satellite pictures cannot be reached now: the colours of the fields are guessed",
     "Супутникові знімки зараз недоступні": "Satellite pictures cannot be reached now",
+    "Дерева поставлено там, де згори видно їхні крони: {}": "Trees stand where their crowns are seen from above: {0}",
+    "Карта крон дерев зараз недоступна: ліс узято з грубішого знімка": "The map of tree crowns cannot be reached now: woods come from a rougher picture",
+    "Призначення великих будинків без підпису звірено із супутником: {}": "What the big buildings without a name are for, checked with the satellite: {0}",
+    "Крамниць, закладів і лікарів, яких немає в OpenStreetMap, взято з Overture Maps: {}": "Shops, cafés and doctors OpenStreetMap lacks, taken from Overture Maps: {0}",
     # room for the map, its road to the game (worldroom.py, link.py, roads.py)
     "Карта лежить на карті «{}»: разом в одному світі вони не працюватимуть.": "The map lies on the map “{0}”: they will not work together in one world.",
     "Карта лежить на карті гри: виберіть для неї інше місце.": "The map lies on the game's map: choose another place for it.",

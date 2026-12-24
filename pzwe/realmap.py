@@ -22,7 +22,8 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, zones
+from . import __version__, basecell, bend, bigmap, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, sheets, zones
+from . import trees as crowns
 
 C = 256
 MADE = 4  # one more when own_plan draws the same key in another way
@@ -667,9 +668,9 @@ def _paving(im, houses: list, seen: dict | None, done: list, scale: float, x0: i
 GARDEN = 35  # metres round a house where trees stand one by one: a garden, not a wood
 
 
-def _seen(im, sky: dict, towns: list, homes: list, notes: list) -> list:
+def _seen(im, sky: dict, towns: list, homes: list, notes: list, have: list = ()) -> list:
     """What satellites see goes on the raster: each field gets its colour; where OpenStreetMap says nothing, woods, meadows, fields
-    and water are added. What OpenStreetMap has drawn stays. -> trees that stand one by one between the houses"""
+    and water are added. What OpenStreetMap has drawn stays. have: the trees of the data. -> trees that stand one by one"""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
     see, step, n = satellite.grounds(sky), satellite.step(im.width), im.width
     k = see["field"].width
@@ -687,13 +688,17 @@ def _seen(im, sky: dict, towns: list, homes: list, notes: list) -> list:
     both = lambda a, b: sum(ImageChops.multiply(a, b).histogram()[128:])  # noqa: E731
     much = lambda a: sum(a.histogram()[128:])  # noqa: E731
     wood, field, bare = only(small, {ground.KINDS[ground.FOREST][0]}), only(small, {MARK}), only(small, {0})
-    trees_ = see["is_tree"]
+    trees_, high = see["is_tree"], None
+    if "high" in sky:  # crowns a metre or two in size, not squares of ten: gardens and meadows with a few trees are no woods
+        high = crowns.moved(sky["high"], crowns.aside(sky["high"], homes))
+        trees_ = crowns.woods(high, k, step, built, sky.get("scale", 1))
+        see["is_grass"] = ImageChops.lighter(see["is_grass"], ImageChops.multiply(ImageChops.subtract(see["is_tree"], trees_), ImageChops.invert(built)))
     if (a := much(wood)) > 400:
         notes.append(f"Звірено із супутником: ліс збігається на {round(100 * both(wood, trees_) / a)} %")
     if (a := much(field)) > 400:
         notes.append(f"Звірено із супутником: поля збігаються на {round(100 * both(field, see['field']) / a)} %")
     alone = ImageChops.multiply(ImageChops.multiply(trees_, bare), built)
-    woods = ImageChops.multiply(trees_, ImageChops.invert(built)).filter(ImageFilter.ModeFilter(3))
+    woods = trees_ if high else ImageChops.multiply(trees_, ImageChops.invert(built)).filter(ImageFilter.ModeFilter(3))
     if (a := both(woods, bare) * (step * sky.get("scale", 1)) ** 2 / 10_000) >= 1:
         notes.append(f"Із супутника додано ліс і гаї, яких немає в OpenStreetMap: {round(a)} га")
     grow = lambda q: ImageChops.multiply(see["field"], q)  # noqa: E731
@@ -722,6 +727,11 @@ def _seen(im, sky: dict, towns: list, homes: list, notes: list) -> list:
         strip.paste(ground.KINDS["dirt_grass"][0], (0, 0), only(strip, {MARK, WASTE}))
         strip.paste(ground.KINDS["grass_dark"][0], (0, 0), only(strip, {WETLAND}))
         im.paste(strip, (0, y0))
+    if high:
+        raw, own = im.load(), {ground.KINDS[q][0] for q in (ground.FOREST, ground.WATER)}
+        out = crowns.single(high, lambda x, y: x >= n or y >= n or raw[x, y] in own, _most(TREES_MAX, n) - len(have), have, n)
+        notes.append(f"Дерева поставлено там, де згори видно їхні крони: {len(out)}")
+        return out
     dice, spots, px = random.Random(n), [], alone.load()
     for y in range(0, k, 2):
         for x in range(0, k, 2):
@@ -833,7 +843,9 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
             jobs.tell("sky")
             seen = sky(f)
             seen["scale"] = r["scale"]
-            m["real"]["seen"] = satellite.CREDIT
+            m["real"]["seen"] = "; ".join([satellite.CREDIT, *([sheets.CREDIT_CROWNS] if "high" in seen else []), *([sheets.CREDIT_WORKS] if "works" in seen else [])])
+            if "high" not in seen:
+                notes.append("Карта крон дерев зараз недоступна: ліс узято з грубішого знімка")
         except (ValueError, OSError, struct.error, zlib.error):
             notes.append("Супутникові знімки зараз недоступні: колір полів узято навмання")
     for rings, holes, what in sorted(land, key=lambda q: -_area(q[0])):
@@ -851,7 +863,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         for a, b in wet:  # water of the map first: the satellite adds only what is not there
             if not isinstance(b, int):
                 fill(a, b, ground.KINDS[ground.WATER][0])
-        more = _seen(im, seen, [q[0] for q in belts if q[2].get("landuse") in TOWNS], [h[0] for h in homes], notes)
+        more = _seen(im, seen, [q[0] for q in belts if q[2].get("landuse") in TOWNS], [h[0] for h in homes], notes, trees)
         trees += more[:max(0, _most(TREES_MAX, n) - len(trees))]
     water = ground.KINDS[ground.WATER][0]
     for a, b in wet:
@@ -909,6 +921,8 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     if r["houses"] and homes and r.get("extra"):
         _extra(r["extra"], homes, named, f, r["scale"], notes)
     if r["houses"] and homes:
+        if seen and "works" in seen:
+            homes = _works(homes, seen["works"], satellite.step(n), r["scale"], notes)
         _houses(out, homes, use_at, belts, taken, m, r["scale"], x0, y0)
         _paving(im, out["houses"], seen, done, r["scale"], x0, y0)
         out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, random.Random(m["seed"] * 31 + 7))
@@ -1141,7 +1155,36 @@ PIECE = "worlded:piece"  # a tag of our own: not the first piece of a bent build
 GUESS = "worlded:floors"  # floors of a block nobody has counted, from the blocks round it
 YARD = "worlded:yard"  # the building goes all round a yard
 RING = "worlded:ring"  # the outline of a block of flats or a big hall as the map has it
+WORK = "worlded:works"  # seen by the satellites: "yes" a building where nobody lives, "no" one with homes
 TOWER = 32  # squares: the longest side of a block of flats with one stairwell or two
+
+
+def _works(homes: list, pic, step: int, scale: float, notes: list) -> list:
+    """Is a big building nobody has named one where people live? The satellites of the European Commission tell in most towns, but not in the old
+    crowded ones, so they are asked first about the buildings of this place that are known; -> the homes, those told with the tag WORK."""
+    from PIL import Image, ImageDraw, ImageStat
+
+    def busy(ring) -> bool:
+        pts = [(x / step, y / step) for x, y in ring]
+        a, b = (math.floor(min(p[i] for p in pts)) for i in (0, 1))
+        c, d = (math.ceil(max(p[i] for p in pts)) + 1 for i in (0, 1))
+        m = Image.new("1", (c - a, d - b), 0)
+        ImageDraw.Draw(m).polygon([(x - a, y - b) for x, y in pts], fill=1, outline=1)
+        return ImageStat.Stat(pic.crop((a, b, c, d)), m).mean[0] > 5
+    known = [(kind in ("home", "flats"), busy(ring)) for ring, t in homes if (kind := KIND_OF.get(t["building"])) and kind not in ("shed", "farm")
+             and _area([ring]) * scale * scale >= 420]
+    if len(known) >= 12:
+        right, live = sum(a != b for a, b in known) / len(known), sum(a for a, _ in known) / len(known)
+        if right < max(.75, live + .05, 1 - live + .05):
+            return homes
+    out, told = [], 0
+    for ring, t in homes:
+        if t["building"] == "yes" and "building:levels" not in t and not _use(t) and _area([ring]) * scale * scale >= 200:
+            t, told = {**t, WORK: "yes" if busy(ring) else "no"}, told + 1
+        out.append((ring, t))
+    if told:
+        notes.append(f"Призначення великих будинків без підпису звірено із супутником: {told}")
+    return out
 
 
 def _storeys(homes: list, scale: float) -> None:
@@ -1237,8 +1280,10 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                 kind = "shed" if area * scale * scale < 60 else "services"
             elif kind == "flats" and (SIGHTS & set(t) or min(w, h) * scale > 24):  # a club, a castle, a hall
                 kind = "services"
-            elif kind == "flats" and "addr:housenumber" not in t:
+            elif (kind == "flats" or t.get(WORK) == "yes") and "addr:housenumber" not in t:
                 kind = "farm" if village else "industry"
+            elif kind == "flats" and t.get(WORK) == "no" and not village:
+                pass  # it has an address and people live there
             elif kind == "flats" and plain:
                 kind = "services"
         if t["building"] in ("apartments", "dormitory") and not _use(t):
@@ -2020,7 +2065,7 @@ def data(m: dict, agree: bool = False) -> dict:
     r, box = m["real"], _data_box(m)
     if r["file"]:
         return osm.from_file(r["file"], box)
-    return footprints.fill(_from_net(box, agree), box, agree)
+    return overture.fill(footprints.fill(_from_net(box, agree), box, agree), box, agree)
 
 
 def _from_net(box: list[float], agree: bool) -> dict:
@@ -2074,6 +2119,8 @@ def _all_of(m: dict, d: dict, agree: bool) -> dict:
         q["notes"].append(f"Будинків, яких немає в OpenStreetMap, додано за знімками згори: {n}")
     elif d.get("bare"):
         q["notes"].append("В OpenStreetMap тут майже немає будинків, а сервер із будинками за знімками згори не відповів: спробуйте пізніше")
+    if d.get("places"):
+        q["notes"].append(f"Крамниць, закладів і лікарів, яких немає в OpenStreetMap, взято з Overture Maps: {d['places']}")
     if seen := m["real"].pop("seen", ""):
         m["real"]["credit"] = d["credit"] = f"{d['credit']}; {seen}"
     if m.get("shape"):

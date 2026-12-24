@@ -15,16 +15,19 @@ from pzwe import config, osm, placement, realmap, roads  # noqa: E402
 _mods = tempfile.TemporaryDirectory(dir=config.RUNS_DIR, prefix="test-")
 _there = mock.patch.object(placement, "MODS_DIR", Path(_mods.name))
 _alone = mock.patch.object(realmap.footprints, "fill", lambda d, box, agree: d)
+_closed = mock.patch.object(realmap.overture, "fill", lambda d, box, agree: d)
 
 
 def setUpModule():
     """The buildings of the test's own mod do not go among the person's mods."""
     _there.start()
     _alone.start()
+    _closed.start()
 
 
 def tearDownModule():
     _there.stop()
+    _closed.stop()
     _alone.stop()
     _mods.cleanup()
 

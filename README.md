@@ -135,7 +135,7 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 - **Гра, теки Steam Workshop і профіль гравця лише читаються**: запис туди заборонено навіть через переходи (junction). Єдиний виняток — кнопка «Встановити в гру»: вона пише лише в `Zomboid\mods\<id мода>` (і `Zomboid\mods\BunkerLift`), а стару копію спершу зберігає в `temp\worlded-backups\game-mods`.
 - **Писати можна тільки в робочу теку** (`mods`, `projects`, `temp`). Перед кожною зміною файл копіюється (`.worlded-mcp-backup`, для модів — `temp\worlded-backups`), а копії можна відновити (`backups_list`, `backup_restore`).
-- **OpenStreetMap, супутникові карти ESA й EOX, відкриті дані Microsoft про будинки та Mapillary** (карта справжнього місця, пошук знімків) отримують лише назву й координати місця, і тільки після вашої згоди.
+- **OpenStreetMap, супутникові карти ESA й EOX, відкриті дані Microsoft про будинки, Overture Maps, карти крон Meta й забудови GHSL та Mapillary** (карта справжнього місця, пошук знімків) отримують лише назву й координати місця, і тільки після вашої згоди.
 - **Мережа** ще потрібна бібліотеці Workshop: відкриті сторінки Steam Workshop, відкритий виклик `GetPublishedFileDetails` (без ключа) і SteamCMD з анонімним входом.
 
 ### Обмеження

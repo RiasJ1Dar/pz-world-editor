@@ -154,14 +154,17 @@ These changes rewrite 256×256 map cells; in an existing world they are seen onl
   - **Is there room**: the program says beforehand whether the town fits beside the game's map, in the place of a town of the game or only as a world of its own, how long it will take and how much disk it needs.
   - **Places missing from the map**: choose what it is and type the address, or click the house on the picture.
   - **A road and power line** to the game's world are laid by themselves: a highway to a town, a road to a village. The kind of road and the line can be changed or drawn by hand.
-  - **Houses missing from OpenStreetMap** come from Microsoft's open data: in many villages the map has only a few buildings. In quarters that are drawn well only big buildings (from 150 m²) missing from the map are added.
+  - **Houses missing from OpenStreetMap** come from Microsoft's open data: in many villages the map has only a few buildings. In quarters that are drawn well the shapes, floors and uses stay from OpenStreetMap, and only the missing buildings from 25 m² are added: small houses, garages, sheds. Microsoft's pictures are sometimes a few metres aside, so the program first lays them on the drawn houses.
+  - **Trees** stand where their crowns are seen from above (canopy heights by Meta and WRI), so gardens no longer turn into woods.
+  - **Shops, chemists, cafés and doctors** missing from OpenStreetMap come from Overture Maps when it is sure of them.
+  - **Big buildings without a name**: a satellite map of the European Commission (GHSL) tells whether people live there. The program first tries it on the known buildings of the same town and ignores it where it is wrong.
   - **Floors**: a block of flats without them in the data gets as many as the blocks of similar years round it.
   - **Shape**: corner houses, horseshoes, arcs, rings and blocks round a yard keep their outline. A block of flats of such a shape is made of several straight houses side by side, because walls in the game run in two directions only; a school or a warehouse keeps the yard inside one building. A closed yard has a door from the building, and a building of more than 600 squares has a second way out.
   - **The last check**: the finished town is looked over once more, and houses that stand on a street, on rails, in the water or in one another are taken away. The notes say how it went.
   - **The tally**: how many buildings the data has and how many of them stand on the map. Only those smaller than the smallest house of the game, right on a street or grown together with a neighbour are left out.
   - **Make anew** takes fresh data and builds the same town at the same place. Your buildings, zones, roads and starting points stay. For a world that already exists it is another map: such a world has to be recreated.
   - **The view from above, as in the game** shows the finished map without starting the game.
-  - The editor goes to the internet only with your consent and sends only the name and coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works too. Data © OpenStreetMap contributors (ODbL), ESA WorldCover 2021 (CC BY 4.0), Sentinel-2 cloudless by EOX and Microsoft Global ML Building Footprints (ODbL): the credit is added to the mod by itself, keep it when you publish the map.
+  - The editor goes to the internet only with your consent and sends only the name and coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works too. Data © OpenStreetMap contributors (ODbL), ESA WorldCover 2021 (CC BY 4.0), Sentinel-2 cloudless by EOX, Microsoft Global ML Building Footprints (ODbL), Overture Maps Foundation, Canopy height by Meta and World Resources Institute (CC BY 4.0) and GHSL, European Commission, JRC (CC BY 4.0): the credit is added to the mod by itself, keep it when you publish the map.
 
 ## Zombies, room names, own tiles
 

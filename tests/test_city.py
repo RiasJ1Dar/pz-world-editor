@@ -193,7 +193,7 @@ class Preview(unittest.TestCase):
             got.append(patience)
             raise realmap.osm.NoAnswer("busy")
         with mock.patch.object(realmap.osm, "fetch", fetch), mock.patch.object(realmap, "region_data", return_value="file"), \
-                mock.patch.object(realmap.footprints, "fill", lambda d, box, agree: d):
+                mock.patch.object(realmap.footprints, "fill", lambda d, box, agree: d), mock.patch.object(realmap.overture, "fill", lambda d, box, agree: d):
             with mock.patch.object(R, "any_here", return_value=True), mock.patch.object(R, "find", return_value=[near]):
                 self.assertEqual((realmap.data(m, True), got), ("file", []))  # on the disk already: nobody is asked
             with mock.patch.object(R, "any_here", return_value=False), mock.patch.object(R, "find", return_value=[near | {"have": False}]):

@@ -1,6 +1,7 @@
 """Houses OpenStreetMap does not have: outlines a program of Microsoft has found on pictures from the air (Global ML Building
-Footprints, ODbL). In many villages people have drawn the streets and not one house. Only such places are filled in: where the houses
-have been drawn by hand, those are better, and only big buildings nobody has drawn are added."""
+Footprints, ODbL). In many villages people have drawn the streets and not one house. Where the houses have been drawn by hand, those are better (their shapes, floors and names; the program glues the
+houses of old towns together), and only what nobody has drawn is added. The pictures of both may lie some metres apart, in one quarter
+more than in the next, so the outlines are first moved to where the drawn houses say."""
 from __future__ import annotations
 
 import csv
@@ -18,7 +19,9 @@ LIST = "https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-
 CREDIT = "Microsoft Global ML Building Footprints (ODbL 1.0)"
 LEVEL = 9  # the files are squares of this level of the web maps
 FILE_MAX = 400_000_000
-BIG = 150  # square metres: smaller ones between drawn houses are sheds left out on purpose, or no houses at all
+LEAST = 25  # square metres: smaller ones between drawn houses are left out
+FAR = 15  # metres the outlines of a picture may be aside
+PAIRS = 15  # so many houses near each other tell how far
 NO_ROOF = {"landuse": {"basin", "reservoir", "brownfield", "railway"}, "natural": {"water"}, "man_made": {"wastewater_plant"},
            "leisure": {"swimming_pool", "pitch", "track"}, "amenity": {"parking"}}  # what the program of Microsoft takes for a roof
 TILE = .0045, .003  # degrees of longitude and latitude: 300 m or so
@@ -132,9 +135,71 @@ def _in(p, ring: list) -> bool:
     return odd
 
 
+def _mid(r: list) -> tuple[float, float]:
+    r = r[:-1] if len(r) > 1 and tuple(r[0]) == tuple(r[-1]) else r
+    return sum(p[0] for p in r) / len(r), sum(p[1] for p in r) / len(r)
+
+
+def _peak(some: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """The offset most of the pairs agree on, in metres; None when they do not."""
+    if len(some) < PAIRS:
+        return None
+    grid: dict = {}
+    for x, y in some:
+        for i in range(math.floor(x) - 1, math.floor(x) + 3):
+            for j in range(math.floor(y) - 1, math.floor(y) + 3):
+                grid[i, j] = grid.get((i, j), 0) + 1
+    (i, j), n = max(grid.items(), key=lambda q: (q[1], -math.hypot(*q[0]), q[0]))
+    if n < max(PAIRS * .6, .3 * len(some)):
+        return None
+    close = [(x, y) for x, y in some if abs(x - i) <= 3 and abs(y - j) <= 3]
+    return sum(p[0] for p in close) / len(close), sum(p[1] for p in close) / len(close)
+
+
+def straight(items: list[dict], rings: list[list]) -> list[list]:
+    """The outlines moved to where the drawn houses stand: each quarter by its own pairs of like houses, or by those of the whole place."""
+    if not rings:
+        return rings
+    lon0, lat0 = rings[0][0][:2]
+    ky = 111320.0
+    kx = ky * math.cos(math.radians(lat0))
+    flat = lambda p: ((p[0] - lon0) * kx, (p[1] - lat0) * ky)  # noqa: E731
+    near: dict = {}
+    for q in _built(items):
+        for r in q["rings"]:
+            if len(r) > 3 and (a := _area(r)) >= 40:
+                x, y = flat(_mid(r))
+                near.setdefault((int(x // FAR), int(y // FAR)), []).append((x, y, a))
+    if not near:
+        return rings
+    cells: dict = {}
+    mids = [flat(_mid(r)) for r in rings]
+    for (x, y), r in zip(mids, rings):
+        a = _area(r)
+        for i in (-1, 0, 1):
+            for j in (-1, 0, 1):
+                for u, v, b in near.get((int(x // FAR) + i, int(y // FAR) + j), ()):
+                    if .4 < a / b < 2.5 and math.hypot(u - x, v - y) <= FAR:
+                        cells.setdefault((int(x // 250), int(y // 250)), []).append((u - x, v - y))
+    whole = _peak([p for v in cells.values() for p in v])
+    known: dict = {}
+
+    def by(cell) -> tuple[float, float]:
+        if cell not in known:
+            got = _peak(cells.get(cell, [])) or _peak([p for i in (-1, 0, 1) for j in (-1, 0, 1) for p in cells.get((cell[0] + i, cell[1] + j), ())])
+            known[cell] = got or whole or (0.0, 0.0)
+        return known[cell]
+    out = []
+    for (x, y), r in zip(mids, rings):
+        dx, dy = by((int(x // 250), int(y // 250)))
+        out.append([(p[0] + dx / kx, p[1] + dy / ky) for p in r])
+    return out
+
+
 def add(items: list[dict], rings: list[list]) -> list[dict]:
-    """The outlines for the places where OpenStreetMap has less than a third of them, without those that are there already;
-    elsewhere only the big ones that touch nothing."""
+    """The outlines nobody has drawn. Where OpenStreetMap has less than a third of them, all but those that are there already;
+    elsewhere only those that touch nothing."""
+    rings = straight(items, rings)
     have: dict = {}
     boxes: dict = {}
     for q in _built(items):
@@ -169,11 +234,13 @@ def add(items: list[dict], rings: list[list]) -> list[dict]:
             x, y = (sum(p[i] for p in r[:-1]) / (len(r) - 1) for i in (0, 1))
             if drawn:
                 b = _box(r)
-                if _area(r) < BIG or any(q[0] < b[2] and q[2] > b[0] and q[1] < b[3] and q[3] > b[1] for v in _under(b) for q in boxes.get(v, ())) \
+                if _area(r) < LEAST or any(q[0] < b[2] and q[2] > b[0] and q[1] < b[3] and q[3] > b[1] for v in _under(b) for q in boxes.get(v, ())) \
                         or any(_in((x, y), g) for g in bare.get(_tile((x, y)), ())) \
                         or any(b[0] < p[0] < b[2] and b[1] < p[1] < b[3] and _in(p, r) for v in _under(b) for p in ways.get(v, ())):
                     continue
-            if not any(a <= x <= c and b <= y <= d for a, b, c, d in boxes.get(_tile((x, y)), ())):
+            b = _box(r)
+            if not any(q[0] <= x <= q[2] and q[1] <= y <= q[3] or b[0] <= (q[0] + q[2]) / 2 <= b[2] and b[1] <= (q[1] + q[3]) / 2 <= b[3]
+                       for v in _under(b) for q in boxes.get(v, ())):
                 out.append({"id": f"seen/{r[0][0]:.6f},{r[0][1]:.6f}", "tags": {"building": "yes"}, "rings": [r], "holes": []})
     return out
 

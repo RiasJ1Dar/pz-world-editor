@@ -300,7 +300,7 @@ class Footprints(unittest.TestCase):
         self.assertEqual(len(added), 12)
         self.assertTrue(all(v["holes"] == [] and v["tags"]["building"] == "yes" for v in added))
 
-    def test_a_big_hall_nobody_has_drawn(self):
+    def test_a_hall_and_a_shed_nobody_has_drawn(self):
         k = 1 / 111320  # metres in degrees, on the equator
         box = lambda x, y, w, h: [(x * k, y * k), ((x + w) * k, y * k), ((x + w) * k, (y + h) * k), (x * k, (y + h) * k), (x * k, y * k)]  # noqa: E731
         item = lambda i, tags, **q: {"id": str(i), "tags": tags, "rings": [], "holes": [], **q}  # noqa: E731
@@ -310,8 +310,8 @@ class Footprints(unittest.TestCase):
         del road["rings"]
         have += [road, item("pond", {"landuse": "basin"}, rings=[box(20, 240, 60, 60)])]
         hall, shed, there, cars, pool = box(100, 100, 40, 30), box(100, 150, 9, 9), box(25, 65, 20, 20), box(100, 200, 40, 20), box(30, 250, 30, 30)
-        got = footprints.add(have, [hall, shed, there, cars, pool])
-        self.assertEqual([v["rings"][0] for v in got if v["id"].startswith("seen/")], [hall])
+        got = footprints.add(have, [hall, shed, there, cars, pool, box(150, 150, 4, 4)])
+        self.assertEqual([v["rings"][0] for v in got if v["id"].startswith("seen/")], [hall, shed])
 
 
 class Storeys(unittest.TestCase):
