@@ -60,6 +60,19 @@ class Worlds(unittest.TestCase):
         other = {**PROJECT, "new_map": {**PROJECT["new_map"], "base": "b2"}}
         self.assertEqual(worlds.look("M", self.put(other), self.root)[0]["level"], "new")
 
+    def test_a_mod_copied_by_hand(self):
+        """No note of when it came into the game: the time of its file counts, so places built on this map are not made again."""
+        savefix.write_plan(self.src, PROJECT)
+        shutil.copytree(self.src, self.mod)
+        pl = savefix.plan(PROJECT)
+        self.assertNotIn("seen", json.loads((self.mod / "42" / savefix.RESET_FILE).read_text(encoding="utf-8")))
+        d = self.world(time.time() - 1000)
+        self.assertEqual(worlds.look("M", pl, self.root)[0]["level"], "new")
+        shutil.rmtree(d)
+        time.sleep(1.1)
+        self.world(time.time())
+        self.assertEqual(worlds.look("M", pl, self.root)[0]["level"], "free")
+
     def test_the_buttons(self):
         d, pl = self.world(time.time() - 1000), self.put(PROJECT)
         with self.assertRaises(ValueError):

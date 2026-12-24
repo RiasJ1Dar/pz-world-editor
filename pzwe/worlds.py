@@ -42,9 +42,12 @@ def stamp(root: Path, mod_id: str, profile: Path | None = None) -> None:
 
 
 def _seen(mod_id: str, profile: Path) -> dict:
+    """Since when the game has the map and the zones of a mod. One copied into the game by hand has no such note: the time of its file."""
     f = profile / "mods" / mod_id / "42" / savefix.RESET_FILE
     try:
-        return json.loads(f.read_text(encoding="utf-8")).get("seen") or {}
+        pl, q = json.loads(f.read_text(encoding="utf-8")), f.stat()
+        at = int(max(q.st_mtime, getattr(q, "st_birthtime", 0)))
+        return pl.get("seen") or {k: {"id": i, "at": at} for k, i in pl.get("ids", {}).items() if i}
     except (OSError, ValueError):
         return {}
 
