@@ -28,6 +28,9 @@ class Command(unittest.TestCase):
         self.assertEqual((code, len(out.splitlines())), (0, len(have)))
         self.assertNotIn("world_renew", have)  # a world is put away only by the window, which asks twice
 
+    def test_check_in_the_game_can_be_started(self):
+        self.assertIs(cli.actions()["test"][0], app.POST["test"])
+
     def test_kinds_of_values(self):
         def f(mod_id: "str", rect: "list[int]", name: "str | None" = None, on: "bool" = True, **more):
             return None

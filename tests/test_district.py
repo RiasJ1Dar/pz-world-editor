@@ -90,6 +90,14 @@ class Camp(unittest.TestCase):
         self.assertFalse(p.get("plans") or p.get("moved") or p.get("decor") or p.get("districts"))
         self.assertEqual(len(p["lines"]), 1)
 
+    def test_4_house_by_house(self):
+        p = E.district_put(M, [X + 131, Y + 60, 100, 100], use="camp")["project"]
+        for left in (3, 2, 1, 0):
+            district.drop(p, len(p["moved"]) - 1)
+            self.assertEqual((len(p["plans"]), len(p["moved"])), (left, left))
+        self.assertFalse([q for k in ("lines", "decor") for q in p.get(k, []) if q.get("group")])
+        E.district_remove(M, "district-1")
+
 
 class Town(unittest.TestCase):
     @classmethod

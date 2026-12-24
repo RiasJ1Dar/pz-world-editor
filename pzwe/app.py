@@ -309,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, bigmap.picture(parts[1], parts[2], int(parts[3]), int(parts[4]), int(parts[5].split(".")[0])) or _EMPTY_PNG, "image/png", cache=True)
             if method == "GET" and parts[0] == "city_view" and len(parts) == 2:  # the whole map as the game shows it (cityview.py)
                 from . import cityview
-                f = cityview.file(parts[1])
+                f = cityview.file(parts[1], q.get("part") == "1")
                 return self._file(f) if f.is_file() else self._send(404, b"not found", "text/plain")
             if method == "GET" and parts[0] == "place_tile" and len(parts) == 4:  # a picture of OpenStreetMap, only after a yes
                 return self._send(200, E.place_tile(int(parts[1]), int(parts[2]), int(parts[3].split(".")[0]), q.get("agree") == "1"), "image/png", cache=True)

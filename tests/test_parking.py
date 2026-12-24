@@ -72,3 +72,14 @@ class Cars(unittest.TestCase):
             for k in range(40):
                 parking.places(self.out, lambda h: False, self.pen, self.taken, 1, 99, 1000, 2000, random.Random(k))
         self.assertGreaterEqual({q["dir"] for q in self.out["lines"]}, {"N", "W"})
+
+
+class Rails(unittest.TestCase):
+    def test_rails_are_no_street(self):
+        from pzwe import realmap, roads
+        taken = [bytearray(40) for _ in range(40)]
+        street = roads.make({"kind": "road", "surface": "asphalt", "width": 4, "points": [[20, 0], [20, 39]]})
+        rail = roads.make({"kind": "rail", "points": [[0, 10], [39, 10]]})
+        realmap._roads_on([street, rail], taken, 40, 0, 0, [False, False])
+        self.assertEqual((taken[10][5], taken[10][20], taken[30][20]), (5, 1, 1))  # the crossing stays a street
+        self.assertIsNone(realmap._far((2, 14, 6, 6), "n", taken, 40))

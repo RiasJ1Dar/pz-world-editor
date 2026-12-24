@@ -65,7 +65,7 @@ async function jobFollow(q) {
   if (!q.failed && q.name !== 'view') S.placeForm = null;
   if (q.mod_id !== S.project.mod_id) { renderMap(); msg(q.failed ? t('job.elsebad', esc(q.place || q.mod_id), esc(q.failed)) : t('job.elsedone', esc(q.place || q.mod_id)), q.failed ? 'bad' : 'ok'); return; }
   try { setProject(await api('project?mod_id=' + encodeURIComponent(q.mod_id))); } catch (e) { renderMap(); }
-  if (q.failed) msg(esc(q.failed), 'bad'); else if (q.name === 'view') mapView(q.mod_id, q.result.size); else { mapGo(); gone([t('nmap.made'), ...(c && c.notes || []).map(esc), link && !link.road && !link.over ? t('link.none') : ''].filter(Boolean).join('<br>')); }
+  if (q.failed) msg(esc(q.failed), 'bad'); else if (q.name === 'view') mapView(q.mod_id, q.result.size, q.result.part); else { mapGo(); gone([t('nmap.made'), ...(c && c.notes || []).map(esc), link && !link.road && !link.over ? t('link.none') : ''].filter(Boolean).join('<br>')); }
 }
 async function jobStart(what, body) { jobFollow(await api('place_start', {what, mod_id: S.project.mod_id, ...body})); }
 

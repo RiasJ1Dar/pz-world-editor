@@ -101,8 +101,15 @@ def _placement(defs: dict, name: str, x: int, y: int, z: int) -> dict | None:
     return {"name": name, "x": x - d["stairx"], "y": y - d["stairy"], "z": z - h["levels"], "w": w, "h": hh}
 
 
+def _alone(root: Path) -> bool:
+    """Is the map of the mod a world of its own: its map.info names no map of the game under it."""
+    from . import newmap
+    maps = [f.parent for f in (root / "42" / "media" / "maps").glob("*/map.info")]
+    return bool(maps) and all(map(newmap.alone, maps))
+
+
 def footprint(path: str | Path) -> dict:
-    """What a mod puts on the map: {dir, id, name, basements, edits, cells, source}."""
+    """What a mod puts on the map: {dir, id, name, basements, edits, cells, source, alone}."""
     root = Path(path)
     info = _mod_info(root)
     out = {"dir": str(root), "id": info.get("id", root.name), "name": info.get("name", root.name),
@@ -125,6 +132,7 @@ def footprint(path: str | Path) -> dict:
         if out["basements"]:
             out["source"] = "lua"
     out["cells"] = _own_cells(root)
+    out["alone"] = pl is not None and bool(out["cells"]) and _alone(root)
     return out
 
 
@@ -177,6 +185,11 @@ def _conflicts(mods: list[dict]) -> list[dict]:
                                 f"Мод {x['id']} змінює карту там, де мод {y['id']} ставить підвал "
                                 f"({bb['x']},{bb['y']})")
             both = sorted(set(a["cells"]) & set(b["cells"]))
+            if a["cells"] and b["cells"] and (a["alone"] or b["alone"]):
+                x, y = (a, b) if a["alone"] else (b, a)
+                add("worlds", x, y, [c * CELL for c in min(y["cells"])],
+                    f"Мод {x['id']} — окремий світ: карти мода {y['id']} у ньому не буде. Залиште один із них")
+                both = []  # said already: they are never together
             if len(both) > 3:  # a map of a town: one line says it, not hundreds
                 add("cell", a, b, [both[0][0] * CELL, both[0][1] * CELL],
                     f"Карти модів {a['id']} і {b['id']} лежать одна на одній, спільних клітинок: {len(both)}. "

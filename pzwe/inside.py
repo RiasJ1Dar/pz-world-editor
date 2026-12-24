@@ -67,7 +67,7 @@ def _read(kind: str, id: str, slug: str, stamp: int) -> dict:
         if not b:
             raise ValueError("Тут немає будинку")
         (x, y, w, h), m = b["bbox"], 2
-        sq, rooms, _ = render.lot_squares(x - m, y - m, w + 2 * m, h + 2 * m, list(range(-32, min(32, b["floors"] + 2))), map_folder=world, mod_id=slug or None)
+        sq, rooms, _ = render.lot_squares(x - m, y - m, w + 2 * m, h + 2 * m, list(range(-32, min(32, b["floors"] + 2))), map_folder=world, mod_id=slug or None, most=1 << 18)
         inner = {(q["x"] + i, q["y"] + j, q["z"]) for q in rooms for i in range(q["w"]) for j in range(q["h"])}
         zs = {z for z in b["levels"] if z < 0} | set(range(b["floors"]))
         return {"squares": sq, "rooms": inner, "rect": (x, y, w, h), "levels": sorted(zs, reverse=True), "margin": m}

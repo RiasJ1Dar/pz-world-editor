@@ -263,9 +263,10 @@ def project_things(squares: dict, x: int, y: int, w: int, h: int, levels: list[i
     return out
 
 
-def _check_region(w: int, h: int):
-    if w <= 0 or h <= 0 or w * h > MAX_SQUARES:
-        raise ValueError(f"region must be 1..{MAX_SQUARES} squares (e.g. 160x160); got {w}x{h}")
+def _check_region(w: int, h: int, most: int | None = None):
+    most = most or MAX_SQUARES
+    if w <= 0 or h <= 0 or w * h > most:
+        raise ValueError(f"region must be 1..{most} squares (e.g. 160x160); got {w}x{h}")
 
 
 # ------------------------------------------------------------------ compiled lots
@@ -292,9 +293,9 @@ def _ensure_cell(directory: Path | None, map_folder: str, cx: int, cy: int) -> P
 
 def lot_squares(wx: int, wy: int, w: int, h: int, levels: list[int] | None = None,
                 directory: str | None = None, map_folder: str = "Muldraugh, KY",
-                rooms: bool = True, mod_id: str | None = None):
+                rooms: bool = True, mod_id: str | None = None, most: int | None = None):
     """Squares (world coords) and room outlines of a world area from compiled lots; mod_id: with a project's cells."""
-    _check_region(w, h)
+    _check_region(w, h, most)
     d = Path(directory) if directory else None
     squares: dict[tuple[int, int, int], list[str]] = {}
     outlines: list[dict] = []

@@ -947,6 +947,12 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         _houses(out, homes, use_at, belts, taken, m, r["scale"], x0, y0)
         _paving(im, out["houses"], seen, done, r["scale"], x0, y0)
         luck = random.Random(m["seed"] * 19 + 11)
+        for q in out["yard"]:  # the way into a garage stays free
+            if q["kind"] == "parking":
+                (a, b), (c, d) = q["points"]
+                for y in range(max(b - y0, 0), min(d - y0 + 1, n)):
+                    for x in range(max(a - x0, 0), min(c - x0 + 1, n)):
+                        taken[y][x] = taken[y][x] or 2
         out["count"]["pumps"] = parking.pumps(out, out.pop("stations", []), pen, taken, x0, y0, luck)
         out["count"]["cars"] = parking.places(out, _blocks, pen, taken, r["scale"], _most(400, n), x0, y0, luck)
         out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, random.Random(m["seed"] * 31 + 7))
@@ -981,7 +987,7 @@ def _review(out: dict, ground_: list, x0: int, y0: int) -> None:
     for i, h in enumerate(out["houses"]):
         x, y, w, k = h["bbox"]
         rows = [ground_[j][x - x0:x - x0 + w] for j in range(y - y0, y - y0 + k)]
-        why = next((name for v, name in ((1, "на дорозі"), (3, "у воді"), (2, "в іншому будинку")) if any(v in r for r in rows)), None)
+        why = next((name for v, name in ((1, "на дорозі"), (5, "на дорозі"), (3, "у воді"), (2, "в іншому будинку")) if any(v in r for r in rows)), None)
         if why:
             bad[i] = why
             continue
@@ -1096,7 +1102,11 @@ def _roads_on(lines: list, taken: list, n: int, x0: int, y0: int, small: list) -
             some = roads.strip(r["points"], r["width"] + 2 * r.get("walk", 0), r.get("curve", False), r.get("narrow", 0) and r["narrow"] + 2 * r.get("walk", 0))
         for x, y in some:
             if x0 <= x < x0 + n and y0 <= y < y0 + n:
-                taken[y - y0][x - x0] = 4 if small[i] and taken[y - y0][x - x0] != 1 else 1
+                was = taken[y - y0][x - x0]
+                if r["kind"] == "rail":  # nothing may stand on it, and it is no street to go out to; a crossing stays a street
+                    taken[y - y0][x - x0] = was if was in (1, 4) else 5
+                else:
+                    taken[y - y0][x - x0] = 4 if small[i] and was != 1 else 1
 
 
 def _along(pts: list) -> list[tuple[int, int]]:
@@ -1365,6 +1375,11 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     if len(want) > (top := _most(HOUSES_MAX, n)):
         out["notes"].append(f"Будинків забагато для одного разу: поставлено {top} найбільших")
     first, was, whose, need = 0, "", None, []
+    own = newmap.own_cells({"new_map": m}) if m.get("shape") else None
+
+    def ours(h: dict) -> bool:
+        """Inside the border of the town: what lies beyond it is not on the map."""
+        return own is None or (h["bbox"][0] // C, h["bbox"][1] // C) in own
 
     def note() -> None:
         """What the last building has given: whose it is, how rich, and what it sells, if it stands at all."""
@@ -1374,10 +1389,11 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                 x, y, w, h_ = h["bbox"]
                 h["of"] = [v for v, b in whose if b[0] - 4 < x - x0 + w and x - x0 < b[0] + b[2] + 4 and b[1] - 4 < y - y0 + h_ and y - y0 < b[1] + b[3] + 4] \
                     if isinstance(whose, list) else whose
-        for v in {v for h in out["houses"][first:] for v in (h.get("need") or (need[0] if need else "")).split("+") if v}:
+        for v in {v for h in out["houses"][first:] if ours(h) for v in (h.get("need") or (need[0] if need else "")).split("+") if v}:
             out["needs"][v] = out["needs"].get(v, 0) + 1
             if v == "fuel":  # the first house of the station gets the pumps
-                x, y, w, h_ = next((h for h in out["houses"][first:] if "fuel" in (h.get("need") or "")), out["houses"][first])["bbox"]
+                x, y, w, h_ = next((h for h in out["houses"][first:] if ours(h) and "fuel" in (h.get("need") or "")),
+                                     next(h for h in out["houses"][first:] if ours(h)))["bbox"]
                 out.setdefault("stations", []).append((x - x0, y - y0, w, h_))
 
     for i, (_, kind, fl, rich, box, serve, shape, t) in enumerate(want[:top]):
@@ -1425,6 +1441,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             continue
         _settle(out, got, taken, x0, y0)
     note()
+    out["houses"] = [h for h in out["houses"] if ours(h)]
     out["count"]["needs"] = dict(sorted(out["needs"].items(), key=lambda q: -q[1]))
     out.pop("alike", None)
     out["count"] |= {"houses": len(out["houses"]), "tall": sum(h["floors"] > 2 for h in out["houses"]), "drawn": len(plans_),
@@ -1588,7 +1605,7 @@ def _off_line(box: tuple, shape: frozenset | None, taken: list, n: int) -> tuple
             if a < 5 or b < 5 or a + w > n - 5 or b + h > n - 5 or abs(v - p) > 16:
                 continue
             spots = shape or [(i, j) for i in range(w) for j in range(h)]
-            if sum(taken[b + j][a + i] in (1, 2, 3) for i, j in spots) < .15 * len(spots):
+            if sum(taken[b + j][a + i] in (1, 2, 3, 5) for i, j in spots) < .15 * len(spots):
                 return (a, b, w, h)
     return box
 

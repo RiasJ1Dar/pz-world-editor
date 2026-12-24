@@ -97,6 +97,15 @@ class Conflicts(unittest.TestCase):
         self.assertEqual(pick(b), pick(a))
         self.assertTrue(b["spawns"][0]["free"])
 
+    def test_two_separate_worlds(self):
+        def world(name, cell, lots=""):
+            d = _mod(name, cells=[cell], reset={"basements": [], "edits": []})
+            (Path(d) / "42" / "media" / "maps" / name / "map.info").write_text(f"title={name}\n{lots}", encoding="utf-8")
+            return d
+        a, b, c = world("A", (41, 66)), world("B", (60, 70)), world("C", (80, 90), "lots=Muldraugh, KY\n")
+        self.assertEqual([(q["kind"], q["mods"]) for q in modcheck.check([a, b, c])["conflicts"]], [("worlds", ["A", "B"]), ("worlds", ["A", "C"]), ("worlds", ["B", "C"])])
+        self.assertEqual(modcheck.check([c, _mod("D", cells=[(1, 1)])])["conflicts"], [])
+
     def test_mod_spawns_missing(self):
         lua = ('api:addSpawnLocations("Muldraugh, KY", {\n'
                '    { x=10644, y=9750, stairDir="N", choices={"no_such_basement_xyz"} },\n'

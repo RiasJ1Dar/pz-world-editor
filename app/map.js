@@ -15,8 +15,13 @@ function renderMap() {
   $('#nmGo').onclick = mapGo;
   $('#nmGo').insertAdjacentHTML('afterend', `<button id="nmView">${t('nmap.view')}</button>`);
   $('#nmView').onclick = () => jobStart('view', {}).catch(e => msg(esc(e.message), 'bad'));
+  $('#nmView').insertAdjacentHTML('afterend', `<button id="nmPart" title="${esc(t('nmap.partHint'))}">${t('nmap.part')}</button>`);
+  $('#nmPart').onclick = () => {  // the middle of what the window shows, three cells across at most
+    const [a, b, c, d] = visibleBox(), w = Math.min(512, c - a), h = Math.min(512, d - b);
+    jobStart('view', {area: [(a + c - w) / 2, (b + d - h) / 2, w, h].map(Math.round)}).catch(e => msg(esc(e.message), 'bad'));
+  };
   if (m.city && m.real) {
-    $('#nmView').insertAdjacentHTML('afterend', `<button id="nmAgain" title="${esc(t('nmap.againHint'))}">${t('nmap.again')}</button>`);
+    $('#nmPart').insertAdjacentHTML('afterend', `<button id="nmAgain" title="${esc(t('nmap.againHint'))}">${t('nmap.again')}</button>`);
     $('#nmAgain').onclick = () => { if (confirm(t('nmap.againAsk'))) jobStart('again', {agree: true}).catch(e => msg(esc(e.message), 'bad')); };
   }
   const sel = $('#nmAlone'); sel.add(new Option(t('nmap.over'), '2')); if (m.over) sel.value = '2';
@@ -60,8 +65,8 @@ async function mapPlaces(m, box, sel) {
   }; });
 }
 // The whole map as the game shows it, drawn from its files: drag to move, the wheel or the buttons to come closer
-function mapView(id, size) {
-  const d = document.createElement('dialog'), url = `city_view/${encodeURIComponent(id)}?t=${Date.now()}`; d.className = 'cityview';
+function mapView(id, size, part) {
+  const d = document.createElement('dialog'), url = `city_view/${encodeURIComponent(id)}?part=${part ? 1 : 0}&t=${Date.now()}`; d.className = 'cityview';
   d.innerHTML = `<div class="row"><b>${t('nmap.view')}</b><span class="grow"></span><button data-z="0.8" aria-label="${t('nmap.farther')}">−</button><button data-z="1.25" aria-label="${t('nmap.closer')}">+</button><a class="button" href="${url}" download="${esc(id)}.jpg">${t('nmap.save')}</a><button data-x>${t('nmap.close')}</button></div><div class="cvbox" tabindex="0"><img alt="${t('nmap.view')}" src="${url}" draggable="false"></div>`;
   document.body.append(d); d.showModal();
   const box = d.querySelector('.cvbox'), im = d.querySelector('img'); let z = Math.min(box.clientWidth / size[0], box.clientHeight / size[1]), drag = null;

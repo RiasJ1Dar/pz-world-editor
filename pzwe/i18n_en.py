@@ -510,6 +510,9 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
         "Mod {0} changes the map where mod {1} places a basement ({2},{3})",
     "Карти модів {} і {} лежать одна на одній, спільних клітинок: {}. Разом вони не працюватимуть: у кожній клітинці діятиме лише та, що вище в Map=":
         "The maps of the mods {0} and {1} lie on each other, cells in common: {2}. They will not work together: in each cell only the one higher in Map= counts",
+    "У цьому місці немає клітинок вашої карти": "There are no cells of your map in this place",
+    "Мод {} — окремий світ: карти мода {} у ньому не буде. Залиште один із них":
+        "Mod {0} is a separate world: the map of mod {1} will not be in it. Keep one of them",
     "Моди {} і {} обидва замінюють клітинку карти {},{}: діятиме лише одна з них (порядок задає Map=)":
         "Mods {0} and {1} both replace map cell {2},{3}: only one of them takes effect (Map= sets the order)",
     "Підвал мода {} на {},{} стоїть у клітинці, яку замінює мод {}: гра його не поставить, якщо карта цього мода є в Map=":

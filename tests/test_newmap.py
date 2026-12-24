@@ -119,6 +119,11 @@ class Build(unittest.TestCase):
         E.ground_paint(M, [{"what": "sand", "shape": "area", "rect": [x * 256 + 2, y * 256 + 2, 4, 4]}])
         E.project_build(M)
         self.assertTrue((placement.MODS_DIR / M / "42" / "worlded-spawns.json").exists())
+        v = E.map_view(M, 500, area=[x * 256 + 10, y * 256 + 10, 50, 50])  # one place of the map, not over the picture of all of it
+        self.assertEqual((v["cells"], v["part"], Path(v["file"]).name), (1, True, "view-part.jpg"))
+        self.assertTrue(450 < v["size"][0] <= 520 and v["size"][1] < 330, v["size"])  # no empty sky
+        with self.assertRaises(ValueError):
+            E.map_view(M, 500, area=[0, 0, 9, 9])
         E.map_change(M, alone=False)
         self.assertFalse(newmap.alone(out))
         self.assertFalse((out / "spawnpoints.lua").exists())

@@ -35,7 +35,7 @@ def actions() -> dict:
     from . import app
     out = {n: (f, t, _about(f)) for n, (f, t) in app.GET.items() if n not in WINDOW}
     for n, f in app.POST.items():
-        if n not in WINDOW and n not in out:
+        if n not in WINDOW and (n not in out or n == "test"):  # "test" starts a check in the game; _wait asks how it goes
             out[n] = (f, None, _about(f))
     return dict(sorted(out.items()))
 

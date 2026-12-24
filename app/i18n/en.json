@@ -1009,6 +1009,8 @@
     "link.sort_city": "Highway, 4 lanes",
     "job.view": "Drawing the view from above",
     "nmap.view": "View from above, as in the game",
+    "nmap.part": "This place up close",
+    "nmap.partHint": "Draw the place of the map you are looking at as the game shows it: not the whole town, but sharp and within a minute",
     "nmap.farther": "Farther",
     "nmap.closer": "Closer",
     "nmap.save": "Save the picture",

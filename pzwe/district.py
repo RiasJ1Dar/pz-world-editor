@@ -501,6 +501,13 @@ def drop(p: dict, index: int) -> None:
     """Take one house of a district away with its path, driveway, fence and trees."""
     m = p["moved"].pop(index)
     if _camp(p, m.get("group")):  # its ways and tents belong to the camp, not to one building
+        plan = (m.get("source") or {}).get("plan")
+        if plan and not any((q.get("source") or {}).get("plan") == plan for q in p["moved"]):
+            p["plans"] = [q for q in p.get("plans", []) if q["id"] != plan]
+        if not any(q.get("group") == m["group"] for q in p["moved"]):  # the last one: the camp is gone
+            for k in ("lines", "decor"):
+                if p.get(k):
+                    p[k] = [q for q in p[k] if q.get("group") != m["group"]]
         return
     x, y = m["to"]
     d = next((q for q in p.get("districts", []) if q["id"] == m.get("group")), None)

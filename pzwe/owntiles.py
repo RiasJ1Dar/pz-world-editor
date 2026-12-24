@@ -263,7 +263,7 @@ def mod_tiles(mod: str) -> dict:
     for n in m["numbers"]:
         f = _find(m["root"], n + ".tiles")
         for name, s in tileprops.sheets(f).items() if f else ():
-            if name not in tileprops._sizes():
+            if name not in tileprops._sizes() and tileprops.EXTRA.get(name, {"mod": mod})["mod"] == mod:  # not the project's own set or another mod's
                 tileprops.register(name, {f"{name}_{i}": p for i, p in enumerate(s["tiles"])}, mod=mod)
                 known.update({f"{name}_{i}": p for i, p in enumerate(s["tiles"])})
     return {"id": mod, "name": m["name"], "tiles": objects.group(known)}
@@ -369,7 +369,11 @@ def use(p: dict) -> None:
                 tiles[n], files[n] = _props(o, t, i), _root(p) / SOURCES / f
         tileprops.register(o["set"], tiles, files=files)
         _USED[o["set"]] = key
-    for m in {*_of_objects(p), *p.get("tile_mods", {}).values()}:
+    for s, m in sorted(p.get("tile_mods", {}).items()):
+        if m in tile_mods() and tileprops.EXTRA.get(s, {"mod": m})["mod"] not in (m, None):  # another mod has a sheet of this name
+            del tileprops.EXTRA[s]
+            mod_tiles.cache_clear()
+    for m in sorted({*_of_objects(p), *p.get("tile_mods", {}).values()}):
         if m in tile_mods():
             mod_tiles(m)
 
@@ -398,6 +402,8 @@ def requires(p: dict) -> list[str]:
         from . import planstore
         have = _sheets_in(json.dumps({k: v for k, v in p.items() if k != "tile_mods"}, ensure_ascii=False))
         for r in p.get("plans", []):
+            if not any(planstore.uses(p, r["id"])):
+                continue  # drawn and not put on the map: it is not in the mod
             try:
                 have |= _sheets_in(json.dumps(planstore.load(p["mod_id"], r["file"]), ensure_ascii=False))
             except (ValueError, OSError):
@@ -544,7 +550,7 @@ def catalog(p: dict | None = None) -> dict:
     return {"kinds": [{"id": k, "uk": v} for k, v in KINDS.items()], "own": own, "own_groups": groups(p) if p else None,
             "default": {k: objects.tiles()[k][0]["tiles"][0] for k in KINDS} | {"container": "carpentry_01_16",
                                                                                "obstacle": "industry_01_22"},
-            "mods": sorted(({"id": m["id"], "name": m["name"]} for m in tile_mods().values()), key=lambda m: m["name"].lower()),
+            "mods": sorted(({"id": m["id"], "name": m["name"]} for m in tile_mods().values() if m["id"] != (p or {}).get("mod_id")), key=lambda m: m["name"].lower()),
             "pictures_max": PICTURES_MAX, "tiles_max": TILES_MAX}
 
 

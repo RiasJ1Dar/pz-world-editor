@@ -217,7 +217,10 @@ class Project(unittest.TestCase):
             plan = plans.new("Хата", 8, 8)
             plan["things"] = [{"tile": "oth_01_0", "x": 2, "y": 2, "z": 0}]
             p["plans"] = [{"id": "b1", "file": planstore._write(p["mod_id"], plan)}]
+            self.assertEqual(O.requires(p), [])  # only drawn, not on the map
+            p["moved"] = [{"source": {"plan": "b1"}}]
             self.assertEqual(O.requires(p), ["OtherTiles"])
+            p["moved"] = []
             placement.save_draft(p, self.mods)
             T.EXTRA.clear()  # a helper that writes the map has not seen this mod yet
             W.mod_tiles.cache_clear()

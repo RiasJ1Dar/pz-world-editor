@@ -829,10 +829,11 @@ def place_again(mod_id: str, agree: bool = False) -> dict:
     return _joined(mod_id, _rules(mod_id, lambda p: realmap.again(p, agree)))
 
 
-def map_view(mod_id: str, width: int = 7600) -> dict:
-    """Draw the project's own map from above at an angle, as the game shows it, without the game: a picture up to 7600 pixels wide."""
+def map_view(mod_id: str, width: int = 7600, area: list | None = None) -> dict:
+    """Draw the project's own map from above at an angle, as the game shows it, without the game: a picture up to 7600 pixels wide.
+    area [x, y, w, h] in squares: only that place, closer."""
     from . import cityview, jobs
-    return cityview.whole(mod_id, width, progress=lambda a, n: jobs.tell("view", a, n))
+    return cityview.whole(mod_id, width, progress=lambda a, n: jobs.tell("view", a, n), area=area)
 
 
 def place_needs() -> dict:

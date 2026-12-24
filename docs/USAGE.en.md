@@ -169,6 +169,7 @@ These changes rewrite 256×256 map cells; in an existing world they are seen onl
   - **The last check**: the finished town is looked over once more, and houses that stand on a street, on rails, in the water or in one another are taken away. The notes say how it went.
   - **The tally**: how many buildings the data has and how many of them stand on the map. Only those smaller than the smallest house of the game, right on a street or grown together with a neighbour are left out.
   - **Make anew** takes fresh data and builds the same town at the same place. Your buildings, zones, roads and starting points stay. For a world that already exists it is another map: such a world has to be recreated.
+  - **This place up close** draws only the place you are looking at on the map: up to three cells across, but sharp and within a minute.
   - **The view from above, as in the game** shows the finished map without starting the game.
   - The editor goes to the internet only with your consent and sends only the name and coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works too. Data © OpenStreetMap contributors (ODbL), ESA WorldCover 2021 (CC BY 4.0), Sentinel-2 cloudless by EOX, Microsoft Global ML Building Footprints (ODbL), Overture Maps Foundation, Canopy height by Meta and World Resources Institute (CC BY 4.0) and GHSL, European Commission, JRC (CC BY 4.0): the credit is added to the mod by itself, keep it when you publish the map.
 

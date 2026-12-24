@@ -148,7 +148,7 @@ def mod_id(d: Path) -> str:
 
 def _unused(mod: Path):
     """What the game never reads: the editor's own copies of a big map (gigabytes) beside the mod's files."""
-    return lambda folder, names: {"worlded-base"} & set(names) if Path(folder) == mod else set()
+    return lambda folder, names: {"worlded-base", "view.jpg", "view-part.jpg"} & set(names) if Path(folder) == mod else set()
 
 
 def _put(src, dst):
