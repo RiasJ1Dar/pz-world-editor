@@ -68,16 +68,28 @@ def _load(mod_id: str) -> dict:
     return {"undo": [], "redo": []}
 
 
-def bases(mod_id: str) -> set[str]:
-    """The big maps (folders of worlded-base) that a step back or forward can bring back."""
-    out = set()
-    for steps in _load(mod_id).values():
-        for text in {s.get(k) for s in steps for k in ("before", "after")} - {None}:
-            try:
-                out.add((json.loads(text).get("new_map") or {}).get("city"))
-            except ValueError:
-                continue
-    return out - {None}
+def _base(text: str | None) -> str | None:
+    try:
+        return (json.loads(text or "{}").get("new_map") or {}).get("city")
+    except ValueError:
+        return None
+
+
+def forget_bases(mod_id: str, now: str, most: int = 2) -> set[str]:
+    """A big map is gigabytes: only the present one and the ones before it (most in all) stay for "undo"; the steps that need
+    older ones go. -> the big maps that stay"""
+    with _lock:
+        h, keep, cut = _load(mod_id), {now}, 0
+        for i in range(len(h["undo"]) - 1, -1, -1):
+            need = {_base(h["undo"][i].get(k)) for k in ("after", "before")} - {None}
+            if len(keep | need) > most:
+                cut = i + 1
+                break
+            keep |= need
+        if cut:
+            h["undo"] = h["undo"][cut:]
+            _save(mod_id, h)
+        return keep
 
 
 def _save(mod_id: str, h: dict) -> None:

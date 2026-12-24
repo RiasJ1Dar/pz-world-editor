@@ -202,12 +202,6 @@ class Work(unittest.TestCase):
             os.utime(jobs._file("WETestJobs"), (1, 1))  # that copy has ended long ago
             self.assertFalse(jobs.holds("WETestJobs"))
 
-    def test_the_maps_of_the_steps_back(self):
-        text = lambda c: json.dumps({"new_map": {"city": c}})  # noqa: E731
-        steps = {"undo": [{"before": None, "after": text("a")}, {"before": text("a"), "after": text("b")}], "redo": [{"before": text("b"), "after": text("c")}]}
-        with mock.patch.object(history, "_load", lambda m: steps):
-            self.assertEqual(history.bases("x"), {"a", "b", "c"})
-
 
 class Second(unittest.TestCase):
     """What the second review found."""

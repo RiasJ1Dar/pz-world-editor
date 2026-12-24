@@ -4,6 +4,7 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pzwe import editor_api as E, history, house_copy, placement  # noqa: E402
@@ -68,6 +69,19 @@ class Undo(unittest.TestCase):
         f.write_text(json.dumps(p), encoding="utf-8")
         with self.assertRaises(ValueError):
             E.project_undo(M)
+
+
+class BigMaps(unittest.TestCase):
+    def test_only_the_last_ones_stay(self):
+        """A map of a town is gigabytes: it is not kept for a hundred steps back."""
+        t = lambda c, n=0: json.dumps({"n": n, "new_map": {"city": c}})  # noqa: E731
+        texts = [None, t("a"), t("a", 1), t("b"), t("b", 1), t("c"), t("c", 1)]
+        h = {"undo": [{"label": "", "before": a, "after": b} for a, b in zip(texts, texts[1:])], "redo": []}
+        with mock.patch.object(history, "_load", return_value=h), mock.patch.object(history, "_save") as save:
+            self.assertEqual(history.forget_bases("x", "c"), {"b", "c"})
+            self.assertEqual([s["after"] for s in h["undo"]], texts[4:])  # the step from "a" to "b" would need "a"
+            self.assertEqual(history.forget_bases("x", "c"), {"b", "c"})
+        self.assertEqual(save.call_count, 1)
 
 
 class ProjectFile(unittest.TestCase):
