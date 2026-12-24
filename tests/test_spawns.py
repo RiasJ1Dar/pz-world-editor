@@ -67,11 +67,41 @@ class Tables(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 return r.stdout.decode("utf-8").split("\n")
             single, server = run("single"), run("server")
+            self.assertTrue(Path(f).read_text(encoding="utf-8").split("local NAME")[1].split("\n")[0].isascii())  # the game loses other letters
             self.assertEqual(single[0].strip(), '2\tМій "мод"')
             self.assertIn("unemployed\t1,2,0 3,4,1", [s.strip() for s in single])
             self.assertIn("unemployed\t1,2,0 3,4,1 3,4,1", [s.strip() for s in server])  # the last one twice
             self.assertIsNone(spawns.write(Path(d), "T", {}))
             self.assertFalse(Path(f).exists())
+
+    def test_a_world_of_its_own_has_no_towns_of_kentucky(self):
+        fake = """
+local handler
+MAP = arg[2]
+function isServer() return true end
+function getWorld() return { getMap = function() return MAP end } end
+Events = { OnSpawnRegionsLoaded = { Add = function(f) handler = f end } }
+dofile(arg[1])
+local regions = {
+    { name = "Muldraugh, KY", points = { unemployed = { { posX = 10600, posY = 9900, posZ = 0 } } } },
+    { name = "Old", points = { unemployed = { { worldX = 1, worldY = 2, posX = 10, posY = 20, posZ = 0 } } } },
+    { name = "Empty", points = {} },
+}
+handler(regions)
+for _, r in ipairs(regions) do print(r.name) end
+"""
+        with tempfile.TemporaryDirectory() as d:
+            p = {"mod_id": "T", "name": "Mine", "spawn_points": [{"x": 300, "y": 600, "z": 0, "room": ""}],
+                 "new_map": {"cells": [1, 2, 2, 2], "alone": True}}
+            f, g = spawns.write(Path(d), "T", p), Path(d) / "fake.lua"
+            g.write_text(fake, encoding="utf-8")
+
+            def names(world):
+                r = subprocess.run([str(LUA), str(g), f, world], capture_output=True, timeout=20)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return r.stdout.decode("utf-8").split()
+            self.assertEqual(names("T"), ["Old", "Mine"])  # 1 * 300 + 10, 2 * 300 + 20 lies in this world
+            self.assertIn("Muldraugh,", names("T;Muldraugh"))
 
 
 @unittest.skipUnless(HAVE_GAME, "the game is not installed")

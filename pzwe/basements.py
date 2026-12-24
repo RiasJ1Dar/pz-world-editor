@@ -390,7 +390,10 @@ def lift_lua(lifts: list[dict], mod_id: str) -> str:
 
 
 def _lua_str(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """A Lua string. The game's Lua reader keeps one byte of every letter, so letters outside ASCII are written as
+    their UTF-8 bytes (\\208\\162): those it reads back whole."""
+    s = str(s).replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + "".join(c if " " <= c <= "~" else "".join(f"\\{b:03d}" for b in c.encode("utf-8")) for c in s) + '"'
 
 
 def register(mcp) -> None:

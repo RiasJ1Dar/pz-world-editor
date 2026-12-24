@@ -17,6 +17,7 @@ The «Редактор світу» shortcut (or `WorldEditor.cmd` from source) 
 Click a house to see its type, floors, rooms and basement. The card has these buttons:
 
 - «Показати зблизька, як у грі» — an isometric close-up drawn with the game's tiles;
+- «Подивитися всередину» (Look inside) — the same building floor by floor, with low walls or none;
 - «Додати підвал чи бункер» — add a basement or bunker;
 - «Перенести будинок в інше місце» — move the house;
 - «Знести будинок» — demolish the house.
@@ -147,6 +148,7 @@ These changes rewrite 256×256 map cells; in an existing world they are seen onl
 
 - **New map**: empty ground, wilderness or a small town with streets, 256 to 2048 squares a side, beside the game's map or as a world of its own.
 - **District**: click two corners of an area with roads, and houses of the game line the streets, facing them. A district is removed or made anew in one step.
+- **Emergency camp** is one of the kinds of a district. The program draws barracks with a kitchen, a first-aid post, a staff office with stores and showers, adds tents, tables, lamps, a car park and a fence, and turns the gateway to the nearest street. It needs 72×60 free squares. Each building of the camp can be opened and changed; the whole camp is removed in one step.
 - **Map of a real place** (OpenStreetMap): type the name of a town or village and the program brings all of it, by its administrative border. You can also set a square by hand. “Show what comes out” draws a picture and changes nothing in the mod.
   - **Houses** follow their outlines on the map, with flats, furniture, stairs, basements and loot by wealth. Switched off, similar houses of the game stand there instead.
   - **Straighten each quarter**: walls in the game run along two axes only, so every quarter is turned together with its streets. The town differs a little from the map in shape, but its houses stand square to the roads. The program finds itself how far to turn the ground: it tries several ways and weighs the houses that get straight against the ground that is pressed together. The summary says what share of the houses would have stood crooked and how many still do.
@@ -156,6 +158,10 @@ These changes rewrite 256×256 map cells; in an existing world they are seen onl
   - **A road and power line** to the game's world are laid by themselves: a highway to a town, a road to a village. The kind of road and the line can be changed or drawn by hand.
   - **Houses missing from OpenStreetMap** come from Microsoft's open data: in many villages the map has only a few buildings. In quarters that are drawn well the shapes, floors and uses stay from OpenStreetMap, and only the missing buildings from 25 m² are added: small houses, garages, sheds. Microsoft's pictures are sometimes a few metres aside, so the program first lays them on the drawn houses.
   - **Trees** stand where their crowns are seen from above (canopy heights by Meta and WRI), so gardens no longer turn into woods.
+  - **Streets without asphalt**: in most villages OpenStreetMap does not say what a street is made of. The program then looks at the nearest streets that are described and, where there are none, at the size of the place: gravel in a village, asphalt in a big town. Tried on the described streets of two regions of Ukraine it is right in 84 to 89 of 100.
+  - **Kitchen gardens** lie where the satellite sees ploughland between the houses: beds of different width with paths between them. The yard of a farm is gravel where buildings are seen from above.
+  - **Garages** stand as rows of separate boxes where the map has land of garages or long narrow rows. The bare ground of building sites is gravel, not ploughland.
+  - **Petrol stations** have pumps that fill a car, and there are **places for cars** in the yards of blocks of flats, by shops, farms, police and fire stations and by some of the houses.
   - **Shops, chemists, cafés and doctors** missing from OpenStreetMap come from Overture Maps when it is sure of them.
   - **Big buildings without a name**: a satellite map of the European Commission (GHSL) tells whether people live there. The program first tries it on the known buildings of the same town and ignores it where it is wrong.
   - **Floors**: a block of flats without them in the data gets as many as the blocks of similar years round it.
@@ -195,6 +201,8 @@ Keep photos of a real house or street beside you while drawing: the “Photos”
 2. «Подивитись» previews a building and «Поставити у свій мод» places it, the same way as moving a house.
 3. A B41 map mod also gets «Перевести карту в B42»: it converts the whole map into a new mod `<work>\mods\<id>_B42`.
 
+**Furniture and tiles of mods.** When a mod has tiles of its own (furniture, floors, walls), the windows for furniture and floors have a list of sources: the game or that mod. A thing is put whole, on the map or in a drawn house, even when it takes several squares. Your mod gets the `require=` line by itself, so the player needs that mod too. If it was only downloaded by the editor and there is no Steam subscription, the editor reminds you. The Workshop library finds such mods: switch it to furniture and tiles.
+
 ## Steam Workshop library
 
 «З модів» → «Бібліотека Steam Workshop…» (needs SteamCMD).
@@ -224,6 +232,20 @@ If you already have worlds with this mod, the program shows at once what the cha
 - nobody has been there yet: the changes just appear, nothing to do;
 - the place has been visited: "Refresh the places seen" lets the game make them anew, the rest of the world stays;
 - a new world is needed (another map, zones): "Make the world anew". The program asks twice and erases nothing: the old world is put away in `%USERPROFILE%\Zomboid\worlded-old-worlds`.
+
+## Command line
+
+Every action of the window is a command too. The answer is JSON; long work shows its progress and `Ctrl+C` stops it.
+
+```
+PzWorldEditor.exe do                                   the list of the actions
+PzWorldEditor.exe do help district_put                 one action with its parameters
+PzWorldEditor.exe do projects
+PzWorldEditor.exe do district_put mod_id=MyMap "rect=[10500, 16900, 110, 95]" use=camp
+PzWorldEditor.exe do line_add @line.json               all parameters from a file
+```
+
+From source: `.venv\Scripts\python.exe -I PzWorldEditor.py do …`. Exit codes: 0 done, 1 failed (the reason is in stderr), 2 a wrong command. `--lang en` gives English messages. A world cannot be made anew this way: the window asks twice for that.
 
 ## Troubleshooting
 

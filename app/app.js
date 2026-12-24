@@ -567,9 +567,10 @@ async function showObject(X, Y) {
     const rooms = b ? Object.entries(b.rooms).filter(([n]) => n !== 'emptyoutside')
       .map(([n, c]) => `<div>${esc(n)}${c > 1 ? ' ×' + c : ''}</div>`).join('') : '';
     $('#objectInfo').innerHTML = t('info.building', typeColor(ty), esc(S.types[ty].label), v && v.tone ? t('info.kind', esc(v.tone)) : '', b ? t('info.floors', b.floors, b.basement ? t('info.plusBasement') : '', esc(b.room), b.level, b.bbox[2], b.bbox[3]) : '', X, Y, r.cell, rooms ? t('info.rooms', rooms) : '', r.moved !== null && r.moved !== undefined ? t('info.movedHere', esc(S.project.mod_id), r.moved + 1) : '', b && b.ground && b.ground.length ? t('info.btnAddBasement') : '', r.moved !== null && r.moved !== undefined ? t('info.btnUnmove')
-        : b && b.ground && b.ground.length ? t('info.btnMoveDemolish') : '', (r.moved !== null && r.moved !== undefined ? '' : t('info.btnCloseup')) + (b && b.rooms ? t('bld.btnEdit') : ''));
+        : b && b.ground && b.ground.length ? t('info.btnMoveDemolish') : '', (r.moved !== null && r.moved !== undefined ? '' : t('info.btnCloseup')) + (b && b.rooms ? t('info.btnInside') + t('bld.btnEdit') : ''));
     if ($('#closeup')) $('#closeup').onclick = () => b ? closeup(b.bbox[0] - 8, b.bbox[1] - 8, b.bbox[2] + 16, b.bbox[3] + 16)
       : closeup(X - 30, Y - 30, 60, 60);
+    if ($('#seeInside')) $('#seeInside').onclick = () => insideView((S.types[ty] || {}).label || ty, [{kind: 'map', id: `${X},${Y}`, slug: S.project ? S.project.mod_id : ''}]);
     if ($('#addBasement')) $('#addBasement').onclick = () => houseBasements(X, Y);
     if ($('#editHouse')) $('#editHouse').onclick = () => {
       const m = (S.project.moved || [])[r.moved], own = m && m.source && m.source.plan;
@@ -1011,11 +1012,11 @@ function startMovingSource(b, c) {
 }
 // ---- the building library from Steam Workshop: pick (top N, or one by one), see the size, download with SteamCMD
 const WS_ST = {new: t('ws.stNew'), have: t('ws.stHave'), update: t('ws.stUpdate'), steam: t('ws.stSteam'), gone: t('ws.stGone')};
-S.ws = {limit: 50, sel: new Set(), data: null, q: ''};
+S.ws = {limit: 50, sel: new Set(), data: null, q: '', kind: 'maps'};
 const mb = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + t('common.gb') : Math.max(1, Math.round(b / 2 ** 20)) + t('common.mb');
 async function openWorkshop(refresh) {
-  modal(t('ws.loading', S.ws.limit ? '' : t('ws.allSlow')));
-  try { S.ws.data = await api('workshop_list', {limit: S.ws.limit, refresh: !!refresh}); }
+  modal(t('ws.loading', S.ws.limit || S.ws.kind === 'tiles' ? '' : t('ws.allSlow')));
+  try { S.ws.data = await api('workshop_list', {limit: S.ws.limit, refresh: !!refresh, kind: S.ws.kind}); }
   catch (e) { $('#ws').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; return; }
   S.ws.sel = new Set([...S.ws.sel].filter(i => S.ws.data.items.some(x => x.id === i && wsCan(x))));
   renderWorkshop();
@@ -1027,6 +1028,16 @@ function renderWorkshop() {
   const items = d.items.filter(x => !q || (x.title || '').toLowerCase().includes(q) || x.id.includes(q));
   const tops = [20, 50, 100, 200, 500];
   $('#ws').innerHTML = t('ws.page', d.total, tops.map(n => t('ws.top', n, S.ws.limit === n ? 'primary' : '', n)).join(''), !S.ws.limit ? 'primary' : '', esc(S.ws.q), d.items.filter(x => x.state === 'new').length, d.counts.update, d.counts.have, d.counts.steam, d.counts.update, items.map(x => t('ws.row', x.id, S.ws.sel.has(x.id) ? 'checked' : '', wsCan(x) ? '' : 'disabled', wsCan(x) ? '' : t('ws.alreadyHave'), x.rank, x.preview ? `<img loading="lazy" src="${esc(x.preview)}?imw=96&imh=96&impolicy=Letterbox">` : '<span></span>', esc(x.title || x.id), esc((x.builds || []).join(', ') || t('ws.noBuild')), x.in_library ? t('ws.inLib') : '', x.size ? mb(x.size) : '', x.state, WS_ST[x.state] || x.state, x.id, x.id)).join(''));
+  const kinds = document.createElement('div'); kinds.className = 'bar mt6'; kinds.setAttribute('role', 'group'); kinds.setAttribute('aria-label', t('ws.kinds'));
+  kinds.innerHTML = ['maps', 'tiles'].map(k => `<button data-kind="${k}" class="${S.ws.kind === k ? 'primary' : ''}" aria-pressed="${S.ws.kind === k}">${esc(t('ws.kind_' + k))}</button>`).join('');
+  const show = $('#ws [data-top]').previousSibling;   // the word before the buttons of the top
+  $('#ws h3').after(kinds);
+  if (S.ws.kind === 'tiles') {
+    $('#ws h3 .muted').textContent = t('ws.tilesTotal', d.total);
+    $$('#ws [data-top]').forEach(b => b.classList.add('hidden')); if (show && show.nodeType === 3) show.textContent = '';
+    const p = document.createElement('p'); p.className = 'muted'; p.textContent = t('ws.tilesHint'); kinds.after(p);
+  }
+  $$('#ws [data-kind]').forEach(b => b.onclick = () => { if (S.ws.kind !== b.dataset.kind) { S.ws.kind = b.dataset.kind; S.ws.q = ''; S.ws.sel.clear(); openWorkshop(); } });
   $$('#ws [data-top]').forEach(b => b.onclick = () => { S.ws.limit = +b.dataset.top || null; openWorkshop(); });
   $('#wsQ').oninput = e => { S.ws.q = e.target.value; const p = e.target.selectionStart; renderWorkshop();
     const i = $('#wsQ'); i.focus(); i.setSelectionRange(p, p); };
@@ -1095,7 +1106,8 @@ function wsJobHtml(j) {
   if (!j) return '';
   return j.state === 'running'
     ? t('ws.downloading', j.done, j.total, mb(j.bytes || 0), esc((j.current || []).slice(0, 3).join(', ')))
-    : j.state === 'done' ? t('ws.done', j.ok.length, j.failed.length, j.skipped.length, j.library.filter(x => !x.error).length, j.library.reduce((a, x) => a + (x.buildings || 0), 0), j.failed.map(f => `<div class="muted">✗ ${esc(f.id)}: ${esc(f.why)}</div>`).join(''), j.library.filter(x => x.error).map(x => t('ws.notMap', esc(x.name))).join(''))
+    : j.state === 'done' ? t('ws.done', j.ok.length, j.failed.length, j.skipped.length, j.library.filter(x => !x.error && x.buildings != null).length, j.library.reduce((a, x) => a + (x.buildings || 0), 0), j.failed.map(f => `<div class="muted">✗ ${esc(f.id)}: ${esc(f.why)}</div>`).join(''), j.library.filter(x => x.error).map(x => t('ws.notMap', esc(x.name))).join(''))
+      + j.library.filter(x => x.things).map(x => `<div class="muted">${esc(t('ws.things', x.name, x.things))}</div>`).join('')
     : j.state === 'error' ? `<p class="msg bad">${esc(j.error || t('common.error'))}</p>` : '';
 }
 async function checkWorkshopUpdates() {   // when the editor starts: newer versions of downloaded maps
@@ -1826,12 +1838,20 @@ async function startLand() {
 // pictures from the server page by page: floors, trees, things
 function pagedPicker(box, call, picked, cats) {
   let rows = [], total = 0, sel = null, cat = cats ? cats[0].id : '', run = 0;
-  box.innerHTML = (cats ? `<select class="pgcat">${cats.map(c => `<option value="${c.id}">${esc(nm(c))}</option>`).join('')}</select>` : '')
+  box.innerHTML = `<label class="pgsrc hidden">${esc(t('own.from'))}<select><option value="">${esc(t('own.fromGame'))}</option></select></label>`
+    + (cats ? `<select class="pgcat">${cats.map(c => `<option value="${c.id}">${esc(nm(c))}</option>`).join('')}</select>` : '')
     + `<input type="search" placeholder="${esc(t('land.search'))}"><div class="tilepick"></div>`;
-  const grid = box.querySelector('.tilepick'), inp = box.querySelector('input');
+  const grid = box.querySelector('.tilepick'), inp = box.querySelector('input'), src = box.querySelector('.pgsrc select');
+  tileMods().then(mods => {   // the mods on this computer that bring tiles of their own
+    src.insertAdjacentHTML('beforeend', mods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join(''));
+    src.value = mods.some(m => m.id === S.tileFrom) ? S.tileFrom : ''; src.parentElement.classList.toggle('hidden', !mods.length);
+    if (src.value) { if (cats) box.querySelector('.pgcat').classList.add('hidden'); load(); }
+  }).catch(() => {});
+  src.onchange = e => { e.stopPropagation(); S.tileFrom = src.value; inp.value = ''; if (cats) box.querySelector('.pgcat').classList.toggle('hidden', !!src.value); load().catch(fail); };
+  const fail = e => { grid.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; };
   const load = async more => {
     const me = ++run; if (!more) rows = [];
-    const r = await api(`${call}?search=${encodeURIComponent(inp.value.trim())}&offset=${rows.length}` + (cats ? `&cat=${inp.value.trim() ? '' : cat}` : '') + modQ());
+    const r = await api(`${call}?search=${encodeURIComponent(inp.value.trim())}&offset=${rows.length}` + (cats ? `&cat=${inp.value.trim() ? '' : cat}` : '') + (src.value ? `&source=${encodeURIComponent(src.value)}` : '') + modQ());
     if (me !== run) return;
     rows = rows.concat(r.items); total = r.total; draw();
   };
@@ -1843,7 +1863,7 @@ function pagedPicker(box, call, picked, cats) {
   };
   let wait; inp.oninput = () => { clearTimeout(wait); wait = setTimeout(() => load(), 220); };
   if (cats) box.querySelector('.pgcat').onchange = e => { cat = e.target.value; inp.value = ''; load(); };
-  load().catch(e => { grid.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; });
+  load().catch(fail);
 }
 function floorDialog(done) {
   modal(t('land.floors') + '<div id="flBox"></div>');

@@ -22,8 +22,8 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, sheets, zones
-from . import trees as crowns
+from . import __version__, basecell, bend, bigmap, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, sheets, zones
+from . import trees as crowns, village
 
 C = 256
 MADE = 4  # one more when own_plan draws the same key in another way
@@ -48,12 +48,12 @@ SOFT = {"unpaved": "dirt", "dirt": "dirt", "earth": "dirt", "ground": "dirt", "m
         "fine_gravel": "gravel", "compacted": "gravel", "pebblestone": "gravel", "wood": "gravel"}
 WATER_WIDTH = {"river": 14, "canal": 9, "stream": 3, "ditch": 1.5, "drain": 1.5}
 SOWN = ("dirt_grass", "dirt_grass", "grass_light", "grass", "dirt", "grass_light", "grass_dark")  # ploughed, stubble, green
-FIELD, BOG = "field", "bog"
+FIELD, BOG, YARD_FARM = "field", "bog", "farmyard"
 LAND = {("natural", "wood"): ground.FOREST, ("landuse", "forest"): ground.FOREST, ("natural", "scrub"): "grass_dark", ("natural", "heath"): "grass_light", ("natural", "wetland"): BOG,
         ("natural", "grassland"): "grass", ("landuse", "meadow"): "grass", ("landuse", "grass"): "grass", ("landuse", "village_green"): "grass",
         ("landuse", "recreation_ground"): "grass", ("leisure", "park"): "grass", ("leisure", "garden"): "grass", ("leisure", "pitch"): "grass",
         ("leisure", "golf_course"): "grass", ("landuse", "cemetery"): "grass", ("amenity", "grave_yard"): "grass", ("landuse", "farmland"): FIELD, ("landuse", "orchard"): "grass",
-        ("landuse", "vineyard"): "dirt_grass", ("landuse", "farmyard"): "dirt_grass", ("natural", "beach"): "sand", ("natural", "sand"): "sand",
+        ("landuse", "vineyard"): "dirt_grass", ("landuse", "farmyard"): YARD_FARM, ("natural", "beach"): "sand", ("natural", "sand"): "sand",
         ("leisure", "playground"): "sand", ("landuse", "quarry"): "gravel", ("landuse", "construction"): "dirt", ("landuse", "brownfield"): "dirt",
         ("landuse", "railway"): "gravel", ("natural", "bare_rock"): "gravel", ("natural", "scree"): "gravel"}
 WET = {("natural", "water"), ("natural", "bay"), ("landuse", "reservoir"), ("landuse", "basin"), ("waterway", "riverbank"), ("waterway", "dock"),
@@ -524,6 +524,8 @@ def _look(t: dict, scale: float, look: str) -> tuple | None:
     w = max(1, min(32, round(m / scale)))
     main, side = newmap.LOOKS[look][3:]
     soft = SOFT.get(t.get("surface", "")) or ("dirt" if kind == "track" else None)
+    if soft == "dirt" and kind not in ("track", "path", "footway", "bridleway", "cycleway", "steps", "pedestrian"):
+        soft = "gravel"  # a street of beaten earth is grey from above, the dirt of the game is a ploughed field
     q = {"kind": "road", "width": w}
     if t.get("bridge", "no") not in ("no", "0", "false"):
         q |= {"bridge": True, "guard": True}
@@ -581,7 +583,7 @@ def _field(im, rings: list, holes: list) -> None:
         im.paste(sheet, (x0, y0), mask)
 
 
-PAVED = {"flats": 26, "boxes": 12, "industry": 34, "shop": 26, "food": 22, "office": 24, "services": 20, "medical": 22, "education": 14}  # metres of a yard with asphalt
+PAVED = {"flats": 26, "boxes": 12, "industry": 34, "shop": 26, "food": 22, "office": 24, "services": 20, "medical": 22, "education": 14, "farm": 30}  # metres of a yard with asphalt
 NEAR = 6  # metres from the walls where a yard half green on the picture has its asphalt; the rest of it is lawn
 APRON = 2  # squares of asphalt along the walls of a block or a public building
 TOWNS = {"residential", "commercial", "retail", "industrial", "construction", "garages", "railway", "farmyard", "cemetery", "allotments", "education", "institutional"}
@@ -603,17 +605,21 @@ def _done(land: list, homes: list) -> tuple[list, list]:
     return stay, done
 
 
+def _blocks(h: dict) -> bool:
+    return h["type"] == "flats" or (h.get("own") or [""])[0].split("+")[0] in ("flats", "apartments") or h["type"] == "home" and h["floors"] > 2
+
+
 def _paving(im, houses: list, seen: dict | None, done: list, scale: float, x0: int, y0: int) -> None:
     """Asphalt between the houses: along the walls of blocks and public buildings, and in their yards where the satellites see no grass
     (without them: only near the walls). Gardens of small houses, parks, lawns of the data, woods and water stay."""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
     n, step = im.width, satellite.step(im.width)
-    kind = lambda h: "flats" if h["type"] == "flats" or (h.get("own") or [""])[0].split("+")[0] in ("flats", "apartments") or h["type"] == "home" and h["floors"] > 2 else h["type"]  # noqa: E731
-    big = [(kind(h), h) for h in houses if kind(h) in PAVED]
+    kind = lambda h: "flats" if _blocks(h) else h["type"]  # noqa: E731
+    big = [(kind(h), h) for h in houses if kind(h) in PAVED and (kind(h) != "farm" or h["bbox"][2] * h["bbox"][3] * scale * scale >= 200)]  # not a greenhouse
     if not big:
         return
     k = math.ceil(n / step)
-    look = {"industry": "asphalt_old", "boxes": "asphalt_old"}
+    look = {"industry": "asphalt_old", "boxes": "asphalt_old", "farm": "gravel"}
     masks: dict = {}
     walls = Image.new("L", (k, k), 0)
     for what, h in big:
@@ -625,6 +631,9 @@ def _paving(im, houses: list, seen: dict | None, done: list, scale: float, x0: i
             ImageDraw.Draw(q).rounded_rectangle([(x - x0 - r) / step, (y - y0 - r) / step, (x - x0 + w + r) / step, (y - y0 + d + r) / step], r / step, fill=255)
     if "asphalt_old" in masks and "asphalt_light" in masks:
         masks["asphalt_old"] = ImageChops.subtract(masks["asphalt_old"], masks["asphalt_light"])
+    for c in masks if "gravel" in masks else ():
+        if c != "gravel":
+            masks["gravel"] = ImageChops.subtract(masks["gravel"], masks[c])
     if seen:
         new = Image.new("L", (k, k), 0)
         pen = ImageDraw.Draw(new)
@@ -634,7 +643,8 @@ def _paving(im, houses: list, seen: dict | None, done: list, scale: float, x0: i
         new = new if done else None
         some = satellite.paved(seen, new)
         grey = ImageChops.lighter(satellite.paved(seen, new, satellite.GREY), ImageChops.multiply(some, walls))
-        masks = {c: ImageChops.multiply(q, some if c == "asphalt_old" else grey) for c, q in masks.items()}  # a factory has no lawns
+        yard = satellite.paved(seen, new, 999) if "gravel" in masks else None  # the picture is summer's: weeds in the gravel of a farm
+        masks = {c: ImageChops.multiply(q, some if c == "asphalt_old" else yard if c == "gravel" else grey) for c, q in masks.items()}  # a factory has no lawns
     bare = [255 if v in (0, ground.KINDS["dirt_grass"][0]) else 0 for v in range(256)]
     for top in range(0, k, 256):  # a strip after another: a city needs little memory
         a, b = max(0, top - 2), min(k, top + 258)
@@ -717,6 +727,7 @@ def _seen(im, sky: dict, towns: list, homes: list, notes: list, have: list = ())
         if y0 >= n:
             break
         strip = im.crop((0, y0, n, y1))
+        waste = only(strip, {WASTE})
         where = {0: only(strip, {0}), MARK: only(strip, {MARK, WASTE}), WETLAND: only(strip, {WETLAND})}
         for c, mask, code in plan:
             part = mask.crop((0, a, k, b))
@@ -725,6 +736,8 @@ def _seen(im, sky: dict, towns: list, homes: list, notes: list, have: list = ())
             part = part.resize((k * step, (b - a) * step), Image.BILINEAR).crop((0, y0 - a * step, n, y1 - a * step))
             strip.paste(code, (0, 0), ImageChops.multiply(part.point([255 if v > 127 else 0 for v in range(256)]), where[c]))
         strip.paste(ground.KINDS["dirt_grass"][0], (0, 0), only(strip, {MARK, WASTE}))
+        if waste.getbbox():  # bare ground of a building site is rubble, not a ploughed field
+            strip.paste(ground.KINDS["gravel"][0], (0, 0), ImageChops.multiply(waste, only(strip, {ground.KINDS["dirt"][0]})))
         strip.paste(ground.KINDS["grass_dark"][0], (0, 0), only(strip, {WETLAND}))
         im.paste(strip, (0, y0))
     if high:
@@ -777,6 +790,9 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         im.paste(code, (0, 0), mask)
 
     named: list = []  # streets with their names
+    soft = village.surfaces(items, f.put, r["scale"], SOFT, BUILDING["flats"])
+    if n_ := sum(v is not None for v in soft.values()):
+        notes.append(f"Вулиць без асфальту, про які в OpenStreetMap не написано (за сусідніми вулицями й розміром місця): {n_}")
     land, wet, lots, homes, use_at, lines_, rails, fences, trees, belts, gates = [], [], [], [], [], [], [], [], [], [], []
     for q in items:
         t = q["tags"]
@@ -823,7 +839,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
             wet.append((pts, w))
         elif t.get("railway") in ("rail", "light_rail", "narrow_gauge") and t.get("tunnel", "no") == "no" and t.get("service") not in ("yard", "siding"):
             rails.append(pts)
-        elif look := _look(t, r["scale"], m["look"]):
+        elif look := _look({**t, "surface": {"dirt_grass": "grass"}.get(what, what)} if (what := soft.get(q["id"])) else t, r["scale"], m["look"]):
             if t.get("name"):
                 named.append((_street(t["name"]), pts))
             if look[0] or r["paths"]:
@@ -857,6 +873,10 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
             continue
         if what == FIELD:
             _field(im, rings, holes)
+            continue
+        if what == YARD_FARM:  # its ground is what the satellite sees
+            if not seen:
+                fill(rings, holes, ground.KINDS["dirt_grass"][0])
             continue
         fill(rings, holes, ground.KINDS[what][0])
     if seen:
@@ -921,11 +941,17 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     if r["houses"] and homes and r.get("extra"):
         _extra(r["extra"], homes, named, f, r["scale"], notes)
     if r["houses"] and homes:
+        homes = village.boxes(homes, [q[0] for q in belts if q[2].get("landuse") == "garages"], r["scale"], lambda t: _use(t) or t.get("addr:housenumber"))
         if seen and "works" in seen:
             homes = _works(homes, seen["works"], satellite.step(n), r["scale"], notes)
         _houses(out, homes, use_at, belts, taken, m, r["scale"], x0, y0)
         _paving(im, out["houses"], seen, done, r["scale"], x0, y0)
+        luck = random.Random(m["seed"] * 19 + 11)
+        out["count"]["pumps"] = parking.pumps(out, out.pop("stations", []), pen, taken, x0, y0, luck)
+        out["count"]["cars"] = parking.places(out, _blocks, pen, taken, r["scale"], _most(400, n), x0, y0, luck)
         out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, random.Random(m["seed"] * 31 + 7))
+        if seen:
+            out["count"]["gardens"] = _gardens(im, out["houses"], belts, seen, taken, r["scale"], x0, y0, random.Random(m["seed"] * 13 + 5))
     dead = [(rings, holes) for rings, holes, t in belts if t.get("landuse") == "cemetery" or t.get("amenity") == "grave_yard"]
     if r["fences"]:
         fences += [([*ring, ring[0]], "iron_low") for rings, _ in dead for ring in rings if not _fenced(ring, fences)]
@@ -1350,6 +1376,9 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                     if isinstance(whose, list) else whose
         for v in {v for h in out["houses"][first:] for v in (h.get("need") or (need[0] if need else "")).split("+") if v}:
             out["needs"][v] = out["needs"].get(v, 0) + 1
+            if v == "fuel":  # the first house of the station gets the pumps
+                x, y, w, h_ = next((h for h in out["houses"][first:] if "fuel" in (h.get("need") or "")), out["houses"][first])["bbox"]
+                out.setdefault("stations", []).append((x - x0, y - y0, w, h_))
 
     for i, (_, kind, fl, rich, box, serve, shape, t) in enumerate(want[:top]):
         tag = t["building"]
@@ -1982,14 +2011,40 @@ YARDS = {"poultry": ((8, 8), "chain_low"), "chickensmall": ((8, 8), "wood_low"),
          "sheepsmall": ((14, 10), "wood_low"), "cow": ((30, 24), "wire"), "pig": ((24, 20), "wood_high"), "sheep": ((30, 24), "wood_low"), "chicken": ((16, 16), "chain_low")}
 
 
+def _gardens(im, houses: list, belts: list, sky: dict, taken: list, scale: float, x0: int, y0: int, rnd: random.Random) -> int:
+    """Ploughland the satellite sees between small houses: kitchen gardens."""
+    from PIL import Image, ImageDraw
+    step, k = satellite.step(im.width), sky["cover"].width
+    lived = Image.new("L", (k, k), 0)
+    pen = ImageDraw.Draw(lived)
+    for rings, _, t in belts:
+        if t.get("landuse") in ("residential", "allotments"):
+            for ring in rings:
+                pen.polygon([(x / step, y / step) for x, y in ring], fill=255)
+    box = lambda h: (h["bbox"][0] - x0, h["bbox"][1] - y0, *h["bbox"][2:])  # noqa: E731
+    small = [h["floors"] < 3 and h["type"] in ("home", "shed", "outbuilding") for h in houses]
+    field = sky["cover"].point([255 if v == satellite.CROP else 0 for v in range(256)])
+    return village.gardens(im, field, [box(h) for h, s in zip(houses, small) if s], [box(h) for h, s in zip(houses, small) if not s], lived, taken,
+                           step, scale, rnd, {c: q[0] for c, q in ground.KINDS.items()})
+
+
+def _paint(kind: str) -> str:
+    """The colour of a building on the picture of the town: homes, sheds and garages, all others."""
+    return "#b9795a" if kind in ("home", "flats") else "#9c958c" if kind in ("shed", "outbuilding", "boxes") else "#a08bb8"
+
+
 def _yards(out: dict, belts: list, taken: list, n: int, x0: int, y0: int, rnd: random.Random) -> int:
     """Yards for livestock, fenced, with a gate: by the houses of villages and on the land of farms. Whether there are animals in one
     the game decides when it is first seen (sandbox: animals on ranches)."""
     homes = [h for h in out["houses"] if h["type"] == "home" and h["floors"] < 3]
-    tall = sum(h["floors"] > 2 for h in out["houses"])
-    share = .03 if tall > max(12, .03 * len(homes)) else .3  # a city or a village
+    share = .3 if len(homes) < village.TOWN / 2 else .05  # a village or the outskirts of a town
+    town: set = set()  # squares of 64 with blocks, shops and offices in them or beside them
+    for h in out["houses"]:
+        if h["floors"] > 2 or h["type"] not in ("home", "shed", "outbuilding", "farm", "boxes", "industry"):
+            u, v = (h["bbox"][0] - x0) // 64, (h["bbox"][1] - y0) // 64
+            town.update((u + a, v + b) for a in (-1, 0, 1) for b in (-1, 0, 1))
     want = [((h["bbox"][0] - x0 + h["bbox"][2] / 2, h["bbox"][1] - y0 + h["bbox"][3] / 2), max(h["bbox"][2:]) / 2 + 16, rnd.choice(("poultry", "chickensmall", "chickensmall", "rabbitsmall", "pigonlyone", "turkeysmall", "sheepsmall")))
-            for h in homes if rnd.random() < share]
+            for h in homes if rnd.random() < (.02 if ((h["bbox"][0] - x0) // 64, (h["bbox"][1] - y0) // 64) in town else share)]
     for rings, _, t in belts:
         if t.get("landuse") == "farmyard" or t.get("landuse") == "animal_keeping":
             for g in rings:
@@ -2215,9 +2270,9 @@ def _picture(m: dict, q: dict):
         x, y, w, k = h["bbox"]
         if len(h.get("own", ())) > 5:  # not a plain rectangle
             _, a, b, _, turn, shape = h["own"]
-            pen.point([(x - x0 + i, y - y0 + j) for i, j in outline.turn(outline.cells(shape), a, b, turn)], fill="#b9795a" if h["type"] in ("home", "shed") else "#a08bb8")
+            pen.point([(x - x0 + i, y - y0 + j) for i, j in outline.turn(outline.cells(shape), a, b, turn)], fill=_paint(h["type"]))
             continue
-        pen.rectangle([x - x0, y - y0, x - x0 + w - 1, y - y0 + k - 1], fill="#b9795a" if h["type"] in ("home", "shed", "boxes") else "#a08bb8", outline="#4a2f26")
+        pen.rectangle([x - x0, y - y0, x - x0 + w - 1, y - y0 + k - 1], fill=_paint(h["type"]), outline="#4a2f26")
     return im
 
 

@@ -92,6 +92,41 @@ def fields(o):
     return {k: v for k, v in o.items() if k not in ("kind", "x", "y", "z")}
 
 
+class Kept(unittest.TestCase):
+    """What a person has written into the mod by hand stays, and a model that is gone is told about."""
+
+    def test_names_written_by_hand(self):
+        import json
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "42" / "media" / "lua" / "shared" / "Translate" / "EN" / "ItemName.json"
+            f.parent.mkdir(parents=True)
+            own = O._module("M") + ".Vase"
+            f.write_text(json.dumps({"Base.Mine": "Mine", own: "old"}), encoding="utf-8")
+            with mock.patch.object(O, "scripts", return_value=("", {"EN": {own: "Vase"}, "UA": {own: "Ваза"}})):
+                O.write(Path(d), "M", {})
+                self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"Base.Mine": "Mine", own: "Vase"})
+            O.write(Path(d), "M", {})
+            self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"Base.Mine": "Mine"})
+            self.assertFalse((f.parent.parent / "UA" / "ItemName.json").exists())
+            f.write_text("{", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                O.write(Path(d), "M", {})
+            self.assertEqual(f.read_text(encoding="utf-8"), "{")
+
+    def test_model_that_is_gone(self):
+        from unittest import mock
+        from pzwe import doctor
+        r = doctor._Report()
+        look = {"model": "NoSuch.Thing", "mod": "GoneMod", "rot": 0, "scale": 1, "dx": 0, "dy": 0, "dz": 0}
+        with mock.patch.object(O, "check", return_value={"problems": [], "warnings": []}):
+            doctor._check_things(r, {"placements": [], "objects": [{"kind": "obstacle", "x": 1, "y": 2, "z": 0, "look": look}]})
+        text = str(r.out())
+        self.assertIn("NoSuch.Thing", text)
+        self.assertIn("GoneMod", text)
+
+
 class Names(unittest.TestCase):
     def test_loot_names(self):
         self.assertEqual(O.loot_names('''

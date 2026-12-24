@@ -1,0 +1,74 @@
+"""Petrol pumps and places for cars of a town made after a real one."""
+import random
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from PIL import Image, ImageDraw  # noqa: E402
+
+from pzwe import ground, parking, tileprops  # noqa: E402
+
+N = 160
+
+
+class Cars(unittest.TestCase):
+    def setUp(self):
+        self.im = Image.new("P", (N, N), ground.KINDS["grass"][0])
+        self.pen = ImageDraw.Draw(self.im)
+        self.taken = [bytearray(N) for _ in range(N)]
+        for y in range(100, 107):  # a street along x
+            self.taken[y][:] = b"\1" * N
+        self.out = {"lines": [], "decor": [], "houses": []}
+
+    def house(self, x, y, w, h, **more):
+        for j in range(y - 1, y + h + 1):
+            self.taken[j][x - 1:x + w + 1] = b"\2" * (w + 2)
+        self.out["houses"].append({"bbox": [x + 1000, y + 2000, w, h], "type": "home", "floors": 1, "wealth": "", **more})
+        return x, y, w, h
+
+    def test_a_station_has_pumps(self):
+        box = self.house(60, 70, 14, 10)
+        self.assertEqual(parking.pumps(self.out, [box], self.pen, self.taken, 1000, 2000, random.Random(1)), 1)
+        self.assertEqual(len(self.out["decor"]), 2)
+        for v in self.out["decor"]:
+            x, y = v["x"] - 1000, v["y"] - 2000
+            self.assertIn("fuelAmount", tileprops.game()[v["tile"]])
+            self.assertEqual(self.taken[y][x], 2)
+            self.assertEqual(self.im.getpixel((x, y)), ground.KINDS["asphalt_light"][0])
+            self.assertFalse(60 <= x < 74 and 70 <= y < 80)
+
+    def test_no_room_beside_it(self):
+        """Neighbours on both sides: the pumps stand a little further, still with a way to the street."""
+        box = self.house(60, 88, 14, 10)
+        self.house(40, 88, 17, 10)
+        self.house(77, 88, 10, 10)
+        self.assertEqual(parking.pumps(self.out, [box], self.pen, self.taken, 1000, 2000, random.Random(1)), 1)
+
+    def test_no_street(self):
+        self.taken[:] = [bytearray(N) for _ in range(N)]
+        self.assertEqual(parking.pumps(self.out, [(60, 70, 14, 10)], self.pen, self.taken, 0, 0, random.Random(1)), 0)
+        self.assertFalse(self.out["decor"])
+
+    def test_yard_of_a_block(self):
+        self.house(30, 70, 40, 12, type="flats", floors=5, wealth="rich")
+        self.house(130, 74, 20, 20, type="services", need="police")
+        n = sum(parking.places(self.out, lambda h: h["type"] == "flats", self.pen, self.taken, 1, 9, 1000, 2000, random.Random(k)) for k in range(4))
+        cars = [q["cars"] for q in self.out["lines"]]
+        self.assertGreaterEqual(n, 8)
+        self.assertIn("good", cars)
+        self.assertIn("police", cars)
+        for q in self.out["lines"]:
+            (a, b), (c, d) = q["points"]
+            self.assertTrue(all(self.taken[y - 2000][x - 1000] == 2 for x in range(a, c + 1) for y in range(b, d + 1)))
+            for h in self.out["houses"]:
+                x, y, w, k = h["bbox"]
+                self.assertTrue(c < x or a >= x + w or d < y or b >= y + k)
+
+    def test_every_side(self):
+        """Stalls 3 x 5 or 5 x 3, whatever wall they are at."""
+        for x, y in ((60, 80), (110, 88)):
+            self.house(x, y, 8, 8)
+            for k in range(40):
+                parking.places(self.out, lambda h: False, self.pen, self.taken, 1, 99, 1000, 2000, random.Random(k))
+        self.assertGreaterEqual({q["dir"] for q in self.out["lines"]}, {"N", "W"})

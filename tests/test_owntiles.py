@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image  # noqa: E402
 
-from pzwe import i18n_en, objects as O, owntiles as W, placement, render, tileprops as T, tilesheets  # noqa: E402
+from pzwe import decor, editor_api, i18n_en, plans, planstore, objects as O, owntiles as W, placement, render, tileprops as T, tilesheets  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
 GAME = (GAME_DIR / "media" / "tile_definitions").is_dir()
@@ -186,6 +186,81 @@ class Project(unittest.TestCase):
             W.mod_tiles.cache_clear()
             W.use(self.p)
             self.assertTrue(T.exists("oth_01_0"))
+
+
+    def test_furniture_of_another_mod(self):
+        """In the lists of decor and floors, on the ground and in a drawn building: the project needs that mod as long as its things are there."""
+        root = self.mods / "workshop" / "Other"
+        media = root / "42" / "media"
+        (media / "texturepacks").mkdir(parents=True)
+        (root / "42" / "mod.info").write_text("id=OtherTiles\nname=Other\npack=oth\ntiledef=oth 555\n", encoding="utf-8")
+        shelf = {**T.props("carpentry_01_16"), "CustomName": "Shelf"}
+        (media / "oth.tiles").write_bytes(W.tiles_bytes("oth_01", [shelf, {"solidfloor": ""}, shelf]))  # the last one has no picture
+        (media / "texturepacks/oth.pack").write_bytes(W.pack_bytes("oth_01", [(f"oth_01_{i}", W.open_picture(frame())) for i in (0, 1)]))
+        for c in (W.tile_mods, W.mod_tiles, W._mod_sprites):
+            c.cache_clear()
+            self.addCleanup(c.cache_clear)
+        with mock.patch.object(O, "_mod_roots", lambda: [root]), mock.patch.object(planstore, "check_writable", lambda f: Path(f)):
+            self.assertEqual([q["tiles"] for q in editor_api.decor_catalog(source="OtherTiles", cat="trees")["items"]], [["oth_01_0"]])  # a floor is not an object
+            self.assertEqual([q["tile"] for q in editor_api.floors_catalog(source="OtherTiles")["items"]], ["oth_01_1"])
+            self.assertFalse([q for q in editor_api.decor_catalog("shelf")["items"] if q["tiles"][0].startswith("oth_")])  # the game's list stays
+            p = self.p
+            decor.add(p, [{"tile": "oth_01_0", "x": 10600, "y": 10441}])
+            placement.save_draft(p, self.mods)
+            self.assertEqual((p["tile_mods"], O.requires(p)), ({"oth_01": "OtherTiles"}, ["OtherTiles"]))
+            T.EXTRA.clear()  # the program is started again
+            W.mod_tiles.cache_clear()
+            W.use(p)
+            self.assertTrue(T.exists("oth_01_0"))
+            p["decor"] = []
+            self.assertEqual(O.requires(p), [])
+            plan = plans.new("Хата", 8, 8)
+            plan["things"] = [{"tile": "oth_01_0", "x": 2, "y": 2, "z": 0}]
+            p["plans"] = [{"id": "b1", "file": planstore._write(p["mod_id"], plan)}]
+            self.assertEqual(O.requires(p), ["OtherTiles"])
+            placement.save_draft(p, self.mods)
+            T.EXTRA.clear()  # a helper that writes the map has not seen this mod yet
+            W.mod_tiles.cache_clear()
+            planstore.load(p["mod_id"], p["plans"][0]["file"])
+            self.assertTrue(T.exists("oth_01_0"))
+
+    def test_tiles_in_the_workshop(self):
+        from pzwe import modimport, workshop
+        own = self.mods / "dl"
+        root = own / "777" / "mods" / "Other"
+        media = root / "42" / "media"
+        (media / "texturepacks").mkdir(parents=True)
+        (root / "42" / "mod.info").write_text("id=OtherTiles\nname=Other\npack=oth\ntiledef=oth 555\n", encoding="utf-8")
+        (media / "oth.tiles").write_bytes(W.tiles_bytes("oth_01", [T.props("carpentry_01_16")]))
+        (media / "texturepacks/oth.pack").write_bytes(W.pack_bytes("oth_01", [("oth_01_0", W.open_picture(frame()))]))
+        found = {"1": ("Big Tile Pack", 5), "2": ("Bandits", 9), "3": ("Cosy furniture", 7), "777": ("Other tiles", 1)}
+        info = {i: {"id": i, "title": a, "subs": n, "size": 1, "updated": 1} for i, (a, n) in found.items()}
+        O.forget_mods()
+        self.addCleanup(O.forget_mods)
+        with mock.patch.object(modimport, "DOWNLOADED", own), mock.patch.object(modimport, "IMPORTS", self.mods), \
+                mock.patch.object(workshop, "TILES_FILE", self.mods / "t.json"), mock.patch.object(workshop, "details", lambda ids: info), \
+                mock.patch.object(workshop, "_page", lambda p, find="": (list(found) if find and p == 1 else [], 4)) as page:
+            self.assertEqual([x["id"] for x in workshop.tiles()["items"]], ["3", "1", "777"])
+            workshop._page = None  # the list of today is kept
+            self.assertEqual(workshop.tiles()["total"], 3)
+            workshop._page = page
+            self.assertEqual((workshop._things("777"), workshop._things("1")), (1, 0))
+            self.assertEqual((O.only_here("OtherTiles"), O.only_here("Unknown")), ("777", ""))
+
+    def test_pack_of_older_builds(self):
+        new = W.pack_bytes("old_01", [("old_01_0", W.open_picture(frame()))])
+        f = self.mods / "a.pack"
+        f.write_bytes(new)
+        page = tilesheets.index_pack(f)[0]
+        raw = new[8:page.png_offset - 4] + new[page.png_offset:page.png_offset + page.png_length] + b"\xef\xbe\xad\xde"
+        g = self.mods / "b.pack"
+        g.write_bytes(raw)
+        q = tilesheets.index_pack(g)[0]
+        self.assertEqual((q.sprites, q.png_length), (page.sprites, page.png_length))
+        for bad in (raw[:-4], b"JUNKJUNK"):
+            g.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                tilesheets.index_pack(g)
 
 
 class English(unittest.TestCase):

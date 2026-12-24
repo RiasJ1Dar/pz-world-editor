@@ -463,10 +463,11 @@ def mod_buildings(slug: str) -> dict:
     return modimport.catalog(slug)
 
 
-def workshop_list(limit: int | None = 50, refresh: bool = False) -> dict:
-    """The most subscribed Workshop maps (limit None: all) with their state here (new / have / update / steam)."""
+def workshop_list(limit: int | None = 50, refresh: bool = False, kind: str = "maps") -> dict:
+    """The most subscribed Workshop maps (limit None: all) with their state here (new / have / update / steam).
+    kind "tiles": mods with furniture and tiles."""
     from . import workshop
-    return workshop.top(limit, refresh)
+    return workshop.tiles(refresh) if kind == "tiles" else workshop.top(limit, refresh)
 
 
 def workshop_download(ids: list) -> dict:
@@ -1222,16 +1223,23 @@ def _own(mod_id: str) -> None:
         owntiles.use(project_open(mod_id))
 
 
-def floors_catalog(search: str = "", offset: int = 0, mod_id: str = "") -> dict:
-    from . import decor
-    _own(mod_id)
-    return decor.floors(search or "", offset or 0)
+def _source(mod: str) -> str:
+    """Another mod on this computer the things of a list come from: its tiles become known."""
+    if mod:
+        mod_tiles(mod)
+    return mod or ""
 
 
-def decor_catalog(search: str = "", cat: str = "", offset: int = 0, mod_id: str = "") -> dict:
+def floors_catalog(search: str = "", offset: int = 0, mod_id: str = "", source: str = "") -> dict:
     from . import decor
     _own(mod_id)
-    return decor.catalog(search or "", cat or "", offset or 0)
+    return decor.floors(search or "", offset or 0, mod=_source(source))
+
+
+def decor_catalog(search: str = "", cat: str = "", offset: int = 0, mod_id: str = "", source: str = "") -> dict:
+    from . import decor
+    _own(mod_id)
+    return decor.catalog(search or "", cat or "", offset or 0, mod=_source(source))
 
 
 @history.undoable
@@ -1632,7 +1640,10 @@ def install_to_game(mod_id: str) -> dict:
     if objects.has_any(proj):
         steps.append("Предмети: " + "; ".join(objects.summary(proj)) + ".")
     for m in objects.requires(proj):
-        steps.append(f"Увімкніть також мод «{m}»: без нього ваш мод не запуститься.")
+        if n := objects.only_here(m):
+            steps.append(f"Підпишіться у Steam Workshop на мод «{m}» (номер {n}): без нього ваш мод не запуститься.")
+        else:
+            steps.append(f"Увімкніть також мод «{m}»: без нього ваш мод не запуститься.")
     if (proj.get("own_tiles") or {}).get("things"):
         steps.append("Свої плитки: " + ", ".join(t["name"] for t in proj["own_tiles"]["things"]) + ".")
     if spawns.has_any(proj):

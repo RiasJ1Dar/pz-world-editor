@@ -310,8 +310,12 @@ class Footprints(unittest.TestCase):
         del road["rings"]
         have += [road, item("pond", {"landuse": "basin"}, rings=[box(20, 240, 60, 60)])]
         hall, shed, there, cars, pool = box(100, 100, 40, 30), box(100, 150, 9, 9), box(25, 65, 20, 20), box(100, 200, 40, 20), box(30, 250, 30, 30)
-        got = footprints.add(have, [hall, shed, there, cars, pool, box(150, 150, 4, 4)])
+        have += [item("park", {"leisure": "park"}, rings=[box(120, 240, 60, 60)]), item("dead", {"landuse": "cemetery"}, rings=[box(200, 240, 60, 60)])]
+        got = footprints.add(have, [hall, shed, there, cars, pool, box(150, 150, 4, 4), box(140, 260, 9, 9), box(220, 260, 9, 9)])
         self.assertEqual([v["rings"][0] for v in got if v["id"].startswith("seen/")], [hall, shed])
+        alone = [box(100, 100, 40, 30), box(140, 260, 9, 9), box(100, 160, 9, 9), box(100, 180, 9, 9), box(100, 200, 9, 9)]  # where few houses are drawn
+        got = footprints.add([v for v in have if v["id"] in ("park", "0")], alone)
+        self.assertEqual(len([v for v in got if v["id"].startswith("seen/")]), 4)
 
 
 class Storeys(unittest.TestCase):

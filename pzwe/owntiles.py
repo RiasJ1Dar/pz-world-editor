@@ -309,6 +309,11 @@ def picture(tile: str) -> Image.Image | None:
     return out
 
 
+def pictured(mod: str) -> dict:
+    """The tiles a mod has pictures of."""
+    return _mod_sprites(mod) if mod in tile_mods() else {}
+
+
 def mod_of(tile: str) -> str | None:
     """The other mod a tile comes from."""
     q = tileprops.EXTRA.get(tile.rpartition("_")[0])
@@ -364,14 +369,41 @@ def use(p: dict) -> None:
                 tiles[n], files[n] = _props(o, t, i), _root(p) / SOURCES / f
         tileprops.register(o["set"], tiles, files=files)
         _USED[o["set"]] = key
-    for m in requires(p):
+    for m in {*_of_objects(p), *p.get("tile_mods", {}).values()}:
         if m in tile_mods():
             mod_tiles(m)
 
 
+def _of_objects(p: dict) -> set[str]:
+    return {q["tile_mod"] for q in p.get("objects", []) if q.get("tile_mod")}
+
+
+def _sheets_in(text: str) -> set[str]:
+    return set(re.findall(r'"([^"\\]+)_\d+"', text))
+
+
+def note(p: dict, text: str | None = None) -> None:
+    """Remember in the project which sheets of other mods it has things of (text: a plan, or else the project itself)."""
+    known = {s: q["mod"] for s, q in tileprops.EXTRA.items() if q["mod"]}
+    if known:
+        have = _sheets_in(text or json.dumps({k: v for k, v in p.items() if k != "tile_mods"}, ensure_ascii=False)) & known.keys()
+        if have:
+            p["tile_mods"] = {**p.get("tile_mods", {}), **{s: known[s] for s in sorted(have)}}
+
+
 def requires(p: dict) -> list[str]:
-    """Mods whose tiles the project uses."""
-    return sorted({q["tile_mod"] for q in p.get("objects", []) if q.get("tile_mod")})
+    """Mods whose tiles the project uses: in its objects, on the ground, in its buildings."""
+    out, noted = _of_objects(p), p.get("tile_mods", {})
+    if noted:
+        from . import planstore
+        have = _sheets_in(json.dumps({k: v for k, v in p.items() if k != "tile_mods"}, ensure_ascii=False))
+        for r in p.get("plans", []):
+            try:
+                have |= _sheets_in(json.dumps(planstore.load(p["mod_id"], r["file"]), ensure_ascii=False))
+            except (ValueError, OSError):
+                pass  # the plan is gone, and its things with it
+        out |= {m for s, m in noted.items() if s in have}
+    return sorted(out)
 
 
 def has_any(p: dict) -> bool:

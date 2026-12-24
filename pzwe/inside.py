@@ -11,13 +11,24 @@ from . import basements, decor, houses, pzby, render
 
 PICTURES = houses.CACHE_DIR / "inside"
 WALLS = ("low", "none", "near", "all")
-KINDS = ("basement", "house", "mod")
+KINDS = ("basement", "house", "mod", "map")
 _lock = threading.Lock()
 BLACK = "floors_exterior_street_01_18"  # over the rooms of the floor below a bunker has their ceiling and this black floor
 
 
-@functools.lru_cache(maxsize=6)
 def _source(kind: str, id: str, slug: str = "") -> dict:
+    stamp = 0
+    if kind == "map" and slug:  # the building may change with every edit of the project
+        from . import placement
+        try:
+            stamp = (placement.MODS_DIR / slug / placement.PROJECT_FILE).stat().st_mtime_ns
+        except OSError:
+            pass
+    return _read(kind, id, slug, stamp)
+
+
+@functools.lru_cache(maxsize=6)
+def _read(kind: str, id: str, slug: str, stamp: int) -> dict:
     """{squares {(x, y, z): tiles}, rooms: squares inside rooms, rect of the building, levels from the top down};
     z below 0 is under the ground."""
     if kind == "basement":
@@ -44,6 +55,21 @@ def _source(kind: str, id: str, slug: str = "") -> dict:
         zs = {q["z"] for q in rooms if q["x"] < x + w and q["y"] < y + h and q["x"] + q["w"] > x and q["y"] + q["h"] > y}
         inner = {(q["x"] + i, q["y"] + j, q["z"]) for q in rooms for i in range(q["w"]) for j in range(q["h"])}
         zs = {z for z in zs if z < 0 and d["basement"]} | set(range(d["floors"]))
+        return {"squares": sq, "rooms": inner, "rect": (x, y, w, h), "levels": sorted(zs, reverse=True), "margin": m}
+    if kind == "map":  # what stands on the map: id is "x,y" of a square of it, slug the project or nothing
+        from . import placement
+        try:
+            x, y = (int(v) for v in id.split(","))
+        except ValueError:
+            raise ValueError(f"unknown square {id!r}") from None
+        world = placement.open_project(slug).get("map", "Muldraugh, KY") if slug else "Muldraugh, KY"
+        b = placement.building_at(x, y, world, slug or None)
+        if not b:
+            raise ValueError("Тут немає будинку")
+        (x, y, w, h), m = b["bbox"], 2
+        sq, rooms, _ = render.lot_squares(x - m, y - m, w + 2 * m, h + 2 * m, list(range(-32, min(32, b["floors"] + 2))), map_folder=world, mod_id=slug or None)
+        inner = {(q["x"] + i, q["y"] + j, q["z"]) for q in rooms for i in range(q["w"]) for j in range(q["h"])}
+        zs = {z for z in b["levels"] if z < 0} | set(range(b["floors"]))
         return {"squares": sq, "rooms": inner, "rect": (x, y, w, h), "levels": sorted(zs, reverse=True), "margin": m}
     if kind == "mod":
         from . import modimport

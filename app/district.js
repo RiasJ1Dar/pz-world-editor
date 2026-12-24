@@ -31,6 +31,8 @@ function distForm() {
   box.innerHTML = t('dist.form', S.distCat.uses.map(u => `<option value="${u.id}" ${u.id === k.use ? 'selected' : ''}>${esc(nm(u))}</option>`).join(''),
     k.density, k.setback, k.floors[0], k.floors[1], k.fences ? 'checked' : '', k.drives ? 'checked' : '', k.trees ? 'checked' : '', k.seed, esc(t(D.replace ? 'dist.again' : 'dist.put')));
   const f = $('#dsForm'), el = n => f.elements[n]; let timer = 0;
+  const fit = () => f.querySelectorAll('.nocamp').forEach(q => q.classList.toggle('hidden', el('use').value === 'camp'));
+  fit();
   const read = () => {
     const lo = +el('lo').value || 1, hi = Math.max(lo, +el('hi').value || lo);
     D.kw = {use: el('use').value, density: +el('density').value, setback: +el('setback').value, floors: [lo, hi], fences: el('fences').checked,
@@ -38,7 +40,7 @@ function distForm() {
   };
   f.oninput = () => {
     f.querySelectorAll('[data-of]').forEach(o => { o.textContent = el(o.dataset.of).value; });
-    read(); $('#dsDo').disabled = true; clearTimeout(timer); timer = setTimeout(() => S.dist === D && distPlan(), 350);
+    fit(); read(); $('#dsDo').disabled = true; clearTimeout(timer); timer = setTimeout(() => S.dist === D && distPlan(), 350);
   };
   f.onsubmit = e => { e.preventDefault(); if (!$('#dsDo').disabled) distPut(); };
   $('#dsDice').onclick = () => { el('seed').value = Math.floor(Math.random() * 1e6); f.oninput(); };

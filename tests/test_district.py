@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pzwe import district, history, house_copy, placement, tileprops  # noqa: E402
+from pzwe import camp, plans, district, history, house_copy, placement, tileprops  # noqa: E402
 from pzwe import editor_api as E  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 
@@ -38,6 +38,57 @@ class Rules(unittest.TestCase):
         for q in f.values():
             self.assertIn(q["side"], district.OUT)
             self.assertTrue(0 <= q["door"][0] <= max(q["box"][2:]))
+
+
+class Camp(unittest.TestCase):
+    """The emergency camp: turned to the street, its buildings can be opened, taken away with everything."""
+
+    @classmethod
+    def setUpClass(cls):
+        clean()
+        E.project_new(M, "Unit camp")
+        E.map_new(M, size=256, base="blank", at=AT, alone=True)
+        E.line_add(M, [{"kind": "road", "surface": "asphalt", "width": 6, "points": [[X + 128, Y], [X + 128, Y + 255]]}])
+
+    tearDownClass = classmethod(lambda cls: clean())
+
+    def test_1_every_building_is_whole(self):
+        for part in camp.HOUSES:
+            for turns in range(4):
+                plan, size, (x, y, side) = camp._built(part, turns, 1)
+                self.assertEqual(plans.check(plan)["status"], "ok", part)
+                self.assertEqual(side, "swne"[turns])
+                self.assertIn({"s": y - size[1] + 1, "n": y, "w": x, "e": x - size[0] + 1}[side], (0, ), part)
+
+    def test_2_gateway_to_the_street(self):
+        for rect, side in (([X + 131, Y + 60, 100, 100], "w"), ([X + 20, Y + 60, 109, 100], "e")):
+            d = E.district_plan(M, rect, use="camp")
+            self.assertEqual((len(d["houses"]), d["warnings"]), (4, []))
+            x, y, w, h = d["lots"][0]
+            self.assertEqual((w, h), (60, 72))
+            road = [q for q in d["lines"] if q["kind"] == "road" and q["width"] == 4]
+            ends = [a for q in road for a, _ in q["points"]]
+            self.assertTrue(min(ends) <= X + 133 if side == "w" else max(ends) >= X + 123, (side, ends))
+            fence = next(q for q in d["lines"] if q["kind"] == "fence")["points"]
+            self.assertEqual(abs(fence[0][1] - fence[-1][1]), 4)  # a car gets in
+            for a in d["houses"]:
+                for b in d["houses"]:
+                    A, B = a["bbox"], b["bbox"]
+                    self.assertTrue(a is b or A[0] + A[2] < B[0] or B[0] + B[2] < A[0] or A[1] + A[3] < B[1] or B[1] + B[3] < A[1])
+        self.assertFalse(E.district_plan(M, [X, Y, 60, 60], use="camp")["houses"])  # no room: only a warning
+
+    def test_3_put_and_taken_away(self):
+        r = E.district_put(M, [X + 131, Y + 60, 100, 100], use="camp")
+        self.assertEqual(r["result"]["changed"]["houses"], 4)
+        p = r["project"]
+        self.assertEqual({q["name"] for q in p["plans"]}, {n[0][0] for n in camp.HOUSES.values()})
+        self.assertGreater(sum(q["tile"] in camp.TENT.values() for q in p["decor"]), 8)
+        r = E.district_put(M, [X + 131, Y + 60, 100, 100], use="camp", seed=5, replace="district-1", fences=False)
+        self.assertEqual((len(r["project"]["plans"]), len(r["project"]["moved"])), (4, 4))
+        self.assertFalse([q for q in r["project"]["lines"] if q["kind"] == "fence"])
+        p = E.district_remove(M, "district-1")["project"]
+        self.assertFalse(p.get("plans") or p.get("moved") or p.get("decor") or p.get("districts"))
+        self.assertEqual(len(p["lines"]), 1)
 
 
 class Town(unittest.TestCase):

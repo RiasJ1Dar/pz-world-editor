@@ -161,7 +161,26 @@ def _mod_id(root: Path) -> str | None:
 def _mod_roots() -> list[Path]:
     from . import config
     return [*(GAME_DIR.parent.parent / "workshop" / "content" / "108600").glob("*/mods/*"),
-            *(config.PLAYER_PROFILE / "mods").glob("*")]
+            *(config.PLAYER_PROFILE / "mods").glob("*"), *_downloaded().glob("*/mods/*")]
+
+
+def _downloaded() -> Path:
+    from . import modimport
+    return modimport.DOWNLOADED
+
+
+def only_here(mod: str) -> str:
+    """The Workshop number of a mod the program downloaded and the game does not see yet, or ""."""
+    root, own = mods_here().get(mod), _downloaded()
+    return root.relative_to(own).parts[0] if root and root.is_relative_to(own) else ""
+
+
+def forget_mods() -> None:
+    """New mods have come to this computer."""
+    from . import owntiles
+    loot.cache_clear()
+    for f in (owntiles.tile_mods, owntiles.mod_tiles, owntiles._mod_sprites):
+        f.cache_clear()
 
 
 def mods_here() -> dict[str, Path]:
@@ -536,7 +555,8 @@ def has_any(p: dict) -> bool:
 def requires(p: dict) -> list[str]:
     """Mods whose loot lists, tiles or models are used: the mod cannot work without them (mod.info require=)."""
     os = p.get("objects", [])
-    return sorted({o[k] for o in os for k in ("loot_mod", "tile_mod") if o.get(k)}
+    from . import owntiles
+    return sorted({o[k] for o in os for k in ("loot_mod", "tile_mod") if o.get(k)} | set(owntiles.requires(p))
                   | {o["look"]["mod"] for o in os if o.get("look", {}).get("mod")})
 
 
@@ -929,7 +949,19 @@ def write(root: Path, mod_id: str, p: dict) -> list[str]:
     media = Path(root) / "42" / "media" / "lua"
     names = sorted({o["loot"] for o in p.get("objects", []) if o.get("loot")})
     models, words = scripts(p, mod_id)
-    names_of = lambda code: json.dumps(words[code], ensure_ascii=False, indent=4) + "\n" if words else None  # noqa: E731
+
+    def names_of(code: str) -> str | None:
+        """The names of our things among those a person has written into the same file by hand."""
+        f, was = media / "shared" / "Translate" / code / "ItemName.json", {}
+        if f.is_file():
+            try:
+                was = json.loads(f.read_text(encoding="utf-8-sig"))
+            except ValueError:
+                raise ValueError(f"У файлі {f} не JSON: виправте його або заберіть з мода") from None
+        rest = {k: v for k, v in was.items() if not k.startswith(_module(mod_id) + ".")}
+        all_ = {**rest, **(words[code] if words else {})}
+        return json.dumps(all_, ensure_ascii=False, indent=4) + "\n" if all_ else None
+
     todo = ((media / "shared" / mod_id / LUA_NAME, lua(p, mod_id) if has_any(p) else None),
             (media.parent / "scripts" / f"{mod_id}_WorldEdModels.txt", models or None),
             *((media / "shared" / "Translate" / code / "ItemName.json", names_of(code)) for code in ("EN", "UA")),

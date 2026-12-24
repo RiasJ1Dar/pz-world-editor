@@ -38,6 +38,7 @@ LABELS = {  # editor_api function -> what the step did, for the window's tooltip
     "decor_remove": "Видалення предметів",
     "density_paint": "Пензель густини зомбі", "density_remove": "Видалення густини зомбі",
     "district_put": "Район", "district_remove": "Видалення району", "map_new": "Нова карта", "place_new": "Карта справжнього місця", "place_continue": "Продовження карти міста", "map_change": "Зміна нової карти",
+    "map_link": "Траса до світу гри", "place_again": "Перебудова справжнього місця",
     "room_rename": "Назви кімнат", "room_rename_remove": "Повернення назв кімнат",
 }
 

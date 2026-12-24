@@ -407,6 +407,8 @@ def save_draft(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     p.setdefault("map", "Muldraugh, KY")
     p.setdefault("placements", [])
     f = root / PROJECT_FILE
+    from . import owntiles
+    owntiles.note(p)
     write_project_file(f, json.dumps(p, ensure_ascii=False, indent=1))
     return {"project_file": str(f), "mtime": f.stat().st_mtime, "placements": len(p["placements"])}
 
@@ -440,6 +442,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
         raise ValueError("Окремій карті потрібна хоча б одна точка появи: додайте її на вкладці «Проєкт»")
     from . import cellrules, decor, extras, ground, house_copy, newmap, objects, owntiles, roads, spawns, zones
     owntiles.use(p)
+    owntiles.note(p)
     lifts = []
     if p.get("plans") or (root / "42" / "media" / "binmap").is_dir():
         from . import planstore

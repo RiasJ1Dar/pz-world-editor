@@ -43,6 +43,10 @@ def _page(url: str, name: str, limit: int = 12_000_000) -> bytes:
         if e.code != 404:
             raise
         raw = b""  # there is no such page, and there will be none tomorrow
+    except OSError:
+        if f.is_file():  # no answer: last month's list is better than none
+            return f.read_bytes()
+        raise
     time.sleep(.2)
     osm._keep(f"regions/{name}", raw)
     return raw
@@ -125,7 +129,12 @@ def find(box: list[float], agree: bool = False) -> list[dict]:
         for way in ways:
             for q in way:
                 got = file(q["key"])
-                q["have"], q["size"] = bool(got), got.stat().st_size if got else _size(q["url"])
+                q["have"], q["size"] = bool(got), got.stat().st_size if got else 0
+            if all(q["have"] for q in way):  # it is all here: nobody has to be asked
+                return way
+        for way in ways:
+            for q in way:
+                q["size"] = q["size"] or _size(q["url"])
             size = sum(q["size"] for q in way)
             if best is None or size < best[0]:
                 best = (size, way)

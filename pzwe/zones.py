@@ -17,6 +17,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from .basements import _lua_str
 from .config import GAME_DIR
 
 LUA_NAME = "WorldEdZones.lua"
@@ -538,8 +539,7 @@ def test_result(p: dict, vals: dict) -> dict:
 
 # ------------------------------------------------------------------ the mod file
 
-def _lstr(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+_lstr = _lua_str
 
 
 def _pieces(rects) -> list[tuple]:

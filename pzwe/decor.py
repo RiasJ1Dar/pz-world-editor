@@ -68,7 +68,7 @@ _SHEETS: dict[str, tuple] = {}  # sheet of a mod or of the project -> (its tiles
 def _sheet(name: str) -> tuple:
     """The groups of an own sheet, counted again only when its tiles changed."""
     tiles = tileprops.EXTRA[name]["tiles"]
-    sign = str(tiles)
+    sign = str(id(tiles)) if tileprops.EXTRA[name]["mod"] else str(tiles)  # those of a mod do not change, and there may be thousands
     if _SHEETS.get(name, ("",))[0] != sign:
         _SHEETS[name] = (sign, _groups(tiles))
         _SHEETS[name] += ([{"tile": t, "uk": objects.tile_name(t), "en": objects.tile_name(t, "EN")}
@@ -76,8 +76,20 @@ def _sheet(name: str) -> tuple:
     return _SHEETS[name]
 
 
-def _own_rows(i: int) -> list[dict]:
-    return [q for name in list(tileprops.EXTRA) for q in _sheet(name)[i]]
+def _own_rows(i: int, mod: str = "") -> list[dict]:
+    """Of the project's own sheets, or of those of another mod: only what it has a picture of, the named things first."""
+    out = [q for name in list(tileprops.EXTRA) if (tileprops.EXTRA[name]["mod"] or "") == mod for q in _sheet(name)[i]]
+    if mod:
+        from . import owntiles
+        seen = owntiles.pictured(mod)
+        out = sorted((q for q in out if (q["tiles"][0] if i == 3 else q["tile"]) in seen), key=lambda q: q["uk"] == (q["tiles"][0] if i == 3 else q["tile"]))
+    return out
+
+
+def row_of(tile: str) -> dict | None:
+    """The line of the list with a tile that is not the game's."""
+    name = tile.rpartition("_")[0]
+    return next((q for q in _sheet(name)[3] if tile in q["tiles"]), None) if name in tileprops.EXTRA else None
 
 
 def parts_of(tile: str) -> list[list]:
@@ -134,10 +146,10 @@ def _trees() -> list[dict]:
     return sorted(out, key=lambda q: q["uk"])
 
 
-def catalog(search: str = "", cat: str = "", offset: int = 0, limit: int = 60) -> dict:
-    """Pages of the objects that can be put on the map; the project's own tiles first."""
+def catalog(search: str = "", cat: str = "", offset: int = 0, limit: int = 60, mod: str = "") -> dict:
+    """Pages of the objects that can be put on the map; the project's own tiles first, or those of another mod."""
     words = search.lower().split()
-    rows = [q for q in [*_own_rows(3), *_all()] if (not cat or q["cat"] == cat)
+    rows = [q for q in (_own_rows(3, mod) if mod else [*_own_rows(3), *_all()]) if (mod or not cat or q["cat"] == cat)
             and all(w in f"{q['uk']} {q['en']} {q['tiles'][0]}".lower() for w in words)]
     return {"total": len(rows), "offset": offset, "items": [{**q, "parts": [parts_of(t) for t in q["tiles"]]}
                                                              for q in rows[offset:offset + min(limit, 200)]],
@@ -152,10 +164,10 @@ def _floors() -> tuple[dict, ...]:
                  and (not t.startswith("blends_") or ground_of(t)))
 
 
-def floors(search: str = "", offset: int = 0, limit: int = 60) -> dict:
+def floors(search: str = "", offset: int = 0, limit: int = 60, mod: str = "") -> dict:
     """Floors that can be painted on the ground."""
     words = search.lower().split()
-    rows = [q for q in [*_own_rows(2), *_floors()] if all(w in f"{q['uk']} {q['en']} {q['tile']}".lower() for w in words)]
+    rows = [q for q in (_own_rows(2, mod) if mod else [*_own_rows(2), *_floors()]) if all(w in f"{q['uk']} {q['en']} {q['tile']}".lower() for w in words)]
     return {"total": len(rows), "offset": offset, "items": rows[offset:offset + min(limit, 200)]}
 
 

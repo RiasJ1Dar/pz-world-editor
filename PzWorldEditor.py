@@ -7,6 +7,7 @@
   PzWorldEditor.exe --open "mod=..&x=..&y=.."   open a project / a place
   PzWorldEditor.exe --no-window         only the local server, http://127.0.0.1:48790
   PzWorldEditor.exe --mcp               MCP server "worlded" for Claude (stdio)
+  PzWorldEditor.exe do ACTION name=value ...   one action of the window as a command (pzwe/cli.py); "do" alone lists them
   PzWorldEditor.exe --setup             first-run preparation in the console, then exit
 """
 import os
@@ -39,6 +40,12 @@ def main() -> int:
         import server  # noqa: F401  (registers the tools)
         server.mcp.run()
         return 0
+    if args[:1] == ["do"]:
+        from pzwe import cli
+        for st in (sys.stdout, sys.stderr):
+            if st is not None:
+                st.reconfigure(encoding="utf-8", errors="replace")
+        return cli.main(args[1:])
     if sys.stdout is None or sys.stderr is None:  # windowed exe: no console, keep a log instead
         log = _log_file()
         sys.stdout = sys.stdout or log

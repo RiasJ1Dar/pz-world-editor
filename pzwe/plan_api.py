@@ -33,7 +33,7 @@ def _turns() -> dict[str, dict]:
 
 
 def _thing(tile: str) -> dict:
-    q = _turns().get(tile) or next((r for r in decor._own_rows(3) if tile in r["tiles"]), None)
+    q = _turns().get(tile) or decor.row_of(tile)
     parts = decor.parts_of(tile)
     return {"uk": q["uk"] if q else objects.tile_name(tile), "en": q["en"] if q else objects.tile_name(tile, "EN"), "parts": parts,
             "turns": q["tiles"] if q else [tile], "dir": tileprops.props(tile).get("Facing", ""),

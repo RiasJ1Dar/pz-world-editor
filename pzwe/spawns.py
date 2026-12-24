@@ -232,12 +232,34 @@ local function region()
     return { name = NAME, points = points }
 end
 
-Events.OnSpawnRegionsLoaded.Add(function(regions)
-    for _, r in ipairs(regions) do
+%ALONE%Events.OnSpawnRegionsLoaded.Add(function(regions)
+%DROP%    for _, r in ipairs(regions) do
         if r.name == NAME or r.name == MAP then return end
     end
     table.insert(regions, region())
 end)
+"""
+
+
+# a new server always gets the list of the towns of Kentucky, and in a world of its own there is nothing at those places
+ALONE = """local AREA = { %AREA% }  -- the squares of this world: from x, y to x, y
+
+local function here(region)
+    for _, list in pairs(region.points) do
+        for _, q in ipairs(list) do
+            local x, y = (q.worldX or 0) * 300 + q.posX, (q.worldY or 0) * 300 + q.posY
+            if x >= AREA[1] and y >= AREA[2] and x < AREA[3] and y < AREA[4] then return true end
+        end
+    end
+    return false
+end
+
+"""
+DROP = """    if getWorld():getMap() == MAP then
+        for i = #regions, 1, -1 do
+            if not here(regions[i]) then table.remove(regions, i) end
+        end
+    end
 """
 
 
@@ -254,7 +276,12 @@ def points_lua(p: dict) -> str:
 
 def lua(p: dict) -> str:
     from .extras import _lstr
-    return LUA_TEMPLATE.replace("%NAME%", _lstr(region_name(p))).replace("%MAP%", _lstr(str(p.get("mod_id") or ""))).replace("%POINTS%", _rows(p))
+    m = p.get("new_map") or {}
+    area = ""
+    if m.get("alone"):
+        x, y, w, h = (v * 256 for v in m["cells"])
+        area = ALONE.replace("%AREA%", f"{x}, {y}, {x + w}, {y + h}")
+    return LUA_TEMPLATE.replace("%ALONE%", area).replace("%DROP%", DROP if area else "").replace("%NAME%", _lstr(region_name(p))).replace("%MAP%", _lstr(str(p.get("mod_id") or ""))).replace("%POINTS%", _rows(p))
 
 
 def write(root: Path, mod_id: str, p: dict) -> str | None:

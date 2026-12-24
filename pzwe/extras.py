@@ -304,8 +304,7 @@ def furnish(p: dict, index: int, kits: list[str] | None = None, zone_r: int = 20
 
 # ------------------------------------------------------------------ the Lua file
 
-def _lstr(s: str) -> str:
-    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+_lstr = basements._lua_str
 
 
 def lua(p: dict, mod_id: str) -> str:

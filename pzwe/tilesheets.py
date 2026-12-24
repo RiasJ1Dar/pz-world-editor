@@ -82,12 +82,16 @@ def editor_tilesets(editor_root: Path | None = None) -> dict[str, tuple[int, int
             for m in re.finditer(r"file\s*=\s*(\S+)\s*\n\s*size\s*=\s*(\d+)\s*,\s*(\d+)", text)}
 
 
+END = b"\xef\xbe\xad\xde"
+
+
 def index_pack(path: Path) -> list[Page]:
     """Read the page tables without decoding any PNG."""
     data = path.read_bytes()
-    if data[:4] != b"PZPK" or I32.unpack_from(data, 4)[0] != 1:
+    old = data[:4] != b"PZPK"  # mods made for older builds: no header, and a mark after each picture instead of its length
+    if not old and I32.unpack_from(data, 4)[0] != 1 or old and not 0 < I32.unpack_from(data, 0)[0] < 10000:
         raise ValueError(f"{path.name}: not a PZPK v1 pack")
-    pos = 8
+    pos = 0 if old else 8
     pages: list[Page] = []
 
     def num():
@@ -115,9 +119,14 @@ def index_pack(path: Path) -> list[Page]:
             hit = SPRITE.match(key)
             if hit:
                 sprites.append((hit.group(1), int(hit.group(2)), *m))
-        length = num()
+        if old:
+            length = data.find(END, pos) - pos
+            if length < 0:
+                raise ValueError(f"{path.name}: a page without an end")
+        else:
+            length = num()
         pages.append(Page(path, i, pos, length, sprites))
-        pos += length
+        pos += length + 4 * old
     if pos != len(data):
         raise ValueError(f"{path.name}: trailing bytes")
     return pages

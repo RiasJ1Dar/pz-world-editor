@@ -19,6 +19,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import modimport
@@ -46,9 +47,12 @@ def _get(url: str, data: bytes | None = None) -> bytes:
     return urllib.request.urlopen(req, timeout=60).read()
 
 
-def _page(p: int) -> tuple[list[str], int]:
-    """Ids of one browse page in order, and how many map items the Workshop has."""
-    r = _get(BROWSE.format(p=p)).decode("utf-8", "replace")
+def _page(p: int, find: str = "") -> tuple[list[str], int]:
+    """Ids of one browse page in order, and how many map items the Workshop has. find: any items with these words instead of maps."""
+    url = BROWSE.format(p=p)
+    if find:
+        url = url.replace("&requiredtags%5B%5D=Map", "&searchtext=" + urllib.parse.quote(find))
+    r = _get(url).decode("utf-8", "replace")
     ids = re.findall(r'publishedfileid\\?":\\?"(\d+)', r)
     seen, out = set(), []
     for i in ids:
@@ -202,9 +206,37 @@ def top(limit: int | None = 50, refresh: bool = False) -> dict:
     modimport.IMPORTS.mkdir(parents=True, exist_ok=True)
     TOP_FILE.write_text(json.dumps({"time": time.time() if not fresh else cache["time"], "total": total,
                                     "order": order, "items": info}, ensure_ascii=False), encoding="utf-8")
+    return _states(order[:limit or len(order)], info, total)
+
+
+TILES_FILE = modimport.IMPORTS / "workshop_tiles.json"
+TILES = ("tiles", "tile pack", "tilepack", "furniture")  # what the authors of such mods call them
+TILES_NAME = re.compile(r"\btiles?\b|tile ?(pack|set)|tiles\b|furnitur|\bdecor\b", re.I)
+
+
+def tiles(refresh: bool = False) -> dict:
+    """The mods with furniture and tiles: those for this build of the game first, then by subscribers.
+    The Workshop has no tag for them, so they are found by name."""
+    cache = {}
+    try:
+        cache = json.loads(TILES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if refresh or cache.get("time", 0) < time.time() - 86400:
+        jobs = [(p, w) for w in TILES for p in (1, 2, 3)]
+        with ThreadPoolExecutor(4) as pool:
+            ids = list(dict.fromkeys(i for found, _ in pool.map(lambda q: _page(*q), jobs) for i in found))
+        info = {i: d for i, d in details(ids).items() if TILES_NAME.search(d.get("title", "")) and "building menu" not in d["title"].lower()}
+        cache = {"time": time.time(), "order": sorted(info, key=lambda i: ("Build 42" not in info[i].get("builds", []), -info[i]["subs"])), "items": info}
+        modimport.IMPORTS.mkdir(parents=True, exist_ok=True)
+        TILES_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    return _states(cache["order"], cache["items"], len(cache["order"]))
+
+
+def _states(order: list[str], info: dict, total: int) -> dict:
     here, lib = local(), _library_sources()
     items = []
-    for rank, i in enumerate(order[:limit or len(order)], 1):
+    for rank, i in enumerate(order, 1):
         it = dict(info.get(i) or {"id": i, "gone": True})
         it["rank"] = rank
         h = here.get(i)
@@ -280,6 +312,20 @@ def download(ids: list[str], update: bool = False) -> dict:
     return status()
 
 
+def _things(item: str) -> int:
+    """How many things and floors of its own a downloaded item has."""
+    from . import objects, owntiles
+    objects.forget_mods()
+    n = 0
+    for mod, m in owntiles.tile_mods().items():
+        if m["root"].is_relative_to(modimport.DOWNLOADED / item):
+            try:
+                n += len(owntiles.pictured(mod))
+            except (OSError, ValueError):
+                pass
+    return n
+
+
 def _run(todo: list[str]) -> None:
     try:
         DL_ROOT.mkdir(parents=True, exist_ok=True)
@@ -303,6 +349,9 @@ def _run(todo: list[str]) -> None:
                                                 "new": c["counts"]["new"]})
                     except Exception as ex:  # noqa: BLE001 - not a map, or a format we cannot read
                         _job["library"].append({"id": i, "name": _job["titles"].get(i, i), "error": str(ex)[:200]})
+                    if n := _things(i):  # furniture and tiles: they are in the lists of the editor now
+                        _job["library"][-1].pop("error", None)
+                        _job["library"][-1]["things"] = n
                 else:
                     err = re.findall(rf"ERROR!.*{i}.*|Download item {i} failed.*", r.stdout)
                     _job["failed"].append({"id": i, "why": (err[0] if err else "SteamCMD не скачав")[:200]})

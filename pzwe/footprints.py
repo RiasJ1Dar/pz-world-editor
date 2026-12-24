@@ -22,8 +22,9 @@ FILE_MAX = 400_000_000
 LEAST = 25  # square metres: smaller ones between drawn houses are left out
 FAR = 15  # metres the outlines of a picture may be aside
 PAIRS = 15  # so many houses near each other tell how far
-NO_ROOF = {"landuse": {"basin", "reservoir", "brownfield", "railway"}, "natural": {"water"}, "man_made": {"wastewater_plant"},
-           "leisure": {"swimming_pool", "pitch", "track"}, "amenity": {"parking"}}  # what the program of Microsoft takes for a roof
+NO_ROOF = {"landuse": {"basin", "reservoir", "brownfield", "railway", "cemetery"}, "natural": {"water"}, "man_made": {"wastewater_plant"},
+           "leisure": {"swimming_pool", "pitch", "track", "park", "playground"}, "amenity": {"parking", "grave_yard"}}  # what the program of Microsoft
+# takes for a roof; bushes and graves too. Whoever has drawn a park has drawn its houses
 TILE = .0045, .003  # degrees of longitude and latitude: 300 m or so
 STREETS = {"residential", "living_street", "unclassified", "tertiary", "secondary", "service", "track"}
 
@@ -232,10 +233,11 @@ def add(items: list[dict], rings: list[list]) -> list[dict]:
         drawn = have.get(t, 0) * 3 > len(some)
         for r in some:
             x, y = (sum(p[i] for p in r[:-1]) / (len(r) - 1) for i in (0, 1))
+            if any(_in((x, y), g) for g in bare.get(_tile((x, y)), ())):
+                continue
             if drawn:
                 b = _box(r)
                 if _area(r) < LEAST or any(q[0] < b[2] and q[2] > b[0] and q[1] < b[3] and q[3] > b[1] for v in _under(b) for q in boxes.get(v, ())) \
-                        or any(_in((x, y), g) for g in bare.get(_tile((x, y)), ())) \
                         or any(b[0] < p[0] < b[2] and b[1] < p[1] < b[3] and _in(p, r) for v in _under(b) for p in ways.get(v, ())):
                     continue
             b = _box(r)

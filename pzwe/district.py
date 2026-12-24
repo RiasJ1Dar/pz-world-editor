@@ -30,6 +30,7 @@ USES = {
     "mixed": (("Житло й крамниці", "Homes and shops"), [(7, ("home",), HOME, 45, 320), (1, ("home",), FLATS, 60, 700), (2, ("shop", "food"), None, 50, 400)], 3, 5),
     "industry": (("Майстерні й склади", "Workshops and warehouses"), [(1, ("industry",), None, 60, 1200)], 6, 4),
     "farms": (("Село й ферми", "Village and farms"), [(3, ("home",), HOME, 45, 200), (2, ("farm",), ("Хлів", "Ферма"), 30, 500)], 9, 10),
+    "camp": (("Аварійний табір", "Emergency camp"), [], 0, 0),  # one camp of its own buildings: camp.py
 }
 YARD = {"homes", "mixed", "farms"}  # with a fence and trees
 FENCE_STYLES = ("picket", "wood_low", "wood_high", "boards", "chain_low")
@@ -282,6 +283,7 @@ def _rect(side: str, edge: int, u0: int, u1: int, v0: int, v1: int) -> tuple[int
 
 def plan(p: dict, rect: list[int], replace: str | None = None, **kw) -> dict:
     """What would stand in the area; writes nothing: {houses, lines, decor, lots, rules, warnings, streets}."""
+    from . import camp
     m = rules(**kw)
     x0, y0, w, h = (int(v) for v in rect)
     if w < 20 or h < 20 or w > AREA_MAX or h > AREA_MAX:
@@ -291,10 +293,13 @@ def plan(p: dict, rect: list[int], replace: str | None = None, **kw) -> dict:
         raise ValueError("Це будинки справжнього місця: їх можна лише прибрати")
     if replace and not old:
         raise ValueError("Немає такого району в проєкті")
-    street, busy = _area(p, x0, y0, w, h, old["lots"] if old else [])
+    k = camp.NEAR if m["use"] == "camp" else 0
+    street, busy = _area(p, x0 - k, y0 - k, w + 2 * k, h + 2 * k, old["lots"] if old else [])
     rnd = random.Random(f"{m['seed']}/{m['use']}")
-    sides = _sides(street, w, h)
+    sides = _sides(street, w, h) if m["use"] != "camp" else []
     out = {"houses": [], "lines": [], "decor": [], "lots": [], "rules": m, "rect": [x0, y0, w, h], "warnings": [], "streets": len(sides)}
+    if m["use"] == "camp":
+        return camp.plan(m, [x0 - k, y0 - k, w + 2 * k, h + 2 * k], street, busy, out)
     if not sides:
         out["warnings"].append("На ділянці немає доріг: спершу намалюйте дорогу, а будинки стануть уздовж неї")
         return out
@@ -416,6 +421,9 @@ def put(p: dict, rect: list[int], replace: str | None = None, **kw) -> dict:
         raise ValueError(d["warnings"][0])
     if replace:
         remove(p, replace)
+    if d["rules"]["use"] == "camp":
+        from . import camp
+        camp.draw(p, d)
     return settle(p, d, replace)
 
 
@@ -472,18 +480,28 @@ def remove(p: dict, name: str) -> dict:
     if not any(d["id"] == name for d in p.get("districts", [])):
         raise ValueError("Немає такого району в проєкті")
     n = {}
+    own = {m["source"]["plan"] for m in p.get("moved", []) if m.get("group") == name and (m.get("source") or {}).get("plan")} if _camp(p, name) else set()
     for k in ("moved", "lines", "decor"):
         if p.get(k):
             keep = [q for q in p[k] if q.get("group") != name]
             n[k] = len(p[k]) - len(keep)
             p[k] = keep
+    own -= {(m.get("source") or {}).get("plan") for m in p.get("moved", [])}
+    if own:  # the buildings drawn for this camp and standing nowhere else
+        p["plans"] = [q for q in p["plans"] if q["id"] not in own]
     p["districts"] = [d for d in p["districts"] if d["id"] != name]
     return {"id": name, "removed": n}
+
+
+def _camp(p: dict, name: str | None) -> bool:
+    return any(d["id"] == name and d["rules"].get("use") == "camp" for d in p.get("districts", []))
 
 
 def drop(p: dict, index: int) -> None:
     """Take one house of a district away with its path, driveway, fence and trees."""
     m = p["moved"].pop(index)
+    if _camp(p, m.get("group")):  # its ways and tents belong to the camp, not to one building
+        return
     x, y = m["to"]
     d = next((q for q in p.get("districts", []) if q["id"] == m.get("group")), None)
     lot = next((q for q in d["lots"] if q[0] <= x < q[0] + q[2] and q[1] <= y < q[1] + q[3]), None) if d else None

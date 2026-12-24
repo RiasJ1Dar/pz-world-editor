@@ -59,5 +59,25 @@ class Void(unittest.TestCase):
             self.assertFalse(hit(x, y))
 
 
+class OnTheMap(unittest.TestCase):
+    def test_a_house_of_the_map(self):
+        from pzwe import houses
+        d = next(houses.design(q["id"]) for q in houses.catalog(limit=5)["items"])
+        x, y = d["places"][0]
+        for a in range(x, x + d["w"]):  # some square of it lies in a room
+            try:
+                q = inside.info("map", f"{a},{y + d['h'] // 2}")
+                break
+            except ValueError:
+                continue
+        self.assertEqual((q["w"], q["h"]), (d["w"], d["h"]))
+        self.assertIn(0, q["levels"])
+
+    def test_no_house_there(self):
+        for k in ("0,0", "x", "1,2,3", ""):
+            with self.assertRaises(ValueError):
+                inside.info("map", k)
+
+
 if __name__ == "__main__":
     unittest.main()

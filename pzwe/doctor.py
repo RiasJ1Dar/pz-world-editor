@@ -54,7 +54,7 @@ def _things(p: dict) -> list[tuple[str, tuple, dict]]:
 
 
 def _check_things(r: _Report, p: dict) -> None:
-    from . import objects, placement, spawns, zones
+    from . import models, objects, placement, spawns, zones
     n = 0
 
     def take(name: str, at, res: dict) -> None:
@@ -73,6 +73,14 @@ def _check_things(r: _Report, p: dict) -> None:
         take(f"Точка появи {i + 1}", (q["x"], q["y"], q["z"]), spawns.check(q, p, i))
     for i, q in enumerate(p.get("objects", [])):
         take(f"{objects.KINDS[q['kind']]} {i + 1}", (q["x"], q["y"], q["z"]), objects.check(q, p, i))
+        look = q.get("look")
+        if look:
+            try:
+                models.get(look["model"], look.get("mod"))
+            except ValueError:
+                name = f"{objects.KINDS[q['kind']]} {i + 1}"
+                r.find("things", "error", f"{name}: моделі {look['model']} більше немає, бо не знайдено мод «{look['mod']}»."
+                       if look.get("mod") else f"{name}: моделі {look['model']} більше немає у грі.", (q["x"], q["y"], q["z"]))
     r.done("things", f"Перевірено: {n}." if n else "Перевіряти нічого.", none=not n)
 
 
@@ -204,6 +212,8 @@ def _check_mods(r: _Report, p: dict, root: Path) -> None:
     for m in objects.requires(p):
         if m not in have:
             r.find("mods", "error", f"Потрібного мода «{m}» на цьому комп'ютері немає: з нього взято лут або плитки.")
+        elif n := objects.only_here(m):
+            r.find("mods", "warning", f"Мод «{m}» скачала програма, а гра його ще не бачить. Підпишіться на нього у Steam Workshop: номер {n}.")
     r.done("mods", f"Порівняно з модами-картами: {n}.")
 
 

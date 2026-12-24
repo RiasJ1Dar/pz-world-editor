@@ -13,7 +13,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-from . import basements, lotsrc, placement, plans
+from . import basements, lotsrc, owntiles, placement, plans, tileprops
 from .config import ZOMBOID_ROOT, check_writable
 
 DIR = "worlded-plans"
@@ -40,7 +40,13 @@ def load(mod_id: str, file: str) -> dict:
     f = _dir(mod_id) / f"{file}.json"
     if not f.exists():
         raise ValueError("Креслення цієї будівлі зникло з теки мода (worlded-plans)")
-    return json.loads(_read(str(f)))
+    plan = json.loads(_read(str(f)))
+    if any(not tileprops.exists(t["tile"]) for t in plan.get("things", ())):  # furniture of a mod: without its tiles only one square of a big thing is known
+        try:
+            owntiles.use(json.loads((placement.MODS_DIR / mod_id / placement.PROJECT_FILE).read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    return plan
 
 
 def _write(mod_id: str, plan: dict) -> str:
@@ -199,6 +205,7 @@ def save(mod_id: str, plan: dict, pid: str | None = None) -> dict:
                          + ". Приберіть її з карти або виправте")
     r.update(name=plan["name"], file=_write(mod_id, plan), kind=kind, w=b["bbox"][2], h=b["bbox"][3], levels=[min(b["levels"]), max(b["levels"])],
              rooms=sum(v for q, v in b["rooms"].items() if q != plans.PORCH), type=b["type"])
+    owntiles.note(p, json.dumps(plan, ensure_ascii=False))
     r.pop("draft", None)
     if chk["status"] == "block":
         r["draft"] = True
@@ -222,6 +229,7 @@ def add(p: dict, plan: dict) -> tuple[dict, dict]:
          "w": b["bbox"][2], "h": b["bbox"][3], "levels": [min(b["levels"]), max(b["levels"])], "rooms": sum(v for q, v in b["rooms"].items() if q != plans.PORCH),
          "type": b["type"], **({"draft": True} if plans.check(plan)["status"] == "block" else {})}
     p.setdefault("plans", []).append(r)
+    owntiles.note(p, json.dumps(plan, ensure_ascii=False))
     return r, b
 
 
