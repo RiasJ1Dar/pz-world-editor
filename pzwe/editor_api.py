@@ -1542,7 +1542,7 @@ def _copy_into_game(src: Path, name: str) -> dict:
     dest = mods / name
     if dest.resolve().parent != mods.resolve() or dest.is_symlink() or (hasattr(dest, "is_junction") and dest.is_junction()):
         raise PermissionError(f"{dest}: not a plain folder of the game's mods, left alone")
-    skip = shutil.ignore_patterns("worlded-project.json", ".worlded-mcp-backup", "*.bak", "own-tiles", "worlded-plans", "worlded-base")
+    skip = shutil.ignore_patterns("worlded-project.json", ".worlded-mcp-backup", "*.bak", "own-tiles", "worlded-plans", "worlded-base", "view.jpg", "view-part.jpg")
     need, old = sum(_size(src, skip)), sum(_size(dest)) if dest.exists() else 0
     free = shutil.disk_usage(config.PLAYER_PROFILE).free
     if need > free + old:

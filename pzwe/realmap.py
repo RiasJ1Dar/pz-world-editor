@@ -586,6 +586,7 @@ def _field(im, rings: list, holes: list) -> None:
 PAVED = {"flats": 26, "boxes": 12, "industry": 34, "shop": 26, "food": 22, "office": 24, "services": 20, "medical": 22, "education": 14, "farm": 30}  # metres of a yard with asphalt
 NEAR = 6  # metres from the walls where a yard half green on the picture has its asphalt; the rest of it is lawn
 APRON = 2  # squares of asphalt along the walls of a block or a public building
+OWN_YARD = 9  # metres round a small house that stay its green yard, even next to a shop
 TOWNS = {"residential", "commercial", "retail", "industrial", "construction", "garages", "railway", "farmyard", "cemetery", "allotments", "education", "institutional"}
 MARK, WETLAND, WASTE = 250, 251, 249  # ploughland and marshes, until the satellite tells what is there
 
@@ -634,6 +635,14 @@ def _paving(im, houses: list, seen: dict | None, done: list, scale: float, x0: i
     for c in masks if "gravel" in masks else ():
         if c != "gravel":
             masks["gravel"] = ImageChops.subtract(masks["gravel"], masks[c])
+    if "asphalt_light" in masks:  # a yard of a small house is greener than a pixel of the satellite, which holds its roof too
+        own = Image.new("L", (k, k), 0)
+        pen = ImageDraw.Draw(own)
+        for h in houses:
+            if kind(h) == "home":
+                (x, y, w, d), r = h["bbox"], OWN_YARD / scale
+                pen.rectangle([(x - x0 - r) / step, (y - y0 - r) / step, (x - x0 + w + r) / step, (y - y0 + d + r) / step], fill=255)
+        masks["asphalt_light"] = ImageChops.subtract(masks["asphalt_light"], ImageChops.subtract(own, walls))
     if seen:
         new = Image.new("L", (k, k), 0)
         pen = ImageDraw.Draw(new)

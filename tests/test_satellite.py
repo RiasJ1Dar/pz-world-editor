@@ -147,13 +147,13 @@ class Look(unittest.TestCase):
         self.assertEqual(im.getpixel((30, 30)), 0)
         self.assertGreater(len(trees), 20)
 
-    def yard(self, kind="flats", floors=9, more=(150, 150, 150), cover=sky.TOWN, first=0, seen=True, done=()):
+    def yard(self, kind="flats", floors=9, more=(150, 150, 150), cover=sky.TOWN, first=0, seen=True, done=(), near=()):
         """A house of 40x12 in the middle of an empty picture -> what lies on a square of it"""
         im, k = Image.new("L", (self.N,) * 2, first), self.N // sky.step(self.N)
         im.paste(ground.KINDS["grass"][0], (0, 0, 256, 95))  # a lawn of the data
         house = {"type": "home" if kind == "flats" else kind, "own": (kind, 40, 12, floors, 0), "bbox": [1100, 1110, 40, 12], "floors": floors}
         look = {"cover": Image.new("L", (k, k), cover), "photo": Image.new("RGB", (k, k), more)}
-        realmap._paving(im, [house], look if seen else None, list(done), 1, 1000, 1000)
+        realmap._paving(im, [house, *near], look if seen else None, list(done), 1, 1000, 1000)
         code = {v[0]: k for k, v in ground.KINDS.items()} | {0: ""}
         return lambda x, y: code[im.getpixel((x, y))]
 
@@ -174,6 +174,11 @@ class Look(unittest.TestCase):
 
     def test_small_houses_have_gardens(self):
         self.assertEqual(self.yard("house1", 1)(120, 109), "")
+
+    def test_the_yard_beside_a_shop_stays_green(self):
+        home = {"type": "home", "own": ("house1", 8, 8, 1, 0), "bbox": [1110, 1136, 8, 8], "floors": 1}
+        at = self.yard("shop", 1, near=[home])
+        self.assertEqual([at(120, 125), at(104, 140), at(114, 147), at(136, 140)], ["asphalt_light", "", "", "asphalt_light"])
 
     def test_asphalt_without_the_satellite(self):
         at = self.yard(seen=False)
