@@ -1,11 +1,12 @@
 """Districts: houses along the streets, doors to the street, one step of undo, taken away as a whole."""
+import random
 import shutil
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pzwe import camp, plans, district, history, house_copy, placement, tileprops  # noqa: E402
+from pzwe import basecell, camp, plans, district, history, house_copy, placement, tileprops  # noqa: E402
 from pzwe import editor_api as E  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 
@@ -38,6 +39,20 @@ class Rules(unittest.TestCase):
         for q in f.values():
             self.assertIn(q["side"], district.OUT)
             self.assertTrue(0 <= q["door"][0] <= max(q["box"][2:]))
+
+    def test_a_neighbour_at_the_wall_stays_behind(self):
+        """A laundry that shares its wall with a pizzeria: the floor, tables and counter of the pizzeria are not the laundry's."""
+        c = house_copy._cut_new(12479, 1995, district.MARGIN, basecell.MAP)
+        x, y, w, h = c["bbox"]
+        self.assertFalse([t for room, tiles in c["squares"].values() for t in tiles if "pizzawhirled" in t])
+        self.assertTrue(any("WallN" in tileprops.props(t) for (z, X, Y), (room, tiles) in c["squares"].items() if (z, Y) == (0, y + h) for t in tiles))
+        self.assertEqual(house_copy._shared(["location_restaurant_pizzawhirled_01_16", "location_restaurant_pizzawhirled_01_1"], True, False),
+                         ["location_restaurant_pizzawhirled_01_1"])  # one wall for both: it stays, the floor does not
+        self.assertTrue(all(room < len(c["rooms"]) for room, _ in c["squares"].values()))
+        q = next(q for q in district.fronts(12479 // 256, 1995 // 256).values() if q["src"] == [12479, 1995])
+        self.assertTrue(q["beside"])
+        pool = district._pool([(1, ("shop",), None, 30, 3000)], [1, 8], random.Random(1))
+        self.assertTrue(any(pool.values()) and not any(q["beside"] for v in pool.values() for q in v))
 
 
 class Camp(unittest.TestCase):

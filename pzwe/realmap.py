@@ -2322,7 +2322,7 @@ def again(p: dict, agree: bool = False) -> dict:
     m["real"].pop("town", None)
     link.drop(p)
     out = _big(p, m, q, town)
-    keep = {m["city"], *history.forget_bases(p["mod_id"], old.name)}  # those that "undo" can bring back stay, others are only a weight on the disk
+    keep = {m["city"], *history.forget_bases(p["mod_id"], old.name, ready=lambda name: (old.parent / name / "base.json").exists() and not bigmap.waits(old.parent / name))}  # those that "undo" can bring back stay, others are only a weight on the disk
     for f in old.parent.iterdir():
         if f.is_dir() and f.name not in keep and (f / "base.json").exists():
             shutil.rmtree(f, ignore_errors=True)

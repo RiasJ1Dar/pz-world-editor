@@ -46,7 +46,7 @@ def catalog() -> dict:
 
 def _store():
     f = GAME_MAPS / basecell.MAP
-    return houses.CACHE_DIR / f"fronts_{int((f / 'map.info').stat().st_mtime)}_{int(f.stat().st_mtime)}_v1.json"
+    return houses.CACHE_DIR / f"fronts_{int((f / 'map.info').stat().st_mtime)}_{int(f.stat().st_mtime)}_v2.json"
 
 
 @lru_cache(maxsize=1)
@@ -79,7 +79,8 @@ def made(tiles: list[str]) -> list[str]:
 
 def fronts(cx: int, cy: int) -> dict[str, dict]:
     """Every whole house of a cell of the game that can stand on another street, by "x,y" of its corner in houses.scan():
-    {src, box, side: where the front door looks, door: [along, squares of porch], garage: [from, to] along or None}."""
+    {src, box, side: where the front door looks, door: [along, squares of porch], garage: [from, to] along or None,
+    beside: another building stands so close that parts of it would come along}."""
     k = f"{cx}_{cy}"
     if k not in _known():
         _known()[k] = _fronts(cx, cy)
@@ -102,6 +103,9 @@ def _fronts(cx: int, cy: int) -> dict[str, dict]:
         x0, y0, x1, y1 = min(r[0] for r in rs), min(r[1] for r in rs), max(r[0] + r[2] for r in rs), max(r[1] + r[3] for r in rs)
         if min(x0, y0) < MARGIN + 1 or max(x1, y1) > C - MARGIN - 1:
             continue
+        mine = set(ids)
+        beside = any(a < x1 + MARGIN + 1 and a + w > x0 - MARGIN and b < y1 + MARGIN + 1 and b + d > y0 - MARGIN
+                     for i, q in enumerate(h.rooms) if i not in mine and q.name != "emptyoutside" for a, b, w, d in q.rects)
         inside = {(x, y) for a, b, w, d in base for x in range(a, a + w) for y in range(b, b + d)}
         doors, garage = [], {}
         for x in range(x0, x1 + 1):
@@ -147,7 +151,7 @@ def _fronts(cx: int, cy: int) -> dict[str, dict]:
         g = [min(s[along] for s in g) - (x0, y0)[along], max(s[along] for s in g) - (x0, y0)[along]] if g else None
         corner = f"{cx * C + min(r[0] for r in base)},{cy * C + min(r[1] for r in base)}"
         out[corner] = {"src": [cx * C + base[0][0], cy * C + base[0][1]], "box": [cx * C + x0, cy * C + y0, x1 - x0, y1 - y0], "side": side,
-                       "door": [(x, y)[along] - (x0, y0)[along], max(0, porch)], "garage": g if g and g[1] - g[0] < 9 else None}
+                       "door": [(x, y)[along] - (x0, y0)[along], max(0, porch)], "garage": g if g and g[1] - g[0] < 9 else None, "beside": beside}
     return out
 
 
@@ -165,6 +169,7 @@ def _pool(parts: list, floors: list[int], rnd: random.Random, want: int = 9, sui
         cells = sorted(by_cell)
         rnd.shuffle(cells)
         have: dict[str, list] = {s: [] for s in OUT}
+        close: dict[str, list] = {s: [] for s in OUT}  # with a neighbour at the wall: only when there is nothing better
         seen = set()
         for n, c in enumerate(cells):
             if n >= 60 or n >= 4 and min(len(v) for v in have.values()) >= want:
@@ -174,13 +179,16 @@ def _pool(parts: list, floors: list[int], rnd: random.Random, want: int = 9, sui
             took: dict = {}
             for x, y, d in rows:
                 f = fronts(*c).get(f"{x},{y}")
-                if f and (d["id"], f["side"]) not in seen and took.get(f["side"], 0) < 5:
-                    seen.add((d["id"], f["side"]))
-                    took[f["side"]] = took.get(f["side"], 0) + 1
-                    have[f["side"]].append({**f, "weight": weight, "part": types[0], "type": d["type"], "floors": d["floors"], "title": d["title"],
+                if f and (d["id"], f["side"]) not in seen and (f["beside"] or took.get(f["side"], 0) < 5):
+                    if not f["beside"]:
+                        seen.add((d["id"], f["side"]))
+                        took[f["side"]] = took.get(f["side"], 0) + 1
+                    elif len(close[f["side"]]) >= want:
+                        continue
+                    (close if f["beside"] else have)[f["side"]].append({**f, "weight": weight, "part": types[0], "type": d["type"], "floors": d["floors"], "title": d["title"],
                                             "title_en": d["title_en"], "kind": d["kind"], "rooms": sum(d["rooms"].values()), "area": d["area"], "used": 0})
         for s in OUT:
-            out[s] += have[s]
+            out[s] += have[s] or ([] if any(have.values()) else close[s])
     if len(_known()) != fresh:
         _keep()
     return out

@@ -83,6 +83,13 @@ class BigMaps(unittest.TestCase):
             self.assertEqual(history.forget_bases("x", "c"), {"b", "c"})
         self.assertEqual(save.call_count, 1)
 
+    def test_a_stopped_map_does_not_push_out_the_whole_one(self):
+        t = lambda c: json.dumps({"new_map": {"city": c}})  # noqa: E731
+        h = {"undo": [{"label": "", "before": t(a), "after": t(b)} for a, b in ("ab", "bc", "cd", "de")], "redo": []}
+        with mock.patch.object(history, "_load", return_value=h), mock.patch.object(history, "_save"):
+            self.assertEqual(history.forget_bases("x", "e", ready=lambda name: name not in "de"), {"b", "c", "d", "e"})
+            self.assertEqual(len(h["undo"]), 3)
+
 
 class ProjectFile(unittest.TestCase):
     def test_never_half_written(self):

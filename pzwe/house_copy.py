@@ -170,7 +170,7 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
 @lru_cache(maxsize=600)
 def _cut(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
     """A house of the game cut out of its cell with the squares round it: {bbox, rooms, zs, squares: {(z, x, y): (room, tiles)}}
-    in world squares; room = number in rooms, -1 outside, None: a room of another building. Kept on disk: reading a whole cell for
+    in world squares; room = number in rooms, -1 outside; of the rooms of another building only the wall between them. Kept on disk: reading a whole cell for
     one house is slow."""
     f = cut_file(src_x, src_y, margin, map_folder)
     if f and f.exists():
@@ -196,8 +196,21 @@ def cut_file(src_x: int, src_y: int, margin: int, map_folder: str) -> Path | Non
     if "\n" in map_folder or not g.exists():
         return None
     s = g.stat()
-    key = hashlib.md5(f"2 {map_folder} {src_x} {src_y} {margin} {s.st_mtime_ns} {s.st_size}".encode()).hexdigest()[:20]
+    key = hashlib.md5(f"3 {map_folder} {src_x} {src_y} {margin} {s.st_mtime_ns} {s.st_size}".encode()).hexdigest()[:20]
     return planstore.CACHE.parent / "worlded-cuts" / f"{key}.bin"
+
+
+EDGES = {"N": ("WallN", "WallNTrans", "WindowN", "windowN", "DoorWallN", "doorN", "doorFrN"),
+         "W": ("WallW", "WallWTrans", "WindowW", "windowW", "DoorWallW", "doorW", "doorFrW")}
+CORNERS = ("WallNW", "WallNWTrans", "WallSE")
+
+
+def _shared(tiles: list[str], north: bool, west: bool) -> list[str]:
+    """What of a square of a neighbour's room belongs to the house beside it too: the wall between them, not the floor and furniture."""
+    if not north and not west:
+        return []
+    keys = CORNERS + (EDGES["N"] if north else ()) + (EDGES["W"] if west else ())
+    return [t for t in tiles if any(k in tileprops.props(t) for k in keys)]
 
 
 def _cut_new(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
@@ -210,6 +223,7 @@ def _cut_new(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
     ids = {ri: n for n, ri in enumerate(shdr.buildings[b["building"]])}
     rooms = [(r.name, r.level, [(a + scx * C, c + scy * C, w, h) for a, c, w, h in r.rects], [(t, a + scx * C, c + scy * C) for t, a, c in r.objects])
              for r in (shdr.rooms[ri] for ri in ids)]
+    inside = {(level, x, y) for _, level, rects, _ in rooms for a, c, w, h in rects for x in range(a, a + w) for y in range(c, c + h)}
     squares, zs = {}, set()
     for z in range(spack.min_level, spack.max_level + 1):
         for X in range(bx - margin, bx + bw + margin):
@@ -217,8 +231,9 @@ def _cut_new(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
                 e = _get(spack, X - scx * C, Y - scy * C, z)
                 if e:
                     zs.add(z)
-                    if e[1]:
-                        squares[z, X, Y] = (ids.get(e[0], -1), tuple(e[1]))
+                    tiles = e[1] if e[0] < 0 or e[0] in ids else _shared(e[1], (z, X, Y - 1) in inside, (z, X - 1, Y) in inside)
+                    if tiles:
+                        squares[z, X, Y] = (ids.get(e[0], -1), tuple(tiles))
     return {"bbox": b["bbox"], "rooms": rooms, "zs": sorted(zs), "levels": (spack.min_level, spack.max_level), "squares": squares,
             "map": atlas.house_features(b, map_folder)}
 
