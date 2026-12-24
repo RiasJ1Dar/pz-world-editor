@@ -68,16 +68,31 @@ function PZMOD.world(loc, fn, opts)
             Events.OnFETick.Add(poll)
         end
     end)
+    PZMOD.started(fn, opts.waitTicks)
+end
+function PZMOD.started(fn, wait)
     local ticks, tick = 0, nil
     tick = function()
         ticks = ticks + 1
-        if ticks == (opts.waitTicks or 300) then
+        if ticks == (wait or 300) then
             Events.OnTick.Remove(tick)
             local ok, err = pcall(fn, getPlayer())
             PZMOD.finish(ok, err)
         end
     end
     Events.OnGameStart.Add(function() PZMOD.report("world", "started"); Events.OnTick.Add(tick) end)
+end
+-- the same for a world that was played before: what the button «Continue» of the main menu does
+function PZMOD.continue(mode, name, fn, opts)
+    local gone, poll = false, nil
+    poll = function()
+        if gone or not (MainScreen and MainScreen.instance and MainScreen.instance.bottomPanel) then return end
+        gone = true
+        Events.OnFETick.Remove(poll)
+        MainScreen.continueLatestSave(mode, name)
+    end
+    Events.OnMainMenuEnter.Add(function() if not gone then Events.OnFETick.Add(poll) end end)
+    PZMOD.started(fn, (opts or {}).waitTicks)
 end
 '''
 DEFAULT_PROBE = r'''PZMOD.run(function()
@@ -163,14 +178,24 @@ def _put(src, dst):
     return shutil.copy2(src, dst)
 
 
+def add(profile: Path, mods: list[Path]) -> list[str]:
+    """Put mods into a test profile (those it has already stay as they are); their ids."""
+    for m in mods:
+        if not (profile / "mods" / m.name).exists():
+            shutil.copytree(m, profile / "mods" / m.name, copy_function=_put, ignore=_unused(m))
+    return [mod_id(m) for m in mods]
+
+
+def active(ids: list[str]) -> str:
+    """The game's list of mods: mods/default.txt of a profile, mods.txt of a world."""
+    return "VERSION = 1,\n\nmods\n{\n" + "".join(f"    mod = {i},\n" for i in ids) + "}\n\nmaps\n{\n}\n"
+
+
 def prepare(profile: Path, mods: list[Path], probe, lang: str, args: dict | None = None) -> list[str]:
     (profile / "mods").mkdir(parents=True)
     (profile / "home").mkdir()
     (profile / "temp").mkdir()
-    ids = []
-    for m in mods:
-        shutil.copytree(m, profile / "mods" / m.name, copy_function=_put, ignore=_unused(m))
-        ids.append(mod_id(m))
+    ids = add(profile, mods)
     if probe is not False:
         qa = profile / "mods" / QA
         (qa / "common").mkdir(parents=True)
@@ -182,8 +207,7 @@ def prepare(profile: Path, mods: list[Path], probe, lang: str, args: dict | None
                                            for k, v in (args or {}).items()) + "}\n"
         (client / "zzz_pzmod_probe.lua").write_text(HELPER + argl + body, encoding="utf-8")
         ids.append(QA)
-    active = "".join(f"    mod = {i},\n" for i in ids)
-    (profile / "mods/default.txt").write_text(f"VERSION = 1,\n\nmods\n{{\n{active}}}\n\nmaps\n{{\n}}\n", encoding="utf-8")
+    (profile / "mods/default.txt").write_text(active(ids), encoding="utf-8")
     opts = (SEED / "options.ini").read_text(encoding="utf-8").splitlines()
     (profile / "options.ini").write_text("\n".join(f"language={lang}" if l.startswith("language=") else l for l in opts) + "\n",
                                          encoding="utf-8")

@@ -1575,11 +1575,12 @@ def _copy_into_game(src: Path, name: str) -> dict:
     return {"mod": name, "to": str(dest), "backup": str(backup) if backup else None}
 
 
-def worlds_look(mod_id: str) -> dict:
+def worlds_look(mod_id: str, every: bool = False) -> dict:
     """The worlds of this computer that already use the mod and what its changes mean for them: level free (nobody was there, they just
-    appear), old (places seen before must be made again) or new (it takes a new world), and why. Reads only."""
+    appear), old (places seen before must be made again) or new (it takes a new world), and why. every: also a single player's worlds without the
+    mod (has: false). Reads only."""
     from . import worlds
-    return {"worlds": worlds.look(mod_id, worlds.plan(mod_id))}
+    return {"worlds": worlds.look(mod_id, worlds.plan(mod_id), every=every)}
 
 
 def world_renew(mod_id: str, mode: str, name: str, sure: str = "") -> dict:
@@ -1588,10 +1589,11 @@ def world_renew(mod_id: str, mode: str, name: str, sure: str = "") -> dict:
     return worlds.renew(mode, name, mod_id, sure)
 
 
-def world_refresh(mod_id: str, mode: str, name: str) -> dict:
-    """Let an existing world take the changes: the places seen before are made again; only for the window's button."""
+def world_refresh(mod_id: str, mode: str, name: str, add: bool = False) -> dict:
+    """Let an existing world take the changes: the places seen before are made again; add: switch the mod on in it first. Only for the
+    window's button."""
     from . import worlds
-    return worlds.refresh(mode, name, mod_id, worlds.plan(mod_id))
+    return worlds.refresh(mode, name, mod_id, worlds.plan(mod_id), add=add)
 
 
 def install_to_game(mod_id: str) -> dict:
@@ -1631,8 +1633,8 @@ def install_to_game(mod_id: str) -> dict:
     proj = project_open(mod_id)
     if extras.has_any(proj):
         steps.append("Що ще є в моді: " + "; ".join(extras.summary(proj)) + ".")
-    if zones.has_any(proj):
-        steps.append("Зони гри: " + "; ".join(zones.summary(proj)) + ".")
+    if said := zones.summary(proj):
+        steps.append("Зони гри: " + "; ".join(said) + ".")
     if cellrules.has_any(proj):
         steps.append("; ".join(cellrules.summary(proj)) + ".")
     for part in (ground, roads, decor):
@@ -1649,7 +1651,7 @@ def install_to_game(mod_id: str) -> dict:
         steps.append("Свої плитки: " + ", ".join(t["name"] for t in proj["own_tiles"]["things"]) + ".")
     if spawns.has_any(proj):
         steps.append(f"Щоб почати гру на своїй точці появи, у списку міст виберіть «{spawns.region_name(proj)}».")
-    steps.append("Створіть новий світ: у вже почату гру підвали й зміни карти не потраплять.")
+    steps.append("Створіть новий світ або додайте мод у вже початий кнопкою нижче: сама гра зміни карти в старий світ не візьме.")
     return {"installed": done, "name": name, "lift": lift, "maps": maps, "steps": steps}
 
 

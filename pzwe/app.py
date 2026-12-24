@@ -177,7 +177,7 @@ GET = {  # name -> (function, {param: type})
     "model_look": (E.model_look, {"id": str, "mod": str, "rot": _i, "scale": float, "item": lambda v: v in ("1", "true")}),
     "light": (E.light_check, {"x": _i, "y": _i, "z": _i, "size": _i, "time": str, "sky": str, "power": lambda v: v in ("1", "true"),
                               "mod_id": str}),
-    "place_needs": (E.place_needs, {}), "place_estimate": (E.place_estimate, {"size": _i, "alone": lambda v: v in ("1", "true"), "over": lambda v: v in ("1", "true"), "mod_id": str, "cells": _i}), "map_ways": (E.map_ways, {"mod_id": str, "size": _i}), "worlds": (E.worlds_look, {"mod_id": str}), "job": (E.job_status, {}),
+    "place_needs": (E.place_needs, {}), "place_estimate": (E.place_estimate, {"size": _i, "alone": lambda v: v in ("1", "true"), "over": lambda v: v in ("1", "true"), "mod_id": str, "cells": _i}), "map_ways": (E.map_ways, {"mod_id": str, "size": _i}), "worlds": (E.worlds_look, {"mod_id": str, "every": lambda v: v in ("1", "true")}), "job": (E.job_status, {}),
     "own_tiles": (E.own_tiles, {"mod_id": str}),
     "mod_tiles": (E.mod_tiles, {"id": str}),
     "doctor": (E.doctor, {"mod_id": str}),

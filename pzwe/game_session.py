@@ -7,6 +7,7 @@ a picture of the game window, `stop()` closes the game. So teleporting, looking 
 down stairs and screenshots all happen in one running game instead of a new launch for each.
 
 Basements are placed when a world is created, so a changed basement mod still needs a new session.
+`again()` goes on with the world of a closed session, also with other mods: how a change meets a world already played.
 
 Commands (one line each; the answer is one line of text):
   tp X Y Z              move the player there
@@ -38,6 +39,7 @@ SESSION_LUA = r"""
 local X, Y, Z = %(x)d, %(y)d, %(z)d
 local HOUR = %(hour)d
 local WORLD = %(world)s
+local SAVE = %(save)s
 %(torch)s
 local function clean(v) return (tostring(v):gsub("[\t\r\n]", " ")) end
 local function sprites(sq)
@@ -193,23 +195,32 @@ local function poll()
     local w = getFileWriter("worlded_out.txt", true, false)
     w:write(id .. "\t" .. (ok and "ok" or "error") .. "\t" .. clean(out) .. "\n"); w:close()
 end
--- mod maps go in front of the vanilla map (a new game does this through its map groups)
-if WORLD then
+-- what the menu of a new game does: the world gets the mods that are on (mods.txt), and with them, through the map groups, their maps
+if not SAVE then
     Events.OnMainMenuEnter.Add(function()
         if DebugScenarios and not DebugScenarios.worldedPatched then
             DebugScenarios.worldedPatched = true
             local orig = DebugScenarios.launchScenario
-            DebugScenarios.launchScenario = function(self, sc) sc.world = WORLD; return orig(self, sc) end
+            DebugScenarios.launchScenario = function(self, sc)
+                ActiveMods.getById("currentGame"):copyFrom(ActiveMods.getById("default"))
+                sc.world = WORLD
+                return orig(self, sc)
+            end
         end
     end)
 end
-PZMOD.world({ x = X, y = Y, z = Z }, function(player)
+local function ready(player)
     -- -debug stops the whole game in the Lua debugger on any error; a session must keep answering
     if UIManager.setShowLuaDebuggerOnError then UIManager.setShowLuaDebuggerOnError(false) end
     PZMOD.report("torch", tostring(select(2, pcall(torch, player, true))))
     PZMOD.report("player", C.pos())
+    if SAVE then UIManager.getSpeedControls():SetCurrentGameSpeed(1) end  -- a loaded world starts paused: nothing would load round the player
     Events.OnTickEvenPaused.Add(poll)  -- the map and the menu pause the game; a session must answer then too
-end, { waitTicks = 120, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
+end
+if SAVE then PZMOD.continue(SAVE[1], SAVE[2], ready, { waitTicks = 120 }) else
+PZMOD.world({ x = X, y = Y, z = Z }, ready,
+    { waitTicks = 120, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
+end
 """
 
 _sessions: dict[str, dict] = {}
@@ -242,17 +253,46 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
     from . import newmap
     own = newmap.start_world(mods)
     world = f'"{own}"' if own else "nil"
-    probe.write_text(SESSION_LUA % {"torch": pz.TORCH_LUA, "x": x, "y": y, "z": z, "hour": hour, "world": world}, encoding="utf-8")
+    probe.write_text(SESSION_LUA % {"torch": pz.TORCH_LUA, "x": x, "y": y, "z": z, "hour": hour, "world": world, "save": "nil"}, encoding="utf-8")
     ids = pz.prepare(profile, found, str(probe), lang)
+    return _launch(pz, profile, ids, [x, y, z], lang, wait, timeout)
+
+
+def again(sid: str, mods: list[str], lang: str = "EN", wait: bool = True, timeout: int = 420) -> dict:
+    """Go on with the world of a closed session, now with these mods (all of them, the new ones too): how a world that was
+    played takes a mod added later. The world keeps its own files; the player is where the session was left."""
+    pz, profile = _pz(), (RUNS_DIR / sid).resolve()
+    s = _get(sid)
+    if not s or profile.parent != RUNS_DIR.resolve():
+        raise ValueError(f"no such session: {sid}")
+    if _alive(s):
+        raise ValueError(f"the game of {sid} is still open")
+    worlds = sorted((d for d in (profile / "Saves").glob("*/*") if (d / "map").is_dir()), key=lambda d: d.stat().st_mtime)
+    if not worlds:
+        raise ValueError(f"{sid} has no saved world")
+    save = worlds[-1]
+    from .basements import with_lift_mod
+    ids = pz.add(profile, pz.find_mods(with_lift_mod(mods))) + [pz.QA]
+    for f in (profile / "mods" / "default.txt", save / "mods.txt"):
+        f.write_text(pz.active(ids), encoding="utf-8")
+    probe = profile / "mods" / pz.QA / "42/media/lua/client/zzz_pzmod_probe.lua"
+    probe.write_text(pz.HELPER + SESSION_LUA % {"torch": pz.TORCH_LUA, "x": 0, "y": 0, "z": 0, "hour": -1, "world": "nil",
+                     "save": f"{{ {json.dumps(save.parent.name)}, {json.dumps(save.name)} }}"}, encoding="utf-8")
+    for f in [d / n for d in _storage(profile) for n in ("worlded_in.txt", "worlded_out.txt", "pzmod_result.txt")] + [profile / "console.txt"]:
+        f.unlink(missing_ok=True)
+    return _launch(pz, profile, ids, s.get("at"), lang, wait, timeout)
+
+
+def _launch(pz, profile: Path, ids: list[str], at, lang: str, wait: bool, timeout: int) -> dict:
     for d in _storage(profile):
         d.mkdir(parents=True, exist_ok=True)
     log = open(profile / "launcher.log", "wb")
     proc = subprocess.Popen(pz.command(profile, lang, True), cwd=pz.GAME.resolve(), stdout=log, stderr=subprocess.STDOUT,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     sid = profile.name
-    (profile / "worlded_session.json").write_text(json.dumps({"pid": proc.pid, "mods": ids, "at": [x, y, z]}), encoding="utf-8")
+    (profile / "worlded_session.json").write_text(json.dumps({"pid": proc.pid, "mods": ids, "at": at}), encoding="utf-8")
     s = {"id": sid, "proc": proc, "pid": proc.pid, "profile": profile, "log": log, "seq": 0, "mods": ids,
-         "at": [x, y, z], "state": "starting"}
+         "at": at, "state": "starting"}
     with _lock:
         _sessions[sid] = s
     if not wait:

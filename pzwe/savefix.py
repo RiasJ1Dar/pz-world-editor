@@ -91,33 +91,44 @@ def chunks_of(x: int, y: int, w: int, h: int) -> set[tuple[int, int]]:
 def plan(p: dict) -> dict:
     """What a project changes in an existing world: {api, basements: [placement records],
     edits: [{kind: moved|demolished|cleared, rect: [x, y, w, h]}], chunks: [[wx, wy]]}; with a new map also
-    cells: [[cx, cy]] (whole cells of 256 squares to forget); new_world: why only a new world shows all of it (WHY)."""
-    recs, chunks = [], set()
+    cells: [[cx, cy]] (whole cells of 256 squares to forget); new_world: why only a new world shows all of it (WHY);
+    marks: {"wx,wy": print of what the project puts there}: a later refresh leaves alone what has not changed (worlds)."""
+    from . import planstore
+    recs, marks = [], {}
+    plans = {planstore.name_of(p["mod_id"], r["id"]): r for r in p.get("plans") or []} if p.get("mod_id") else {}
+
+    def touch(what, *rect) -> None:
+        i = _id(what)
+        for c in chunks_of(*rect):
+            marks.setdefault(c, []).append(i)
     for q in p.get("placements", []):
         r = placement(q["basement"], q["x"], q["y"], q.get("z", 0))
         if not r:
             continue
         recs.append(r)
-        chunks |= chunks_of(r["x"], r["y"], r["w"] + 1, r["h"] + 1)  # the game's own test (Basements.chunkOverlaps)
+        touch([r, plans.get(q["basement"])], r["x"], r["y"], r["w"] + 1, r["h"] + 1)  # the game's own test (Basements.chunkOverlaps)
         if q.get("access"):
             a = access_placement(r, q["access"], q.get("z", 0))
             if a:
                 recs.append(a)
-                chunks |= chunks_of(a["x"], a["y"], a["w"] + 1, a["h"] + 1)
+                touch([a, plans.get(q["access"])], a["x"], a["y"], a["w"] + 1, a["h"] + 1)
     edits = []
     for m in p.get("moved", []):
         x, y, w, h = m.get("deep") or m["bbox"]  # where it stands now, with the ground cleared round it
         r = max(m.get("margin") or 0, m.get("clear") or 0)
         edits.append({"kind": "moved", "rect": [x - r, y - r, w + 2 * r, h + 2 * r]})
+        touch(m, *edits[-1]["rect"])
     for d in p.get("demolished", []):
         edits.append({"kind": "demolished", "rect": list(d["bbox"])})
+        touch(d, *d["bbox"])
     for c in p.get("cleared", []):
         edits.append({"kind": "cleared", "rect": list(c["rect"])})
-    for e in edits:
-        chunks |= chunks_of(*e["rect"])
+        touch(c, *c["rect"])
     new = p.get("new_map") or {}
     cells = sorted(_own(p)) if new else []
-    chunks |= _painted(p)
+    for c, i in _painted(p).items():
+        marks.setdefault(c, []).extend(i)
+    chunks = set(marks)
     own = set(map(tuple, cells))
     inside = {c for c in chunks if (c[0] // 32, c[1] // 32) in own}  # what is changed on the new map itself
     chunks -= inside
@@ -125,6 +136,7 @@ def plan(p: dict) -> dict:
     return {"api": 1, "basements": recs, "edits": edits, "chunks": sorted([list(c) for c in chunks]),
             **({"cells": [list(c) for c in cells]} if cells else {}), **({"new_world": why} if why else {}),
             **({"inside": sorted([list(c) for c in inside])} if inside else {}),
+            **({"marks": {f"{x},{y}": _id(sorted(v))[:8] for (x, y), v in sorted(marks.items())}} if marks else {}),
             "ids": {"map": _id([new.get("base"), new.get("alone"), new.get("over"), new.get("cells"), *([new["city"]] if new.get("city") else [])]) if new else "",
                     "zones": _id([p.get("game_zones"), new.get("city")]) if "zones" in why else ""}}
 
@@ -155,24 +167,33 @@ def _own(p: dict) -> set:
     return newmap.own_cells(p)
 
 
-def _painted(p: dict) -> set[tuple[int, int]]:
-    """The chunks with ground, lines or objects of the project."""
+def _painted(p: dict) -> dict[tuple[int, int], set]:
+    """The chunks with ground, lines or objects of the project: {chunk: prints of them}."""
     from . import ground, roads
-    out: set = set()
+    rows: dict = {}
+    out: dict = {}
     for (cx, cy), r in ground.rasters(roads.merged(p)).items():
         for y in range(256):
             row = r[y * 256:y * 256 + 256]
             if row.count(0) != 256:
-                out |= {(cx * 32 + i, cy * 32 + y // CHUNK) for i in range(32) if row[i * CHUNK:i * CHUNK + CHUNK].count(0) != CHUNK}
+                for i in range(32):
+                    if (b := row[i * CHUNK:i * CHUNK + CHUNK]).count(0) != CHUNK:
+                        rows.setdefault((cx * 32 + i, cy * 32 + y // CHUNK), []).append([y % CHUNK, bytes(b).hex()])
+    for c, v in rows.items():
+        out[c] = {_id(v)}
     for q in p.get("lines", []):  # what stands along them lies off the painted squares
+        me = _id({k: v for k, v in q.items() if k != "id"})
         r = int(q.get("width") or 1) // 2 + int(q.get("walk") or 0) + 2
         for (ax, ay), (bx, by) in zip(q["points"], q["points"][1:] or q["points"]):
             n = max(1, int(max(abs(bx - ax), abs(by - ay)) // 4) + 1)
             for i in range(n + 1):
-                out |= chunks_of(int(ax + (bx - ax) * i / n) - r, int(ay + (by - ay) * i / n) - r, 2 * r + 1, 2 * r + 1)
+                for c in chunks_of(int(ax + (bx - ax) * i / n) - r, int(ay + (by - ay) * i / n) - r, 2 * r + 1, 2 * r + 1):
+                    out.setdefault(c, set()).add(me)
     for q in p.get("decor", []):
+        me = _id({k: v for k, v in q.items() if k != "id"})
         for v in q.get("parts") or [[0, 0]]:
-            out |= chunks_of(int(q["x"] + v[0]), int(q["y"] + v[1]), 1, 1)
+            for c in chunks_of(int(q["x"] + v[0]), int(q["y"] + v[1]), 1, 1):
+                out.setdefault(c, set()).add(me)
     return out
 
 
@@ -187,7 +208,7 @@ def visited(save: Path, pl: dict) -> list[Path]:
         for wx in range(cx * 32, cx * 32 + 32):
             if (d / str(wx)).is_dir():
                 out += [f for f in (d / str(wx)).glob("*.bin") if f.stem.lstrip("-").isdigit() and int(f.stem) // 32 in ys]
-    return sorted(out)
+    return sorted(set(out))
 
 
 def check(save: Path, pl: dict) -> dict:

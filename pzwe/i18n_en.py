@@ -108,8 +108,8 @@ WORDS = {
     "стіни, двері чи меблі": "walls, doors or furniture", "машини (3×5 клітинок)": "the car (3×5 squares)",
     "цієї клітинки": "this square",
     # whole messages without values
-    "Створіть новий світ: у вже почату гру підвали й зміни карти не потраплять.":
-        "Create a new world: basements and map changes do not get into a game already started.",
+    "Створіть новий світ або додайте мод у вже початий кнопкою нижче: сама гра зміни карти в старий світ не візьме.":
+        "Start a new world, or add the mod to one already played with the button below: the game itself does not take map changes into an old world.",
     "Сервер вікна не відповів за 10 с.": "The window's server did not answer within 10 s.",
     "Тут немає будинку": "There is no house here", "Тут вода.": "Water here.",
     "Вікно вже відкрите.": "The window is already open.",
@@ -236,6 +236,10 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     # worlds that already use the mod (worlds.py, savefix.py)
     "Немає такого світу: {}": "There is no such world: {0}",
     "{}: це посилання на іншу теку, його не чіпаємо": "{0}: this is a link to another folder, it is left alone",
+    "Світ не змінено, старі файли повернуто: {}": "The world is not changed, the old files are put back: {0}",
+    "Спершу додайте карту в налаштування сервера, рядок Map=: {}": "First add the map to the settings of the server, the line Map=: {0}",
+    "Цей світ зроблено на іншій карті, без карти гри.": "This world was made on another map, without the map of the game.",
+    "Не вдалося прочитати список модів світу: {}": "The list of mods of the world could not be read: {0}",
     "У світі «{}» немає цього мода": "The world “{0}” does not have this mod",
     "Перестворення світу треба підтвердити двічі": "Making a world anew has to be confirmed twice",
     "Світ зараз відкритий: закрийте гру або сервер і спробуйте ще раз": "The world is open now: close the game or the server and try again",

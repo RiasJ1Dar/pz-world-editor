@@ -25,6 +25,7 @@ LOOKS = {
     "dry": (("Суха місцевість", "Dry land"), "grass_light", "dirt_grass", "asphalt_light", "gravel"),
 }
 MARK = "Made by World Editor (Редактор світу)"
+NOTE = "worlded.txt"  # in common/media/maps/<map>: show_maps()
 ROOM = 250  # cells: how far from the corner of the world a new map may lie
 
 
@@ -430,6 +431,22 @@ def write(out: Path, p: dict) -> list[str]:
 
 def _ours(f: Path) -> bool:
     return f.exists() and MARK.encode() in f.read_bytes()[:600]
+
+
+def show_maps(root: Path) -> list[str]:
+    """The game lists the maps of 42/media/maps only when the mod has common/media/maps as well (MapGroups.createGroups); without it
+    a single player's game never reads the map. An empty folder is lost in archives and in the Workshop, so each has a small file."""
+    there, own = Path(root) / "common" / "media" / "maps", Path(root) / "42" / "media" / "maps"
+    names = [d.name for d in sorted(own.glob("*")) if (d / "map.info").exists()]
+    for n in names:
+        if not (there / n).is_dir():
+            (there / n).mkdir(parents=True)
+            (there / n / NOTE).write_text(f"The map is in 42/media/maps/{n}. The game looks there only when this folder exists.\n", encoding="utf-8")
+    for f in there.glob(f"*/{NOTE}"):  # a map the mod has no more
+        if f.parent.name not in names and len(list(f.parent.iterdir())) == 1:
+            f.unlink()
+            f.parent.rmdir()
+    return names
 
 
 def world_of(mods) -> str | None:

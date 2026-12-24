@@ -2600,27 +2600,48 @@ $('#projGame').onclick = async () => {
   try {
     const r = await api('install_game', {mod_id: S.project.mod_id});
     msg(t('proj.installed', esc(r.name)) + r.steps.map(t => '• ' + esc(t)).join('\n'), 'ok');
-    loadProjects(S.project.mod_id); worldsCheck(S.project.mod_id);
+    loadProjects(S.project.mod_id); worldsAfter(S.project.mod_id);
   } catch (e) { msg(esc(e.message), 'bad'); } finally { busyMod(false); }
 };
 $('#projDoctor').onclick = runDoctor;
 // Worlds that already use the mod: do its changes just appear, must the places seen before be made again, or does it take a new world
-async function worldsCheck(id) {
-  const list = (await api('worlds?mod_id=' + encodeURIComponent(id)).catch(() => ({worlds: []}))).worlds.filter(q => q.level !== 'free');
-  if (!list.length) return;
+const worldShut = q => q.why.some(w => w.id === 'alone' || w.id === 'other' || (w.id === 'town' && (!q.has || q.maps.length))) || (q.server && q.maps.length > 0);   // the button cannot help it
+async function worldsAfter(id) {
+  const all = (await api('worlds?every=1&mod_id=' + encodeURIComponent(id)).catch(() => ({worlds: []}))).worlds, others = all.filter(q => !q.has && !worldShut(q));
+  if (others.length) {   // worlds of a single player where the mod is not on yet
+    const b = document.createElement('button'); b.textContent = t('worlds.addto'); b.onclick = () => worldsShow(id, others, t('worlds.titleadd'));
+    const d = document.createElement('div'); d.className = 'row'; d.append(b); $('#projMsg').append(d);
+  }
+  const mine = all.filter(q => q.has && q.level !== 'free');
+  if (mine.length) worldsShow(id, mine, t('worlds.title'));
+}
+function worldSays(q) {
+  if (q.done) return esc(q.done);
+  const only = q.why.length && q.why.every(w => w.id === 'zones') && !worldShut(q), out = [];
+  if (!q.has) out.push(t('worlds.without'));
+  else if (q.maps.length) out.push(q.server ? t('worlds.nomapserver', esc(q.maps.join(';'))) : t('worlds.nomap'));
+  if (q.why.length) out.push(t(only ? 'worlds.part' : 'worlds.new') + ' ' + q.why.map(w => esc(w.text)).join(' '));
+  if (q.visited || q.basements.added.length) out.push(t(q.has && !q.maps.length ? 'worlds.old' : 'worlds.seen', q.visited, q.basements.added.length));
+  if (q.basements.refused.length) out.push(t('worlds.refused', q.basements.refused.length));
+  return out.join(' ');
+}
+async function worldsShow(id, list, title) {
   const d = document.createElement('dialog'); d.id = 'ask'; d.className = 'wide'; document.body.append(d);
   const show = () => {
-    d.innerHTML = `<h3>${t('worlds.title')}</h3>` + list.map((q, i) => `<div class="item"><div class="t">${esc(q.name)}</div><div class="note">${esc(q.mode)}, ${new Date(q.played * 1000).toLocaleString(LANG === 'en' ? 'en' : 'uk')}</div>` +
-      `<p>${q.done ? esc(q.done) : q.level === 'new' ? t('worlds.new') + ' ' + q.why.map(w => esc(w.text)).join(' ') : t('worlds.old', q.visited, q.basements.added.length)}${!q.done && q.basements.refused.length ? ' ' + t('worlds.refused', q.basements.refused.length) : ''}</p>` +
-      (q.done ? '' : `<div class="row">${q.visited || q.basements.added.length ? `<button data-refresh="${i}">${t('worlds.refresh')}</button>` : ''}<button class="danger" data-renew="${i}">${t('worlds.renew')}</button></div>`) + '</div>').join('') +
+    d.innerHTML = `<h3>${title}</h3>` + list.map((q, i) => `<div class="item"><div class="t">${esc(q.name)}</div><div class="note">${esc(q.mode)}, ${new Date(q.played * 1000).toLocaleString(LANG === 'en' ? 'en' : 'uk')}</div>` +
+      `<p>${worldSays(q)}</p>` +
+      (q.done ? '' : `<div class="row">${!worldShut(q) && (!q.has || q.maps.length || q.visited || q.basements.added.length) ? `<button data-refresh="${i}">${t(!q.has || q.maps.length ? 'worlds.add' : 'worlds.refresh')}</button>` : ''}${q.has ? `<button class="danger" data-renew="${i}">${t('worlds.renew')}</button>` : ''}</div>`) + '</div>').join('') +
       `<div class="msg bad" role="alert"></div><div class="row"><button data-close>${t('worlds.close')}</button></div>`;
     d.querySelector('[data-close]').onclick = () => d.close();
     const run = async (q, path, body, say) => {
       d.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      const m = d.querySelector('.msg'); m.className = 'msg'; m.innerHTML = `<span class="spin"></span>${t('worlds.working')}`;
       try { const r = await api(path, {mod_id: id, mode: q.mode, name: q.name, ...body}); q.done = say(r); show(); }
       catch (e) { show(); d.querySelector('.msg').textContent = e.message; }
     };
-    d.querySelectorAll('[data-refresh]').forEach(b => { b.onclick = async () => { const q = list[+b.dataset.refresh]; if (await sure(t((S.project.new_map ? 'worlds.ask0all' : 'worlds.ask0'), q.name), t('worlds.refresh'))) run(q, 'world_refresh', {}, r => t('worlds.refreshed', r.chunks, r.basements, r.backup)); }; });
+    d.querySelectorAll('[data-refresh]').forEach(b => { b.onclick = async () => { const q = list[+b.dataset.refresh], add = !q.has || q.maps.length > 0;
+      if (await sure(add ? t('worlds.askadd', q.name, q.visited) : t((S.project.new_map ? 'worlds.ask0all' : 'worlds.ask0'), q.name), t(add ? 'worlds.add' : 'worlds.refresh')))
+        run(q, 'world_refresh', {add: !q.has}, r => t(add ? 'worlds.added' : 'worlds.refreshed', r.chunks, r.basements, r.backup)); }; });
     d.querySelectorAll('[data-renew]').forEach(b => { b.onclick = async () => { const q = list[+b.dataset.renew];
       if (await sure(t('worlds.ask1', q.name), t('worlds.yes')) && await sure(t('worlds.ask2', q.name), t('worlds.yes2'))) run(q, 'world_renew', {sure: q.name}, r => t(r.server ? 'worlds.renewedserver' : 'worlds.renewed', r.moved)); }; });
   };

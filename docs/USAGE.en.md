@@ -232,7 +232,10 @@ Items already downloaded are never downloaded twice. Each downloaded mod opens i
 If you already have worlds with this mod, the program shows at once what the changes mean for each of them:
 - nobody has been there yet: the changes just appear, nothing to do;
 - the place has been visited: "Refresh the places seen" lets the game make them anew, the rest of the world stays;
-- a new world is needed (another map, zones): "Make the world anew". The program asks twice and erases nothing: the old world is put away in `%USERPROFILE%\Zomboid\worlded-old-worlds`.
+- the world does not see the map of the mod yet: "Add to this world" (see below);
+- a new world is needed (a separate map, zones): "Make the world anew". The program asks twice and erases nothing: the old world is put away in `%USERPROFILE%\Zomboid\worlded-old-worlds`.
+
+**Adding a town or other map changes to a world already played.** A single player's world keeps the list of its maps from the day it was made, so switching the mod on is not enough: the game does not show the new map. After "Install into the game" press "Add to a world already played…" and pick the world. The program switches the mod on in it, writes the map in and lets the game make again only those visited places where something new appears. What was built there will be gone; the rest of the world and the characters stay. A copy of the changed files is kept in `worlded-old-worlds`. The game must be closed. Such a world has no zones (cattle, animal paths, parking, richer and poorer loot): the game reads them only when a world is made. For a server the map goes into its settings, the line `Map=`.
 
 ## Command line
 

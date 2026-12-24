@@ -466,6 +466,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
                           *objects.write(root, mod_id, p), *owntiles.write(root, p), basements.write_lifts(root, mod_id, lifts)) if f]
         from . import savefix
         savefix.write_plan(root, p)  # moved, demolished or cleared houses
+        newmap.show_maps(root)
         return {"mod": str(root), "files": [str(info)] + ex, "warnings": place,
                 "project_file": str(root / PROJECT_FILE)}
     if not p.get("placements"):
@@ -492,6 +493,7 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
               *owntiles.write(root, p), savefix.write_plan(root, p)):
         if f:
             r["files"].append(f)
+    newmap.show_maps(root)
     r["project_file"] = str(root / PROJECT_FILE)
     r["warnings"] = [*r.get("warnings", []), *place]
     return r

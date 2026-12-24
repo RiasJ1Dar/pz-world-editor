@@ -21,7 +21,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import lotbin, lotsrc, modimport, tileprops
+from . import lotbin, lotsrc, modimport, newmap, tileprops
 from .config import check_readable, check_writable
 from .placement import MODS_DIR
 
@@ -322,6 +322,7 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
     if req:
         lines.append(f"require={req}")
     (v42 / "mod.info").write_text("\n".join(lines + tile_lines) + "\n", encoding="utf-8")
+    newmap.show_maps(out)
     for m in report["maps"]:
         m["compiled"] = any((v42 / "media" / "maps" / m["name"]).glob("*.lotheader"))
     report["ok"] = all(m["compiled"] for m in report["maps"])
