@@ -60,6 +60,12 @@ class Conflicts(unittest.TestCase):
                  cells=[(41, 38)])
         self.assertEqual([k["kind"] for k in modcheck.check([a])["conflicts"]], [])
 
+    def test_a_warning_says_what_to_do(self):
+        a, b = _mod("A", cells=[(x, 1) for x in range(5)]), _mod("B", cells=[(x, 1) for x in range(5)])
+        text = modcheck.check([a, b])["conflicts"][0]["text"]
+        self.assertIn("Світ працюватиме", text)
+        self.assertIn("Поставте вище потрібну", text)
+
     def test_lua_of_another_mod(self):
         # a mod that is not the editor's: its Basements.lua is read for the definitions and spawn locations
         lua = ('local api = Basements.getAPIv1()\n'

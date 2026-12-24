@@ -175,37 +175,37 @@ def _conflicts(mods: list[dict]) -> list[dict]:
                 for bb in b["basements"]:
                     if _hit(_rect(ba), _rect(bb)):
                         add("basements", a, b, [bb["x"], bb["y"]],
-                            f"Підвали модів {a['id']} і {b['id']} накладаються на {bb['x']},{bb['y']}: "
-                            f"гра поставить лише один із них")
+                            f"Підвали модів {a['id']} і {b['id']} накладаються на {bb['x']},{bb['y']}. Світ працюватиме, "
+                            f"але гра поставить лише один із них. Щоб були обидва, перенесіть один")
             for x, y in ((a, b), (b, a)):
                 for e in x["edits"]:
                     for bb in y["basements"]:
                         if _hit(e["rect"], _rect(bb)):
                             add("edit", x, y, [bb["x"], bb["y"]],
                                 f"Мод {x['id']} змінює карту там, де мод {y['id']} ставить підвал "
-                                f"({bb['x']},{bb['y']})")
+                                f"({bb['x']},{bb['y']}). Вхід може опинитися під стіною чи меблями: подивіться це місце в грі або перенесіть підвал")
             both = sorted(set(a["cells"]) & set(b["cells"]))
             if a["cells"] and b["cells"] and (a["alone"] or b["alone"]):
                 x, y = (a, b) if a["alone"] else (b, a)
                 add("worlds", x, y, [c * CELL for c in min(y["cells"])],
-                    f"Мод {x['id']} — окремий світ: карти мода {y['id']} у ньому не буде. Залиште один із них")
+                    f"Мод {x['id']} — окремий світ, тому карти мода {y['id']} у ньому не буде. Залиште ввімкненим лише той із них, у який хочете грати")
                 both = []  # said already: they are never together
             if len(both) > 3:  # a map of a town: one line says it, not hundreds
                 add("cell", a, b, [both[0][0] * CELL, both[0][1] * CELL],
                     f"Карти модів {a['id']} і {b['id']} лежать одна на одній, спільних клітинок: {len(both)}. "
-                    f"Разом вони не працюватимуть: у кожній клітинці діятиме лише та, що вище в Map=")
+                    f"Світ працюватиме, але в цих клітинках буде лише та карта, що вище в Map=. Поставте вище потрібну або залиште одну")
                 both = []
             for cell in both:
                 add("cell", a, b, [cell[0] * CELL, cell[1] * CELL],
-                    f"Моди {a['id']} і {b['id']} обидва замінюють клітинку карти {cell[0]},{cell[1]}: "
-                    f"діятиме лише одна з них (порядок задає Map=)")
+                    f"Моди {a['id']} і {b['id']} обидва змінюють клітинку карти {cell[0]},{cell[1]}. "
+                    f"Світ працюватиме, але в ній буде видно лише мод, що вище в Map=. Поставте вище потрібний")
             for x, y in ((a, b), (b, a)):
                 for bb in x["basements"]:
                     c = (bb["x"] // CELL, bb["y"] // CELL)
                     if c in y["cells"] and c not in x["cells"]:
                         add("foreign_cell", x, y, [bb["x"], bb["y"]],
-                            f"Підвал мода {x['id']} на {bb['x']},{bb['y']} стоїть у клітинці, яку замінює мод "
-                            f"{y['id']}: гра його не поставить, якщо карта цього мода є в Map=")
+                            f"Підвал мода {x['id']} на {bb['x']},{bb['y']} стоїть у клітинці, яку змінює мод {y['id']}. "
+                            f"Поки карта цього мода є в Map=, гра підвалу не поставить. Перенесіть підвал в іншу клітинку")
     return conflicts
 
 

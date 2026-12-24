@@ -1,5 +1,7 @@
 """Maps of real places: reading geographic data, laying it out. No internet: the servers are replaced."""
 import json
+import math
+import random
 import struct
 import sys
 import tempfile
@@ -10,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pzwe import config, osm, placement, realmap, roads  # noqa: E402
+from pzwe import config, osm, outline, placement, realmap, roads  # noqa: E402
 
 _mods = tempfile.TemporaryDirectory(dir=config.RUNS_DIR, prefix="test-")
 _there = mock.patch.object(placement, "MODS_DIR", Path(_mods.name))
@@ -168,6 +170,25 @@ class Layout(unittest.TestCase):
                            ({"lanes:forward": "2", "lanes:backward": "1", "lanes:both_ways": "1"}, 13.8), ({"highway": "service"}, 3.5), ({"highway": "residential", "oneway": "-1"}, 4.2),
                            ({"highway": "motorway", "oneway": "yes"}, 24), ({"junction": "roundabout", "oneway": "no", "lanes:forward": "1"}, 6), ({"lanes": "99"}, 26.6), ({"width": "1000", "est_width": "6"}, 6)):
             self.assertAlmostEqual(realmap.road_width(tags), want, msg=str(tags))
+
+    def test_a_long_slanting_building_goes_in_steps(self):
+        """One building with its walls in steps on its own ground; with a neighbour beside it, it stays straight."""
+        def bar(turn, long=70, wide=14):
+            a = math.radians(turn)
+            return [(x * math.cos(a) - y * math.sin(a) + 128, x * math.sin(a) + y * math.cos(a) + 128)
+                    for x, y in ((-long / 2, -wide / 2), (long / 2, -wide / 2), (long / 2, wide / 2), (-long / 2, wide / 2), (-long / 2, -wide / 2))]
+        for turn in (15, 30, 45, -20, 75, 110):
+            x, y, w, h, cells = outline.stepped(bar(turn))
+            own, stands = outline.squares(bar(turn)), {(round(x - w / 2) + i, round(y - h / 2) + j) for i, j in cells}
+            self.assertGreater(len(own & stands), .8 * len(own), turn)
+            self.assertAlmostEqual(outline.slant(bar(turn)), min(abs(turn) % 90, 90 - abs(turn) % 90), 3)
+        self.assertIsNone(outline.stepped(bar(3)))
+        self.assertIsNone(outline.stepped(bar(30, wide=6)))
+        for others, steps in (([], True), ([(150, 118)], False)):
+            out = {"houses": [], "lots": [], "yard": [], "mids": [(128, 128), *others]}
+            taken = [bytearray(256) for _ in range(256)]
+            self.assertTrue(realmap._block(out, {"industry": []}, {}, "industry", 1, (93, 121, 70, 14), None, [], bar(30), "industrial", taken, 256, 0, 0, random.Random(1)))
+            self.assertEqual([len(q["own"]) > 5 for q in out["houses"]], [steps])
 
     def test_frame_there_and_back(self):
         f = realmap.Frame(LAT, LON, 512, 1.5, 23)

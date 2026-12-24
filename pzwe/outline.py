@@ -210,6 +210,40 @@ def _turn(ring: list) -> tuple[float, float, list]:
     return best or ((x1 - x0) * (y1 - y0), 0.0, ring)
 
 
+def slant(ring: list) -> float:
+    """How far from the axes its walls go, in degrees: 0…45."""
+    a = abs(math.degrees(_turn(ring)[1])) % 90
+    return min(a, 90 - a)
+
+
+def stepped(ring: list, less: int = 0) -> tuple[float, float, int, int, frozenset] | None:
+    """A long straight building that slants, as one building whose walls go in steps along its slant: (centre x, centre y, width,
+    height, its squares). less: so many squares narrower, for a neighbour that stands close. None when its steps would be too small
+    or its parts would hardly touch."""
+    _, a, q = _turn(ring)
+    x0, y0, x1, y1 = _box(q)
+    c = tuple(sum(v) / 2 for v in zip(_box(ring)[:2], _box(ring)[2:]))
+    mid = _turned([((x0 + x1) / 2, (y0 + y1) / 2)], -a, c)[0]
+    flat = x1 - x0 >= y1 - y0  # its length goes along x
+    long, wide = max(x1 - x0, y1 - y0), min(x1 - x0, y1 - y0)
+    run, rise, deep = long * math.cos(a), long * abs(math.sin(a)), round(wide / math.cos(a)) - less
+    step = min(deep - 5, max(3, deep / 2))  # what one part is moved from the next by
+    if step < 3 or rise < 2 * step:
+        return None
+    k = math.ceil(rise / step)
+    if run / k < 5:
+        return None
+    up = (-a > 0) == flat  # the way it slants: along the length to greater x and y, or against each other
+    cells = set()
+    for i in range(k):
+        lo, off = round(run * i / k), round(rise * (i if up else k - 1 - i) / k)
+        cells |= {(u, v) for u in range(lo, round(run * (i + 1) / k)) for v in range(off, off + deep)}
+    if not flat:
+        cells = {(v, u) for u, v in cells}
+    w, h = max(p[0] for p in cells) + 1, max(p[1] for p in cells) + 1
+    return mid[0], mid[1], w, h, frozenset(cells)
+
+
 def fit(ring: list, least: float = .4) -> tuple[float, float, int, int, frozenset | None]:
     """(centre x, centre y, width, height, the squares of the shape or None for a rectangle). The building is turned, by 45
     degrees at most, until its walls go along the axes. least: a shape that fills less of its box is drawn as the box."""

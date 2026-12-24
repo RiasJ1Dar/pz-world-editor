@@ -1201,6 +1201,8 @@ GUESS = "worlded:floors"  # floors of a block nobody has counted, from the block
 YARD = "worlded:yard"  # the building goes all round a yard
 RING = "worlded:ring"  # the outline of a block of flats or a big hall as the map has it
 WORK = "worlded:works"  # seen by the satellites: "yes" a building where nobody lives, "no" one with homes
+LONG = 40  # squares: a plain building longer than this and really slanting, whose ends leave its place when it is turned straight, is built in steps
+SLANT = 12  # degrees
 TOWER = 32  # squares: the longest side of a block of flats with one stairwell or two
 
 
@@ -1405,6 +1407,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                                      next(h for h in out["houses"][first:] if ours(h)))["bbox"]
                 out.setdefault("stations", []).append((x - x0, y - y0, w, h_))
 
+    out["mids"] = [(q[4][0] + q[4][2] / 2, q[4][1] + q[4][3] / 2) for q in want]
     for i, (_, kind, fl, rich, box, serve, shape, t) in enumerate(want[:top]):
         tag = t["building"]
         if not i % 200:
@@ -1453,6 +1456,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     out["houses"] = [h for h in out["houses"] if ours(h)]
     out["count"]["needs"] = dict(sorted(out["needs"].items(), key=lambda q: -q[1]))
     out.pop("alike", None)
+    del out["mids"]
     out["count"] |= {"houses": len(out["houses"]), "tall": sum(h["floors"] > 2 for h in out["houses"]), "drawn": len(plans_),
                      "rich": sum(h.get("wealth") == "rich" for h in out["houses"]), "poor": sum(h.get("wealth") == "poor" for h in out["houses"])}
 
@@ -1524,12 +1528,31 @@ def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
 
     def size() -> int:
         return sum(len(outline.cells(h["own"][5])) if len(h.get("own", ())) > 5 else h["bbox"][2] * h["bbox"][3] for h in out["houses"][was[0]:])
+
+    def covers() -> int:
+        """How many squares of its own ground the building stands on."""
+        got = 0
+        for h in out["houses"][was[0]:]:
+            x, y, w, k = h["bbox"]
+            form = outline.cells(h["own"][5]) if len(h.get("own", ())) > 5 else ((i, j) for i in range(w) for j in range(k))
+            got += sum((x - x0 + i, y - y0 + j) in own for i, j in form)
+        return got
     good = _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y0, rnd)
-    if (first := size()) >= .7 * len(own):
+    first, stands = size(), covers()
+    slant = not shape and max(box[2:]) >= LONG and stands < .62 * len(own) and outline.slant(ring) >= SLANT
+    if first >= .7 * len(own) and not slant:
         return good
     rows, had = [bytes(taken[y][a:c]) for y in range(b, d)], back()
     name = "boxes" if tag == "garages" else kind if kind in OWN else "shop"
-    if _in_steps(out, plans_, "+".join([name, *serve]), max(1, fl), own, taken, n, x0, y0, rnd) and size() > 1.15 * first:
+    if slant and name not in ("flats", "boxes"):  # one building with its walls in steps
+        for less in (0, 2, 4):
+            if (q := outline.stepped(ring, less)) and max(q[2:4]) <= plangen.BIG \
+                    and sum(abs(x - q[0]) < q[2] / 2 + 2 and abs(y - q[1]) < q[3] / 2 + 2 for x, y in out["mids"]) < 2 \
+                    and _exact(out, pools, plans_, kind, fl, (q[0] - q[2] / 2, q[1] - q[3] / 2, *q[2:4]), q[4], serve, tag, taken, n, x0, y0, rnd) \
+                    and size() > .7 * first and covers() > 1.25 * stands:
+                return True
+            back()
+    if first < .7 * len(own) and _in_steps(out, plans_, "+".join([name, *serve]), max(1, fl), own, taken, n, x0, y0, rnd) and size() > 1.15 * first:
         return True
     back()
     for q, v in zip(lists, had):

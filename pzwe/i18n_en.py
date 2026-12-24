@@ -504,20 +504,19 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Зону {} не перевірено: вона далеко від гравця.": "Zone {0} was not checked: it is far from the player.",
     "Зона {} ({}) є в грі.": "Zone {0} ({1}) is in the game.",
     "Зони {} ({}) у грі не видно.": "Zone {0} ({1}) is not in the game.",
-    "Підвали модів {} і {} накладаються на {},{}: гра поставить лише один із них":
-        "The basements of mods {0} and {1} overlap at {2},{3}: the game places only one of them",
-    "Мод {} змінює карту там, де мод {} ставить підвал ({},{})":
-        "Mod {0} changes the map where mod {1} places a basement ({2},{3})",
-    "Карти модів {} і {} лежать одна на одній, спільних клітинок: {}. Разом вони не працюватимуть: у кожній клітинці діятиме лише та, що вище в Map=":
-        "The maps of the mods {0} and {1} lie on each other, cells in common: {2}. They will not work together: in each cell only the one higher in Map= counts",
+    "Підвали модів {} і {} накладаються на {},{}. Світ працюватиме, але гра поставить лише один із них. Щоб були обидва, перенесіть один":
+        "The basements of {0} and {1} overlap at {2},{3}. The world will work, but the game places only one of them. To have both, move one",
+    "Мод {} змінює карту там, де мод {} ставить підвал ({},{}). Вхід може опинитися під стіною чи меблями: подивіться це місце в грі або перенесіть підвал":
+        "{0} changes the map where {1} places a basement ({2},{3}). Its entrance may end up under a wall or furniture: look at the place in the game or move the basement",
+    "Карти модів {} і {} лежать одна на одній, спільних клітинок: {}. Світ працюватиме, але в цих клітинках буде лише та карта, що вище в Map=. Поставте вище потрібну або залиште одну":
+        "The maps of {0} and {1} lie on each other, cells in common: {2}. The world will work, but these cells show only the map that is higher in Map=. Put the one you need higher or keep one",
     "У цьому місці немає клітинок вашої карти": "There are no cells of your map in this place",
-    "Мод {} — окремий світ: карти мода {} у ньому не буде. Залиште один із них":
-        "Mod {0} is a separate world: the map of mod {1} will not be in it. Keep one of them",
-    "Моди {} і {} обидва замінюють клітинку карти {},{}: діятиме лише одна з них (порядок задає Map=)":
-        "Mods {0} and {1} both replace map cell {2},{3}: only one of them takes effect (Map= sets the order)",
-    "Підвал мода {} на {},{} стоїть у клітинці, яку замінює мод {}: гра його не поставить, якщо карта цього мода є в Map=":
-        "The basement of mod {0} at {1},{2} is in a cell that mod {3} replaces: the game will not place it "
-        "if that mod's map is in Map=",
+    "Мод {} — окремий світ, тому карти мода {} у ньому не буде. Залиште ввімкненим лише той із них, у який хочете грати":
+        "{0} is a separate world, so the map of {1} will not be in it. Keep on only the one you want to play",
+    "Моди {} і {} обидва змінюють клітинку карти {},{}. Світ працюватиме, але в ній буде видно лише мод, що вище в Map=. Поставте вище потрібний":
+        "{0} and {1} both change the map cell {2},{3}. The world will work, but the cell shows only the mod that is higher in Map=. Put the one you need higher",
+    "Підвал мода {} на {},{} стоїть у клітинці, яку змінює мод {}. Поки карта цього мода є в Map=, гра підвалу не поставить. Перенесіть підвал в іншу клітинку":
+        "The basement of {0} at {1},{2} stands in a cell that {3} changes. While the map of that mod is in Map=, the game will not place it. Move the basement to another cell",
     "Тіло запиту — не JSON: {}": "The request body is not JSON: {0}",
     "На місці {} стоїть: {}. Виберіть вільніше місце.": "At the place of {0} there is: {1}. Choose a freer place.",
     "Не знайдено теку гри {}: запустіть Project Zomboid хоч раз і повторіть.":

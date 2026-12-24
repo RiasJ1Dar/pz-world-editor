@@ -49,6 +49,10 @@
 | **Бібліотека Steam Workshop** | **Проєкт = мод** |
 | ![Бібліотека Workshop](docs/images/09-workshop.png) | ![Проєкт](docs/images/05-project.png) |
 
+**Справжнє містечко, перенесене в гру** (дані карти © OpenStreetMap contributors, ODbL)
+
+![Нижанковичі в редакторі](docs/images/13-town.jpg)
+
 Мапа, тайли й спрайти на знімках — з гри Project Zomboid (© The Indie Stone). Програма бере їх з вашої встановленої гри і з собою не поширює.
 
 ### Як це влаштовано
