@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -176,12 +177,14 @@ def joined(d: Path) -> None:
 
 
 def _same(about: dict) -> bytes:
-    """What a part is made from besides its own file: the map as a whole, this program, the tiles of the game."""
+    """What a part is made from besides its own file: the map as a whole, this program, the tiles of the game and the map its houses are from."""
     from . import __version__, realmap
     from .config import GAME_DIR
     m = {k: v for k, v in about["m"].items() if k not in ("city", "real")}  # what came of the real place is in the file of the part
     code = "" if getattr(sys, "frozen", False) else hashlib.sha1(b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.glob("*.py")))).hexdigest()
     game = [[f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in sorted((GAME_DIR / "media" / "tile_definitions").glob("*.tiles"))]
+    folder = basecell.game_dir(about["map"])
+    game += sorted([q.name, q.stat().st_size, q.stat().st_mtime_ns] for q in os.scandir(folder) if q.name.endswith((".lotheader", ".lotpack"))) if folder.is_dir() else []
     return json.dumps([m, about["mod_id"], about["map"], __version__, realmap.MADE, code, game], sort_keys=True, ensure_ascii=False).encode()
 
 

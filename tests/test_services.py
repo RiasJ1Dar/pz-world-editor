@@ -92,6 +92,20 @@ class Tour(unittest.TestCase):
         self.assertEqual(sorted(q["kind"] for q in got), ["church", "home", "tall"])
         self.assertEqual(next(q["x"] for q in got if q["kind"] == "church"), 905)
 
+    def test_a_town_with_nothing_to_look_at(self):
+        with mock.patch.object(tour, "buildings", return_value=[{**self.HOUSES[0], "top": 2, "rooms": {}}]), mock.patch.object(tour, "_is", return_value=None):
+            self.assertEqual(tour.stops(Path(".")), [])
+
+    def test_stopped_before_the_first_look(self):
+        g = mock.Mock(cmd=mock.Mock(return_value={"ok": True, "answer": ""}), shot=mock.Mock(return_value={}))
+        self.assertEqual(tour._look(g, "a", {"kind": "home", "x": 1, "y": 1, "z": 0, "top": 0}, 0, lambda: True)["problems"], ["loading"])
+
+    def test_nothing_goes_into_a_cell_the_town_does_not_have(self):
+        taken = [[0] * 512 for _ in range(512)]
+        taken[300][300] = 1
+        realmap._outside({"shape": ["11", "10"]}, taken, 512)
+        self.assertEqual((taken[255][300], taken[300][255], taken[300][256], taken[300][300], taken[511][511]), (0, 0, 3, 1, 3))
+
     def test_an_answer_of_the_game_is_read(self):
         s = tour.read("at=5,5|squares=3249|nofloor=2|stairs=3|badstairs=1|where=5,6,0;|containers=9|empty=4|items=20|cars=1|zombies=7|fps=60|rooms=church:2:0;-:1:3;")
         self.assertEqual((s["bad_stairs"], s["where"], s["rooms"]["church"]), (1, [[5, 6, 0]], [2, 0]))

@@ -109,6 +109,8 @@ def stops(folder, most: int = STOPS, spawn: tuple | None = None, cars: tuple | N
         away = lambda at: min((math.dist(at, (q["x"], q["y"])) for q in got), default=APART)  # noqa: E731
         at, b = max(found, key=lambda v: (min(APART, away(v[0])), v[1]["top"] if kind == "tall" else 0, dense(v[0]), v[0]))
         got.append({"kind": kind, "x": at[0], "y": at[1], "z": 0, "top": b["top"]})
+    if not got:
+        return []
     here, way = spawn or (got[0]["x"], got[0]["y"]), []
     while got:
         way.append(got.pop(min(range(len(got)), key=lambda i: math.dist(here, (got[i]["x"], got[i]["y"])))))
@@ -148,6 +150,12 @@ def problems(s: dict) -> list[str]:
     return out
 
 
+def _errors(g, sid: str) -> list[str]:
+    from . import gamerun
+    log = g._get(sid)["profile"] / "console.txt"
+    return gamerun.findings(log)[:12] if log.exists() else []
+
+
 def walk(mods: list[str], way: list[dict], tell=lambda n, stop: None, halted=lambda: False) -> dict:
     """Start the game, go round, stop the game. {stops, errors: lines of its log, zombies, state}."""
     from . import game_session as g
@@ -160,7 +168,7 @@ def walk(mods: list[str], way: list[dict], tell=lambda n, stop: None, halted=lam
         if halted():
             raise gamerun.Halted("Перевірку в грі зупинено")
         if s["state"] != "running":
-            return {"stops": [], "state": s["state"], "errors": [], "zombies": 0}
+            return {"stops": [], "state": s["state"], "errors": _errors(g, sid), "zombies": 0}
         g.cmd(sid, "ui off")
         g.cmd(sid, READY)
         for i, q in enumerate(way):
@@ -173,15 +181,14 @@ def walk(mods: list[str], way: list[dict], tell=lambda n, stop: None, halted=lam
         state = g.info(sid)["state"]
     finally:
         g.stop(sid)
-    log = g._get(sid)["profile"] / "console.txt"
     return {"stops": seen, "state": "done" if len(seen) == len(way) and state == "running" else "closed",
-            "errors": gamerun.findings(log)[:12] if log.exists() else [], "zombies": max((q.get("zombies", 0) for q in seen), default=0)}
+            "errors": _errors(g, sid), "zombies": max((q.get("zombies", 0) for q in seen), default=0)}
 
 
 def _look(g, sid: str, q: dict, i: int, halted) -> dict:
     g.cmd(sid, RUN)
     g.cmd(sid, f"tp {q['x']} {q['y']} {q['z']}")
-    ask, before, got, end = "lua " + " ".join((PROBE % (LOOK, min(q["top"], 12))).split("\n")), None, {}, time.monotonic() + 30
+    ask, before, got, end = "lua " + " ".join((PROBE % (LOOK, min(q["top"], 12))).split("\n")), None, {**read(""), "error": ""}, time.monotonic() + 30
     while time.monotonic() < end and not halted():  # until all is there and nothing more is being added
         time.sleep(3)
         r = g.cmd(sid, ask, 40)

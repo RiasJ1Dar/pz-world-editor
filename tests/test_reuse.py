@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pzwe import bigmap  # noqa: E402
@@ -46,6 +47,16 @@ class Reuse(unittest.TestCase):
         (a / "world_40_7.lotpack").unlink()
         d = self.base("b", {"0-0": "same"}, False)
         self.assertEqual((bigmap.reuse(d), bigmap.left(d)), (0, ["0-0"]))
+
+    def test_another_version_of_the_game_map_is_another_part(self):
+        about = {"m": {"cells": [1, 1, 1, 1]}, "mod_id": "A", "map": "M"}
+        f = self.root / "1_1.lotheader"
+        f.write_bytes(b"1")
+        with mock.patch.object(bigmap.basecell, "game_dir", return_value=self.root):
+            was = bigmap._same(about)
+            self.assertEqual(bigmap._same(about), was)
+            f.write_bytes(b"22")
+            self.assertNotEqual(bigmap._same(about), was)
 
     def test_luck_belongs_to_the_place(self):
         a, b = Dice(5), Dice(5)

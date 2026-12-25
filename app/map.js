@@ -22,6 +22,7 @@ function renderMap() {
   };
   $('#nmPart').insertAdjacentHTML('afterend', `<button id="nmTour" title="${esc(t('tour.hint'))}">${t('tour.button')}</button>`);
   $('#nmTour').onclick = async () => {
+    if (S.testing) return tab('project');  // its progress and the button that stops it are there
     const mod = S.project.mod_id;
     try { const job = await api('tour', {mod_id: mod}); testFollow(job.id, mod, 0, true); tab('project'); } catch (e) { msg(esc(e.message), 'bad'); }
   };

@@ -1001,6 +1001,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                 for y in range(max(b - y0, 0), min(d - y0 + 1, n)):
                     for x in range(max(a - x0, 0), min(c - x0 + 1, n)):
                         taken[y][x] = taken[y][x] or 2
+        _outside(m, taken, n)
         out["count"]["pumps"] = parking.pumps(out, out.pop("stations", []), pen, taken, x0, y0, luck)
         out["count"]["cars"] = parking.places(out, _blocks, pen, taken, r["scale"], _most(400, n), x0, y0, luck)
         out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, Dice(m["seed"] * 31 + 7))
@@ -1316,6 +1317,14 @@ def _storeys(homes: list, scale: float) -> None:
         n = some[len(some) // 2] if len(some) > 2 else usual
         for i in parts[v] if n else ():
             homes[i] = homes[i][0], {**homes[i][1], GUESS: str(n)}
+
+
+def _outside(m: dict, taken: list, n: int) -> None:
+    """Nothing is put into the cells a town of a shape does not have: only a half of it would be there."""
+    for j, row in enumerate(m.get("shape") or []):
+        for i in (i for i, v in enumerate(row) if v != "1"):
+            for y in range(j * C, min((j + 1) * C, n)):
+                taken[y][i * C:(i + 1) * C] = [v or 3 for v in taken[y][i * C:(i + 1) * C]]
 
 
 def _mid(box: tuple) -> tuple[float, float]:
