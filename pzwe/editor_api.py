@@ -1547,7 +1547,10 @@ def _copy_into_game(src: Path, name: str) -> dict:
     free = shutil.disk_usage(config.PLAYER_PROFILE).free
     if need > free + old:
         raise ValueError(f"Не вистачає місця на диску гри: потрібно {need // 10**6} МБ, вільно {(free + old) // 10**6} МБ")
-    backup = None
+    backup, aside = None, config.PLAYER_PROFILE / f"worlded-aside-{name}"  # beside mods: the game does not look there
+    if aside.exists():  # the program was closed half way through a copy: the old mod is still whole there
+        shutil.rmtree(dest, ignore_errors=True)
+        aside.rename(dest)
     if dest.exists():
         for f in dest.rglob("*"):
             if f.is_file():
@@ -1558,17 +1561,32 @@ def _copy_into_game(src: Path, name: str) -> dict:
         kept, at = config.ZOMBOID_ROOT / "temp" / "worlded-backups" / "game-mods" / name, time.time()
         while (backup := kept / time.strftime("%Y%m%d-%H%M%S", time.localtime(at))).exists():
             at += 1
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(dest, backup)
-        shutil.rmtree(dest)
+        part = backup.with_name("part")  # half a copy never gets a name that counts
+        shutil.rmtree(part, ignore_errors=True)
+        try:
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(dest, part)
+            part.rename(backup)
+        except OSError as e:
+            shutil.rmtree(part, ignore_errors=True)
+            raise ValueError(f"Мод у грі не змінено: не вдалося зробити копію старої версії ({e.strerror or e})") from e
+        try:
+            dest.rename(aside)
+        except OSError as e:
+            raise ValueError("Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть") from e
+        if need > free:  # room for one of them only; the backup has the old one
+            shutil.rmtree(aside, ignore_errors=True)
     mods.mkdir(parents=True, exist_ok=True)
     try:
         shutil.copytree(src, dest, ignore=skip)
     except OSError as e:  # half a mod is worse than the old one
         shutil.rmtree(dest, ignore_errors=True)
-        if backup:
+        if aside.exists():
+            aside.rename(dest)
+        elif backup:
             shutil.copytree(backup, dest)
         raise ValueError(f"Мод не вдалося скопіювати в гру ({e.strerror or e}). Попередню версію повернуто") from e
+    shutil.rmtree(aside, ignore_errors=True)
     if backup:
         for f in sorted(d for d in backup.parent.iterdir() if d.is_dir() and re.fullmatch(r"\d{8}-\d{6}", d.name))[:-3]:  # the three newest are enough
             shutil.rmtree(f, ignore_errors=True)
@@ -1594,6 +1612,18 @@ def world_refresh(mod_id: str, mode: str, name: str, add: bool = False) -> dict:
     window's button."""
     from . import worlds
     return worlds.refresh(mode, name, mod_id, worlds.plan(mod_id), add=add)
+
+
+def world_copies() -> dict:
+    """The copies of worlds kept by world_refresh and world_renew: when, how big, and whether each can come back now (why is empty)."""
+    from . import worldcopies
+    return worldcopies.copies()
+
+
+def world_restore(mode: str, name: str, copy: str, sure: str = "") -> dict:
+    """Bring a world back from such a copy; only for the window's button with its question."""
+    from . import worldcopies
+    return worldcopies.restore(mode, name, copy, sure)
 
 
 def install_to_game(mod_id: str) -> dict:

@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 # these make sense only in an open window, or ask there twice before something is lost
-WINDOW = {"ping", "goto", "goto_poll", "shutdown", "i18n_missing", "world_renew", "job", "job_stop", "setup_start",
+WINDOW = {"ping", "goto", "goto_poll", "shutdown", "i18n_missing", "world_renew", "world_restore", "job", "job_stop", "setup_start",
           "workshop_status", "mod_convert_status"}
 EVERY = 1.0  # seconds between two looks at a long work
 

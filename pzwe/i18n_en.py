@@ -236,6 +236,17 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     # worlds that already use the mod (worlds.py, savefix.py)
     "Немає такого світу: {}": "There is no such world: {0}",
     "{}: це посилання на іншу теку, його не чіпаємо": "{0}: this is a link to another folder, it is left alone",
+    "Світ не змінено. На диску замало місця для копії: потрібно {} МБ, вільно {} МБ": "The world is not changed. The disk has too little room for the copy: {0} MB needed, {1} MB free",
+    "Світ не змінено: не вдалося зробити копію ({})": "The world is not changed: the copy could not be made ({0})",
+    "Світ змінено лише частково: файлів, які не вдалося повернути, {}. Не заходьте в нього: закрийте гру або сервер і скопіюйте файли назад із {}":
+        "The world is changed only in part: {0} files could not be put back. Do not enter it: close the game or the server and copy the files back from {1}",
+    "Повернення світу треба підтвердити": "Bringing a world back has to be confirmed",
+    "Немає такої копії: {}": "No such copy: {0}",
+    "Цю копію зробила старіша версія програми, без опису змін: її можна повернути лише вручну, скопіювавши файли":
+        "This copy was made by an older version of the program, without a list of the changes: it can only be brought back by hand, by copying the files",
+    "Цю копію вже повернуто": "This copy has already been brought back",
+    "Ця копія належить іншому світу з такою самою назвою": "This copy belongs to another world of the same name",
+    "Спершу поверніть новішу копію цього світу": "Bring back the newer copy of this world first",
     "Світ не змінено, старі файли повернуто: {}": "The world is not changed, the old files are put back: {0}",
     "Спершу додайте карту в налаштування сервера, рядок Map=: {}": "First add the map to the settings of the server, the line Map=: {0}",
     "Цей світ зроблено на іншій карті, без карти гри.": "This world was made on another map, without the map of the game.",
@@ -794,6 +805,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Не вистачає місця на диску гри: потрібно {} МБ, вільно {} МБ": "Not enough room on the disk of the game: {0} MB needed, {1} MB free",
     "Мод ще не збережено: {}. Натисніть «Зберегти мод» і повторіть": "The mod is not saved yet: {0}. Press \"Save mod\" and try again",
     "Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть": "The game is holding the files of this mod. Close Project Zomboid and try again",
+    "Мод у грі не змінено: не вдалося зробити копію старої версії ({})": "The mod in the game is not changed: the old version could not be copied ({0})",
     "Мод не вдалося скопіювати в гру ({}). Попередню версію повернуто": "The mod could not be copied into the game ({0}). The version before is back in its place",
     "Програма ще зайнята попереднім завданням: дочекайтеся кінця або зупиніть його": "The program is still busy with the last job: wait for its end or stop it",
     "Бракує пам'яті. Закрийте інші програми й натисніть «Продовжити»: зроблене збережено": "Not enough memory. Close other programs and press “Go on”: what is done is kept",

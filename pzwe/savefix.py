@@ -25,7 +25,7 @@ import struct
 from pathlib import Path
 
 from . import basements
-from .config import GAME_DIR, check_writable
+from .config import GAME_DIR, check_writable, swap
 
 RESET_FILE = "worlded-reset.json"  # 42/<this> in a built mod
 MAGIC = b"BSMT"
@@ -320,16 +320,31 @@ def merge(data: bytes, recs: list[dict]) -> tuple[bytes, dict]:
     return write_basements(d), {"added": added, "present": present, "refused": refused}
 
 
-def apply(save: Path, pl: dict, dry_run: bool = True, allowed: bool = False) -> dict:
-    """Apply a plan to a save folder (only a copy in the work folder: check_writable; allowed: worlds.refresh, where the user said yes and
-    the old files are copied). The reference for PZ Server Studio, which does the same on a stopped server's save after a backup."""
-    save, own = Path(save), Path if allowed else check_writable
+def unmerge(data: bytes, recs: list[dict]) -> bytes:
+    """A map_basements.bin without these basements of a plan: the way back from merge()."""
+    d, flat = read_basements(data), lambda q: json.dumps(q, sort_keys=True)
+    gone = {(r["name"], r["x"], r["y"], r["z"]) for r in recs}
+    d["placements"] = [p for p in d["placements"] if (p["name"], p["x"], p["y"], p["z"]) not in gone]
+    rooms = [flat(r["rooms"]) for r in recs if r["rooms"]]
+    for i in range(len(d["buildings"]) - 1, -1, -1):  # ours were put at the end
+        if (q := flat(d["buildings"][i])) in rooms:
+            rooms.remove(q)
+            del d["buildings"][i]
+    return write_basements(d)
+
+
+def apply(save: Path, pl: dict, dry_run: bool = True) -> dict:
+    """Apply a plan to a save folder (only a copy in the work folder: check_writable; a player's world is
+    changed by worlds.refresh, with a copy of the old files). The reference for PZ Server Studio, which does the same on a stopped server's save after a backup."""
+    save, own = Path(save), check_writable
     mb = save / "map_basements.bin"
     out = {"basements": {"added": [], "present": [], "refused": []}, "chunks_deleted": []}
     if pl["basements"] and mb.exists():
         new, out["basements"] = merge(mb.read_bytes(), pl["basements"])
         if not dry_run and out["basements"]["added"]:
-            own(mb).write_bytes(new)
+            t = own(mb).with_name(mb.name + ".new")
+            t.write_bytes(new)  # never half a file in its place
+            swap(t, mb)
     for f in visited(save, pl):
         out["chunks_deleted"].append(f.relative_to(save).as_posix())
         if not dry_run:

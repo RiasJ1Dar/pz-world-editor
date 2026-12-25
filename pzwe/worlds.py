@@ -7,15 +7,14 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import struct
 import time
 from pathlib import Path
 
-from . import config, savefix
+from . import config, savefix, worldcopies
 from .basecell import MAP as OWN
 
-OLD = "worlded-old-worlds"  # beside Saves: whole worlds put away by renew()
+OLD = worldcopies.OLD
 MULTI = "Multiplayer"
 NOTE = "worlded.json"  # in a world: {mod id: {map, zones, marks}} of the plan (savefix.plan) that refresh() has brought into it
 
@@ -169,7 +168,7 @@ def renew(mode: str, name: str, mod_id: str, sure: str = "", profile: Path | Non
     root = Path(profile or config.PLAYER_PROFILE)
     d = _find(mode, name, mod_id, root)
     _free(d)
-    to = root / OLD / mode / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    to = worldcopies.folder(root, mode, name)
     to.parent.mkdir(parents=True, exist_ok=True)
     try:
         d.rename(to)
@@ -201,10 +200,16 @@ def _with_mods(d: Path, ids: list[str]) -> bytes:
     return (t[:m.end()] + "".join(f"    mod = {slash}{i},\n" for i in ids) + t[m.end():]).encode("utf-8")
 
 
+def _without_mods(d: Path, ids: list[str]) -> bytes:
+    """mods.txt of a world without these mods."""
+    t = (d / "mods.txt").read_text(encoding="utf-8", errors="replace")
+    return re.sub(r"^[ \t]*mod\s*=\s*\\?(" + "|".join(map(re.escape, ids)) + r")\s*,[ \t]*\r?\n", "", t, flags=re.M).encode("utf-8")
+
+
 def refresh(mode: str, name: str, mod_id: str, pl: dict, profile: Path | None = None, add: bool = False) -> dict:
     """Let a world take the changes of the mod: its map goes into the world's list of maps, the chunks seen before are forgotten (the
     game makes them again) and new basements are written in. add: switch the mod on in this world first. The files it touches are
-    copied first; when anything fails they are put back."""
+    copied first; when anything fails they are put back (worldcopies.change), and worldcopies.restore undoes it later."""
     root = Path(profile or config.PLAYER_PROFILE)
     d = _find(mode, name, mod_id, root, add)
     _free(d)
@@ -215,30 +220,17 @@ def refresh(mode: str, name: str, mod_id: str, pl: dict, profile: Path | None = 
         raise ValueError("Цей світ зроблено на іншій карті, без карти гри.")
     pl = _for(d, mod_id, pl)
     mods = [i for i in _needs(mod_id, root) if i not in _mods(d)] if mode != MULTI else []
-    new = {NOTE: json.dumps(note, indent=1).encode("utf-8"),  # all is ready before the first file of the world changes
-           **({"map_ver.bin": _with_maps(d, maps + _list(d))} if maps else {}), **({"mods.txt": _with_mods(d, mods)} if mods else {})}
-    files = savefix.visited(d, pl) + [f for n in ("map_basements.bin", "map_ver.bin", "mods.txt", NOTE) if (f := d / n).exists()]
-    back = root / OLD / mode / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}-chunks"
-    for f in files:
-        to = back / f.relative_to(d)
-        to.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(f, to)
-    if not (d / NOTE).exists():  # whoever copies these files back gets the world as it was, without the note too
-        back.mkdir(parents=True, exist_ok=True)
-        (back / NOTE).write_text("{}", encoding="utf-8")
-    try:
-        r = savefix.apply(d, pl, dry_run=False, allowed=True)
-        for n, b in new.items():
-            t = d / (n + ".new")
-            t.write_bytes(b)
-            config.swap(t, d / n)
-    except OSError as e:
-        for f in [f for f in back.rglob("*") if f.is_file()]:
-            shutil.copy2(f, d / f.relative_to(back))
-        for n in new:
-            (d / (n + ".new")).unlink(missing_ok=True)
-        raise ValueError(f"Світ не змінено, старі файли повернуто: {e}") from None
-    return {"name": name, "maps": maps, "mods": mods, "chunks": len(r["chunks_deleted"]), "basements": len(r["basements"]["added"]), "refused": r["basements"]["refused"],
+    r = savefix.apply(d, pl)  # only looks
+    f = d / "map_basements.bin"
+    have = savefix.read_basements(f.read_bytes())["placements"] if pl["basements"] and f.exists() else None
+    no = {(q["name"], q["x"], q["y"]) for q in [*(have or []), *r["basements"]["refused"]]}
+    added = [q for q in pl["basements"] if (q["name"], q["x"], q["y"]) not in no] if have is not None else []
+    new = {NOTE: json.dumps(note, indent=1).encode("utf-8"), **({"map_ver.bin": _with_maps(d, maps + _list(d))} if maps else {}),
+           **({"mods.txt": _with_mods(d, mods)} if mods else {}), **({f.name: savefix.merge(f.read_bytes(), added)[0]} if added else {})}
+    back = worldcopies.folder(root, mode, name, "-chunks")
+    worldcopies.change(d, back, new, savefix.visited(d, pl), {"mod": mod_id, "born": worldcopies.born(d), "maps": maps, "mods": mods, "note": _note(d).get(mod_id),
+                                                             "basements": added, "plan": {k: pl[k] for k in ("chunks", "cells") if k in pl}})
+    return {"name": name, "maps": maps, "mods": mods, "chunks": len(r["chunks_deleted"]), "basements": len(added), "refused": r["basements"]["refused"],
             "backup": str(back)}
 
 

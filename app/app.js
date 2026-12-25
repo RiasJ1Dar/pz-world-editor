@@ -2614,6 +2614,7 @@ async function worldsAfter(id) {
   }
   const mine = all.filter(q => q.has && q.level !== 'free');
   if (mine.length) worldsShow(id, mine, t('worlds.title'));
+  copiesOffer();
 }
 function worldSays(q) {
   if (q.done) return esc(q.done);
@@ -2625,14 +2626,41 @@ function worldSays(q) {
   if (q.basements.refused.length) out.push(t('worlds.refused', q.basements.refused.length));
   return out.join(' ');
 }
+async function copiesOffer() {   // a way back, if there is anything to come back from
+  const r = await api('world_copies').catch(() => ({copies: []}));
+  if (!r.copies.length || $('#projMsg [data-copies]')) return;
+  const b = document.createElement('button'), d = document.createElement('div'); b.dataset.copies = 1; b.textContent = t('copies.open'); b.onclick = copiesShow;
+  d.className = 'row'; d.append(b); $('#projMsg').append(d);
+}
+const megs = n => n < 1e6 ? t('copies.small') : t('copies.mb', Math.round(n / 1e6).toLocaleString(LANG === 'en' ? 'en' : 'uk'));
+async function copiesShow() {
+  const d = document.createElement('dialog'); d.id = 'ask'; d.className = 'wide'; document.body.append(d);
+  const show = async (say, cls) => {
+    let r; try { r = await api('world_copies'); } catch (e) { r = {copies: [], bytes: 0, folder: ''}; say = e.message; cls = 'bad'; }
+    d.innerHTML = `<h3>${t('copies.title')}</h3>` + (r.copies.length ? `<p class="note">${t('copies.where', megs(r.bytes), esc(r.folder))}</p>` : `<p>${t('copies.none')}</p>`) +
+      r.copies.map((q, i) => `<div class="item"><div class="t">${esc(q.name)}</div><div class="note">${esc(q.mode)}, ${new Date(q.at * 1000).toLocaleString(LANG === 'en' ? 'en' : 'uk')}, ${megs(q.bytes)}</div>` +
+        `<p>${t(q.whole ? 'copies.whole' : 'copies.part')} ${q.why ? t('copies.why.' + q.why) : ''}</p>${q.why ? '' : `<div class="row"><button data-back="${i}">${t('copies.back')}</button></div>`}</div>`).join('') +
+      `<div class="msg ${cls || ''}" role="status">${say ? esc(say) : ''}</div><div class="row"><button data-close>${t('worlds.close')}</button></div>`;
+    d.querySelector('[data-close]').onclick = () => d.close();
+    d.querySelectorAll('[data-back]').forEach(b => { b.onclick = async () => { const q = r.copies[+b.dataset.back];
+      if (!await sure(t(q.whole ? 'copies.askwhole' : 'copies.askpart', q.name), t('copies.back'))) return;
+      d.querySelectorAll('button').forEach(x => { x.disabled = true; });
+      d.querySelector('.msg').innerHTML = `<span class="spin"></span>${t('copies.working')}`;
+      try { await api('world_restore', {mode: q.mode, name: q.name, copy: q.copy, sure: q.name}); show(t('copies.done', q.name), 'ok'); } catch (e) { show(e.message, 'bad'); }
+    }; });
+  };
+  d.onclose = () => d.remove();
+  await show(); d.showModal();
+}
 async function worldsShow(id, list, title) {
   const d = document.createElement('dialog'); d.id = 'ask'; d.className = 'wide'; document.body.append(d);
   const show = () => {
     d.innerHTML = `<h3>${title}</h3>` + list.map((q, i) => `<div class="item"><div class="t">${esc(q.name)}</div><div class="note">${esc(q.mode)}, ${new Date(q.played * 1000).toLocaleString(LANG === 'en' ? 'en' : 'uk')}</div>` +
       `<p>${worldSays(q)}</p>` +
       (q.done ? '' : `<div class="row">${!worldShut(q) && (!q.has || q.maps.length || q.visited || q.basements.added.length) ? `<button data-refresh="${i}">${t(!q.has || q.maps.length ? 'worlds.add' : 'worlds.refresh')}</button>` : ''}${q.has ? `<button class="danger" data-renew="${i}">${t('worlds.renew')}</button>` : ''}</div>`) + '</div>').join('') +
-      `<div class="msg bad" role="alert"></div><div class="row"><button data-close>${t('worlds.close')}</button></div>`;
+      `<div class="msg bad" role="alert"></div><div class="row">${list.some(q => q.done) ? `<button data-copies>${t('copies.open')}</button>` : ''}<button data-close>${t('worlds.close')}</button></div>`;
     d.querySelector('[data-close]').onclick = () => d.close();
+    d.querySelectorAll('[data-copies]').forEach(b => { b.onclick = () => { d.close(); copiesShow(); }; });
     const run = async (q, path, body, say) => {
       d.querySelectorAll('button').forEach(b => { b.disabled = true; });
       const m = d.querySelector('.msg'); m.className = 'msg'; m.innerHTML = `<span class="spin"></span>${t('worlds.working')}`;

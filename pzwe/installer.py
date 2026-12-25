@@ -141,17 +141,28 @@ def do_install(work: Path, game: Path) -> None:
     print("Готово. Редактор світу відкривається.")
 
 
+KEPT = ("worlded-backups", "worlded-history")  # of temp: old versions of the user's mods and the steps to undo
+
+
+def _temp(work: Path) -> list[str]:
+    """What of temp goes away with the program."""
+    d = work / "temp"
+    return [rf"temp\{f.name}" for f in d.iterdir() if f.name not in KEPT] if d.is_dir() else []
+
+
 def do_uninstall(work: Path) -> None:
     work = Path(work)
+    if not (work / config.MARKER).exists():
+        raise RuntimeError(f"Це не тека Редактора світу, нічого не видалено: {work}")
     if editor_running():
         raise RuntimeError("Редактор світу зараз відкритий. Закрийте його вікно й повторіть.")
     print("Ярлики…")
     remove_shortcuts()
-    for sub in (r"tools\PZ_Mapping_Tools", r"tools\PZ_Mapping_Tools.part", r"tools\PZ_Tiles", "temp"):
+    for sub in (r"tools\PZ_Mapping_Tools", r"tools\PZ_Mapping_Tools.part", r"tools\PZ_Tiles", *_temp(work)):
         d = work / sub
         if d.exists():
             print(f"Видаляю {d}…")
-            shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(d, ignore_errors=True) if d.is_dir() else d.unlink(missing_ok=True)
     (work / config.MARKER).unlink(missing_ok=True)
     exe = work / EXE_NAME
     if exe.exists():
@@ -160,7 +171,7 @@ def do_uninstall(work: Path) -> None:
             subprocess.Popen(f'cmd /c ping -n 4 127.0.0.1 >nul & del /f /q "{exe}"', creationflags=NO_WINDOW)
         else:
             exe.unlink(missing_ok=True)
-    for d in ("tools", "mods", "projects"):
+    for d in ("tools", "mods", "projects", "temp"):
         try:
             (work / d).rmdir()  # only if empty
         except OSError:
@@ -463,7 +474,8 @@ def run_gui() -> int:
 
     def uninstall():
         if messagebox.askokcancel(TITLE, "Видалити Редактор світу, PZ Mapping Tools і тайли?\n"
-                                         "Ваші моди й проєкти (mods, projects) залишаться.", parent=root):
+                                         "Ваші моди й проєкти (mods, projects) залишаться, а також\n"
+                                         "резервні копії модів та історія змін (temp).", parent=root):
             start(do_uninstall, "Видалення…", where["work"])
 
     def toggle_log():

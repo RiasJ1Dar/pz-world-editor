@@ -248,6 +248,27 @@ class Second(unittest.TestCase):
                 editor_api._copy_into_game(src, "WETestCopy")
             self.assertEqual((dest / "42" / "mod.info").read_text(), "new")
 
+    def test_a_mod_that_is_held_or_can_not_be_copied_stays_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            src, dest = d / "src", d / "me" / "mods" / "WETestCopy"
+            for f in (src, dest):
+                (f / "42").mkdir(parents=True)
+            (src / "42" / "mod.info").write_text("new")
+            (dest / "42" / "mod.info").write_text("old")
+            with mock.patch.object(config, "PLAYER_PROFILE", d / "me"), mock.patch.object(config, "ZOMBOID_ROOT", d):
+                for what, how in (("rename", OSError(13, "in use")), ("copytree", OSError(28, "No space left"))):
+                    with mock.patch.object(Path if what == "rename" else shutil, what, side_effect=how), self.assertRaises(ValueError):
+                        editor_api._copy_into_game(src, "WETestCopy")
+                    self.assertEqual((dest / "42" / "mod.info").read_text(), "old", what)
+                    self.assertEqual([f.name for f in (d / "temp/worlded-backups/game-mods/WETestCopy").iterdir()], [])
+                dest.rename(d / "me" / "worlded-aside-WETestCopy")  # the program was closed in the middle
+                dest.mkdir()
+                editor_api._copy_into_game(src, "WETestCopy")
+                self.assertEqual((dest / "42" / "mod.info").read_text(), "new")
+                self.assertEqual((next((d / "temp/worlded-backups/game-mods/WETestCopy").iterdir()) / "42/mod.info").read_text(), "old")
+                self.assertEqual([f.name for f in (d / "me").iterdir()], ["mods"])
+
     def test_a_step_back_that_fails_can_be_tried_again(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "p.json"
