@@ -735,7 +735,10 @@ def _furnish_room(p: dict, v: View, name: str, z: int, piece: set, keep: set, rn
     holds = lambda q: "on" not in q and "container" in tileprops.props(q["tiles"][0][0])  # noqa: E731
     # what a shop lives by: the two kinds of shelves, counters and lockers such rooms have most of; without them there is nothing to find
     goods = sorted((q for q in info["things"] if q["each"] > 1.3 and holds(q)), key=lambda q: -q["share"] * q["each"])[:2] if trade else []
+    set_ = _pews(p, info, z, piece, keep, used) if name == "church" else ()
     for q in info["things"]:
+        if q["name"] in set_:
+            continue
         if not any(q is g for g in goods) and rnd.random() > (max(.75, q["share"]) if trade and q["each"] >= 4 else min(1, q["share"] * (1.6 if trade else min(1.3, max(.7, scale))))):
             continue
         many = q["each"] * (scale if q["each"] > 1.3 or len(piece) > 40 else 1)
@@ -761,6 +764,39 @@ def _furnish_room(p: dict, v: View, name: str, z: int, piece: set, keep: set, rn
             room_left -= s
         if room_left <= 0:
             break
+
+
+def _pews(p: dict, info: dict, z: int, piece: set, keep: set, used: dict) -> tuple:
+    """The seats of a church: rows that look at the altar, with a way between them and along the walls. The names of what is
+    settled by this; nothing in a room too small for rows."""
+    kind = {q["name"]: _row_of(q["tiles"][0][0]) for q in info["things"] if q["name"] in ("Pew", "Altar")}
+    if len(kind) < 2 or not {"N", "W"} <= set(kind["Pew"]["dirs"]) or not {"S", "E"} <= set(kind["Altar"]["dirs"]):
+        return ()
+    xs, ys = [q[0] for q in piece], [q[1] for q in piece]
+    x0, y0, w, h = min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+    north = h >= w  # they look north or west: the altar of the game is seen from the south and from the east only
+    wide, deep = (w, h) if north else (h, w)
+    if wide < 7 or deep < 8:
+        return ()
+    tile = lambda name, d: kind[name]["tiles"][kind[name]["dirs"].index(d)]  # noqa: E731
+    pew, altar = tile("Pew", "N" if north else "W"), tile("Altar", "S" if north else "E")
+
+    def put(t: str, across: int, along: int) -> None:
+        x, y = (x0 + across, y0 + along) if north else (x0 + along, y0 + across)
+        parts = decor.parts_of(t)
+        a0, b0 = min(q[0] for q in parts), min(q[1] for q in parts)
+        at = [(x + a - a0, y + b - b0) for a, b, c, _ in parts if c == 0]
+        if all(s in piece and (*s, z) not in keep and not any(_solid(o) for o in used.get((*s, z), ())) for s in at):
+            p["things"].append({"x": x - a0, "y": y - b0, "z": z, "tile": t})
+            for a, b, c, o in parts:
+                used.setdefault((x + a - a0, y + b - b0, z + c), []).append(o)
+    put(altar, wide // 2 - 1, 1)
+    half = (wide - 4) // 2  # beside the way in the middle, the ways along the walls left out
+    for along in range(5, deep - 2, 2):
+        for k in range(half // 3):
+            put(pew, wide // 2 - 1 - 3 * (k + 1), along)
+            put(pew, wide // 2 + 1 + 3 * k, along)
+    return "Pew", "Altar"
 
 
 def _stands(v, q, z, piece, keep) -> list[tuple]:

@@ -73,6 +73,7 @@ NEEDS: dict[str, dict] = {
 }
 KEYS = ("amenity", "shop", "healthcare", "craft", "leisure")
 BY_TAG = {(k, v): need for need, q in NEEDS.items() for k in KEYS for v in q.get(k, "").split()}
+BY_BUILDING = {**dict.fromkeys(("church", "chapel", "cathedral", "mosque", "temple", "synagogue", "kingdom_hall"), "church"), "fire_station": "fire"}
 # a shop about which the data says nothing more: what such shops of a town are, by how often
 USUAL = {"food": 8, "clothes": 4, "tools": 3, "pharmacy": 2, "electronics": 2, "house": 2, "furniture": 1, "bakery": 2, "butcher": 1, "liquor": 1, "shoes": 1, "books": 1,
          "gifts": 1, "garden": 1, "beauty": 1, "camping": 1, "toys": 1, "carparts": 1, "music": 1, "pawn": 1}
@@ -86,7 +87,7 @@ def of(t: dict) -> str | None:
         if t.get(k):
             if got := BY_TAG.get((k, t[k])):
                 return got
-    return "food" if t.get("shop") == "yes" else None
+    return "food" if t.get("shop") == "yes" else BY_BUILDING.get(t.get("building"))  # a church may have no other tag
 
 
 def usual(rnd: random.Random) -> str:

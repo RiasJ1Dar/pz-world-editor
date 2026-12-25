@@ -26,7 +26,7 @@ from . import __version__, basecell, bend, bigmap, config, decor, district, foot
 from . import trees as crowns, village
 
 C = 256
-MADE = 4  # one more when own_plan draws the same key in another way
+MADE = 6  # one more when own_plan draws the same key in another way
 STONES = [f"location_community_cemetary_01_{i}" for i in (0, 2, 4, 8, 0, 2)]  # headstones that look south
 EXTRA_MAX = 60
 SHIFT, HOUSES_MAX, LINES_MAX, TREES_MAX, ZONES_MAX, PLANS_MAX = 8, 8000, 6000, 6000, 300, 1500
@@ -1473,7 +1473,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         if exact and (kind == "flats" or tag == "garages"):  # no room for even a small part of it
             continue
         if fl > 2 and (kind in OWN or serve) and not HALLS & set(serve[:1]):
-            if _own(out, plans_, "+".join([kind if kind in OWN else "shop", *(serve if kind in ("flats", "shop", "food") else [])]), fl, box, taken, n, x0, y0):
+            if _own(out, plans_, "+".join([kind if kind in OWN else "shop", *serve]), fl, box, taken, n, x0, y0):
                 continue
         if serve:
             got = None
@@ -1988,11 +1988,30 @@ def _own_bare(kind: str, a: int, b: int, fl: int, shape: list, seed: int) -> dic
         return plangen.design("shop", a, b, 1, seed=seed, furniture=False, main=("shed", "garagestorage", "shed")[seed % 3], back=("storage",))
     elif kind == "flats":
         return plangen.block(a, b, fl, ("panel", "brick", "panel", "stone")[seed % 4], seed, stores=rooms)
-    elif len(rooms) > 1 and fl == 1 and a >= 14 and b >= 6:
+    elif len(rooms) > 1 and fl == 1 and a >= 14 and b >= 6 and kind in ("shop", "office", "warehouse", "industrial"):
         return plangen.row(a, b, rooms, ("commercial", "brick", "modern")[seed % 3], seed)
     elif rooms:
-        return _drawn(kind, a, b, fl, area, seed, main=rooms[0][0], back=rooms[0][1:])
+        if kind == "office" and fl == 1:  # a church, a bank, a post office: the whole house is for that
+            kind = "shop"
+        return _serving(_drawn(kind, a, b, fl, area, seed, main=rooms[0][0], back=rooms[0][1:]), [r[0] for r in rooms])
     return _drawn(kind, a, b, fl, area, seed)
+
+
+def _serving(p: dict, mains: list[str]) -> dict:
+    """An office, a school or a clinic is drawn after its own plan, which knows nothing of the bank or the library in it:
+    those get the largest rooms of the ground floor."""
+    ground = Counter(v for row in p["levels"]["0"] for v in row if v)
+    above = {v for z, rows in p["levels"].items() if z != "0" for row in rows for v in row}
+    names = {r["name"] for r in p["rooms"]}
+    free = [i for i, _ in ground.most_common() if not p["rooms"][i - 1]["name"].startswith(("hall", "bathroom", "lobby", "stair", "empty"))]
+    for main, i in zip([q for q in dict.fromkeys(mains) if q not in names], free):
+        room = {**p["rooms"][i - 1], "name": main}
+        if i in above:
+            p["rooms"].append(room)
+            p["levels"]["0"] = [[len(p["rooms"]) if v == i else v for v in row] for row in p["levels"]["0"]]
+        else:
+            p["rooms"][i - 1] = room
+    return p
 
 
 def wealth(t: dict, kind: str, fl: int, rnd: random.Random) -> str:

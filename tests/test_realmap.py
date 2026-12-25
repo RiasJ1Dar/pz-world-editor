@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pzwe import config, osm, outline, placement, realmap, roads  # noqa: E402
+from pzwe import config, needs, osm, outline, placement, plangen, realmap, roads  # noqa: E402
 
 _mods = tempfile.TemporaryDirectory(dir=config.RUNS_DIR, prefix="test-")
 _there = mock.patch.object(placement, "MODS_DIR", Path(_mods.name))
@@ -216,6 +216,28 @@ class Layout(unittest.TestCase):
         self.assertEqual(len(realmap.clip([(5, 5), (50, 5), (50, 9), (5, 9)], 0, 30)), 2)
         s = ("road",)
         self.assertEqual(len(realmap.join([(s, [(0, 0), (5, 0)]), (s, [(9, 0), (5, 0)]), (("path",), [(9, 0), (12, 0)])])), 2)
+
+    def test_a_house_keeps_its_purpose(self):
+        """A church, a bank in an office, a library in a school: the game puts goods there by the names of the rooms."""
+        for kind in ("office", "school", "clinic", "shop", "apartments", "warehouse", "industrial"):
+            for need in ("church", "bank", "library", "police", "fuel", "food"):
+                for floors in (1, 3):
+                    with self.subTest(kind=kind, need=need, floors=floors):
+                        p = realmap._own_bare(f"{kind}+{need}", 26, 16, floors, None, 5)
+                        used = {v for rows in p["levels"].values() for row in rows for v in row if v}
+                        self.assertIn(needs.NEEDS[need]["main"], {p["rooms"][v - 1]["name"] for v in used})
+        school = realmap._own_bare("school+library", 26, 16, 3, None, 5)
+        self.assertIn("classroom", {r["name"] for r in school["rooms"]})
+        self.assertEqual(needs.of({"building": "church"}), "church")
+        self.assertEqual(needs.of({"building": "church", "shop": "books"}), "books")
+
+    def test_a_church_has_rows_of_pews(self):
+        p = plangen.finish(realmap._own_bare("office+church", 20, 28, 1, None, 5), 5)
+        pews = [t for t in p["things"] if t["tile"].startswith("location_community_church_small_01_") and int(t["tile"].rsplit("_", 1)[1]) in range(48, 64)]
+        self.assertGreater(len(pews), 8)
+        self.assertEqual(len({t["tile"] for t in pews}), 1)  # all look one way
+        rows = sorted({t["y"] for t in pews})
+        self.assertGreaterEqual(min(b - a for a, b in zip(rows, rows[1:])), 2)  # with room to walk between them
 
     def test_the_place_becomes_a_map(self):
         m = realmap.options(LAT, LON, size=256, at=[90, 90])
