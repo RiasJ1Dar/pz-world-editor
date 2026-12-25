@@ -2417,7 +2417,7 @@ function drawRoute() {
 }
 function setProject(p) {
   if (S.zoning && S.zoning.index !== undefined || S.spawning && S.spawning.index !== undefined || S.objecting && S.objecting.index !== undefined || S.lining && S.lining.index !== undefined) stopPlacing();   // the zone being changed may have another number now
-  if ((p || {}).mod_id !== S.project.mod_id) msg(S.testing ? t('test.going', esc(S.testing)) : ''); else if ($('#projMsg [data-undo]')) msg('');
+  if ((p || {}).mod_id !== S.project.mod_id) { msg(S.testing ? t('test.going', esc(S.testing)) + testRow() : ''); testStops(); } else if ($('#projMsg [data-undo]')) msg('');
   lightStale(); S.project = p || EMPTY(); S.dens = {}; S.landImg = {}; refreshProject(); refreshHistory();
 }
 async function refreshHistory() {
@@ -2718,10 +2718,14 @@ async function testResume() {
   const q = await api('test_now').catch(() => ({}));
   if (q.id) testFollow(q.id, q.mod_id, q.seconds);
 }
+const testRow = () => `<div class="row"><button id="testStop">${esc(t('test.stop'))}</button></div>`;
+function testStops() {
+  const b = $('#testStop'); if (!b) return;
+  b.onclick = async () => { b.disabled = true; b.textContent = t('test.stopping'); try { await api('test_stop', {}); } catch (x) { b.disabled = false; b.textContent = t('test.stop'); } };
+}
 function testFollow(id, mod, gone = 0) {
   const say = (text, cls) => { S.testing = null; busyMod(false); msg((S.project.mod_id === mod ? '' : `<b>${esc(mod)}</b>: `) + text, cls); };
-  msg(t('test.starting') + `<div class="row"><button id="testStop">${esc(t('test.stop'))}</button></div>`); busyMod(true); S.testing = mod; let miss = 0; testClock(gone);
-  $('#testStop').onclick = async e => { e.target.disabled = true; e.target.textContent = t('test.stopping'); try { await api('test_stop', {}); } catch (x) { e.target.disabled = false; e.target.textContent = t('test.stop'); } };
+  msg(t('test.starting') + testRow()); testStops(); busyMod(true); S.testing = mod; let miss = 0; testClock(gone);
     const poll = async () => {
       let s;
       try { s = await api('test?id=' + encodeURIComponent(id)); miss = 0; }

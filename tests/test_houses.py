@@ -235,7 +235,7 @@ class Second(unittest.TestCase):
             true, calls = shutil.copytree, []
 
             def copy(a, b, *rest, **kw):  # called again for every folder in it
-                if Path(b) == dest and not calls:  # the copy into the game itself
+                if Path(b).name == "worlded-new-WETestCopy" and not calls:  # the copy into the game itself
                     calls.append(b)
                     Path(b).mkdir()
                     raise OSError(28, "No space left")
@@ -263,10 +263,17 @@ class Second(unittest.TestCase):
                     self.assertEqual((dest / "42" / "mod.info").read_text(), "old", what)
                     self.assertEqual([f.name for f in (d / "temp/worlded-backups/game-mods/WETestCopy").iterdir()], [])
                 dest.rename(d / "me" / "worlded-aside-WETestCopy")  # the program was closed in the middle
-                dest.mkdir()
+                (d / "me" / "worlded-new-WETestCopy").mkdir()
                 editor_api._copy_into_game(src, "WETestCopy")
                 self.assertEqual((dest / "42" / "mod.info").read_text(), "new")
                 self.assertEqual((next((d / "temp/worlded-backups/game-mods/WETestCopy").iterdir()) / "42/mod.info").read_text(), "old")
+                self.assertEqual([f.name for f in (d / "me").iterdir()], ["mods"])
+                old = d / "me" / "worlded-aside-WETestCopy"  # an older version that could not be deleted then
+                old.mkdir()
+                (src / "42" / "mod.info").write_text("newer")
+                editor_api._copy_into_game(src, "WETestCopy")
+                self.assertEqual((dest / "42" / "mod.info").read_text(), "newer")
+                self.assertEqual({(f / "42/mod.info").read_text() for f in (d / "temp/worlded-backups/game-mods/WETestCopy").iterdir()}, {"old", "new"})
                 self.assertEqual([f.name for f in (d / "me").iterdir()], ["mods"])
 
     def test_a_step_back_that_fails_can_be_tried_again(self):

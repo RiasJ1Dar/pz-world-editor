@@ -207,6 +207,8 @@ def game_preview(x: int, y: int, z: int = 0, mods: list[str] | None = None, radi
     try:
         res = gamerun.run(mods, probe=str(probe), timeout=timeout, shot="shot.png", lang=lang, tag="worlded-preview",
                           world=True)
+    except gamerun.Halted:
+        raise
     except Exception as ex:  # no game, launch failed
         return {"exit_code": 2, "x": x, "y": y, "z": z, "mods": mods, "output": [f"{type(ex).__name__}: {ex}"]}
     out = {"exit_code": 0 if res.get("ok") else 1, "x": x, "y": y, "z": z, "mods": mods,

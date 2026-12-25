@@ -987,7 +987,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     out = {"lines": lines, "houses": [], "lots": [], "yard": [], "decor": [], "zones": [], "notes": notes, "raster": im, "share": share, "needs": {},
            "count": {"streets": len(streets), "buildings": len(homes), "houses": 0, "fences": 0, "trees": 0}}
     if r["houses"] and homes and r.get("extra"):
-        _extra(r["extra"], homes, named, f, r["scale"], notes)
+        out["fixed"] = _extra(r["extra"], homes, named, f, r["scale"], notes)
     if r["houses"] and homes:
         homes = village.boxes(homes, [q[0] for q in belts if q[2].get("landuse") == "garages"], r["scale"], lambda t: _use(t) or t.get("addr:housenumber"))
         if seen and "works" in seen:
@@ -1057,13 +1057,14 @@ def _street(name: str) -> frozenset:
     return frozenset(w for w in words if w not in ("вулиця", "вул", "проспект", "просп", "пр", "площа", "пл", "провулок", "пров", "бульвар", "бульв", "street", "st", "road", "rd", "avenue", "ave", "імені", "ім"))
 
 
-def _extra(extra: list[dict], homes: list, named: list, f, scale: float, notes: list) -> None:
-    """Make houses the places the person named: by the address, by a point, or the biggest house of the street without numbers."""
+def _extra(extra: list[dict], homes: list, named: list, f, scale: float, notes: list) -> dict:
+    """Make houses the places the person named: by the address, by a point, or the biggest house of the street without numbers.
+    Returns the floors given by hand: {the id of the building in the data: how many}."""
     mid = lambda ring: ((min(p[0] for p in ring) + max(p[0] for p in ring)) / 2, (min(p[1] for p in ring) + max(p[1] for p in ring)) / 2)  # noqa: E731
-    shops, high = set(), set()  # one building can have both
+    shops, fixed = set(), {}
     for q in extra:
         q.pop("at", None)
-        what, got, used = needs.NEEDS.get(q.get("need")), None, high if q.get("floors") else shops
+        what, got, used = needs.NEEDS.get(q.get("need")), None, set() if q.get("floors") else shops  # the last word on floors counts
         if point := re.fullmatch(r"\s*(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)\s*", q["addr"]):
             at = f.put((float(point[2]), float(point[1])))
             got = min((i for i in range(len(homes)) if i not in used), key=lambda i: (not _inside(at, homes[i][0]), math.dist(at, mid(homes[i][0]))), default=None)
@@ -1076,7 +1077,7 @@ def _extra(extra: list[dict], homes: list, named: list, f, scale: float, notes: 
             if street:
                 got = next((i for i, (_, t) in enumerate(homes) if number and i not in used and re.sub(r"\s", "", t.get("addr:housenumber", "")).casefold() == number
                             and street <= _street(t.get("addr:street", ""))), None)
-                if got is None:
+                if got is None and not q.get("floors"):  # nobody means the floors of just any house
                     marks = [p for words, pts in named if street <= words for p in _along(pts)]
                     near = {(x // 32 + i, y // 32 + j) for x, y in marks for i in (-1, 0, 1) for j in (-1, 0, 1)}
                     close = [i for i, (ring, t) in enumerate(homes) if i not in used and (int(mid(ring)[0]) // 32, int(mid(ring)[1]) // 32) in near
@@ -1094,10 +1095,12 @@ def _extra(extra: list[dict], homes: list, named: list, f, scale: float, notes: 
             for i, (r, v) in enumerate(homes):  # all the parts of one building
                 if i == got or v.get(WHOSE) and v.get(WHOSE) == t.get(WHOSE):
                     homes[i] = (r, {**v, "building:levels": str(q["floors"])})
+                    fixed[v.get(WHOSE)] = q["floors"]
             continue
         key = next(k for k in needs.KEYS if what.get(k))
         old = {k: v for k, v in t.items() if k not in needs.KEYS}
         homes[got] = (ring, {**old, "building": "yes", key: what[key].split()[0]})
+    return fixed
 
 
 def _fenced(ring: list, fences: list) -> bool:
@@ -2293,7 +2296,7 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
     own, f = newmap.own_cells({"new_map": m}), frame_of(m)
     x0, y0 = m["cells"][0] * C, m["cells"][1] * C
     stand: list = [(h, of if isinstance(of, list) else [of]) for h in q["houses"] for of in [h.pop("of", None)] if of]
-    there, real = {v for _, of in stand for v in of}, {}
+    there, real, fixed = {v for _, of in stand for v in of}, {}, q.pop("fixed", {})
     given = lost = 0
     if not m["real"].get("houses", True):
         items = []
@@ -2305,7 +2308,7 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
         if ring and min(min(p) for p in ring) >= 6 and max(max(p) for p in ring) <= n - 7 and (int(x0 + sum(p[0] for p in ring) / len(ring)) // C, int(y0 + sum(p[1] for p in ring) / len(ring)) // C) in own:
             given += 1
             lost += v["id"] not in there
-            real[v["id"]] = v
+            real[v["id"]] = {**v, "tags": {**v["tags"], "building:levels": str(fixed[v["id"]])}} if v["id"] in fixed else v
     q["count"] |= {"houses": len(q["houses"]), "tall": sum(h["floors"] > 2 for h in q["houses"]), "given": given, "lost": lost}
     if given:
         q["notes"].append(f"Будівель у даних: {given}, з них на карті: {given - lost} ({100 * (given - lost) / given:.1f} %). Решта менша за найменший будинок гри, стоїть просто на дорозі або зрослася із сусідньою")

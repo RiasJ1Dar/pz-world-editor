@@ -229,25 +229,31 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
         raise ValueError("У цьому моді немає карт B41 (лоти 10×10): конвертувати нічого")
     mod_id = mod_id or re.sub(r"[^A-Za-z0-9_.-]+", "_", (c.get("id") or c["slug"])) + "_B42"
     out = check_writable(MODS_DIR / mod_id)
-    old = out.with_name(out.name + ".old")  # stays until the new one is ready
+    old, new = (out.with_name(out.name + q) for q in (".old", ".new"))  # the old mod stays in its place until the new one is ready
     if old.exists() and not out.exists():
-        old.rename(out)  # the program was closed in the middle of it
-    if out.exists():
-        if not overwrite:
-            raise FileExistsError(f"Мод {out} уже є (overwrite=True, щоб замінити)")
-        if old.exists():
-            shutil.rmtree(old)
-        out.rename(old)
+        old.rename(out)  # the program was closed between the two renames
+    if out.exists() and not overwrite:
+        raise FileExistsError(f"Мод {out} уже є (overwrite=True, щоб замінити)")
+    if new.exists():
+        shutil.rmtree(new)
     try:
-        report = _convert(root, c, b41, out, mod_id, name)
+        report = _convert(root, c, b41, new, mod_id, name)
+        if out.exists():
+            if old.exists():
+                shutil.rmtree(old)
+            out.rename(old)
+        try:
+            new.rename(out)
+        except OSError:
+            if old.exists():
+                old.rename(out)
+            raise
     except BaseException:
-        if old.exists():
-            shutil.rmtree(out, ignore_errors=True)
-            old.rename(out)
+        shutil.rmtree(new, ignore_errors=True)
         raise
     if old.exists():
         shutil.rmtree(old, ignore_errors=True)
-    return report
+    return {**report, "mod": str(out)}
 
 
 def _convert(root: Path, c: dict, b41: list, out: Path, mod_id: str, name: str | None) -> dict:

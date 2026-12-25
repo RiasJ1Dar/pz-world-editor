@@ -89,9 +89,9 @@ def _chosen() -> Path | None:
         return None
 
 
-GAME_DIR = Path(os.environ["PZWE_GAME_DIR"]) if os.environ.get("PZWE_GAME_DIR") else _chosen() or Path(_marker["game_dir"]) \
-    if _marker.get("game_dir") and Path(_marker["game_dir"], "projectzomboid.jar").exists() else (
-    _STEAM_DEFAULT if _STEAM_DEFAULT.exists() else (find_game() or _STEAM_DEFAULT))
+GAME_DIR = Path(os.environ["PZWE_GAME_DIR"]) if os.environ.get("PZWE_GAME_DIR") else (
+    _chosen() or (Path(_marker["game_dir"]) if _marker.get("game_dir") and is_game(Path(_marker["game_dir"])) else None)
+    or (_STEAM_DEFAULT if _STEAM_DEFAULT.exists() else find_game() or _STEAM_DEFAULT))
 GAME_MAPS = GAME_DIR / "media" / "maps"
 PLAYER_PROFILE = _env_path("PZWE_PLAYER_PROFILE", str(Path.home() / "Zomboid"))
 

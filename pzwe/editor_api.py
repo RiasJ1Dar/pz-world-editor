@@ -1550,10 +1550,23 @@ def _copy_into_game(src: Path, name: str) -> dict:
     free = shutil.disk_usage(config.PLAYER_PROFILE).free
     if need > free + old:
         raise ValueError(f"Не вистачає місця на диску гри: потрібно {need // 10**6} МБ, вільно {(free + old) // 10**6} МБ")
-    backup, aside = None, config.PLAYER_PROFILE / f"worlded-aside-{name}"  # beside mods: the game does not look there
-    if aside.exists():  # the program was closed half way through a copy: the old mod is still whole there
-        shutil.rmtree(dest, ignore_errors=True)
-        aside.rename(dest)
+    backup = None
+    new, aside, gone = (config.PLAYER_PROFILE / f"worlded-{k}-{name}" for k in ("new", "aside", "gone"))  # beside mods: the game does not look there
+
+    def drop(q: Path) -> None:
+        """Its name goes first: what is half deleted must not be taken for a whole mod."""
+        try:
+            q.rename(gone)
+        except OSError:
+            return
+        shutil.rmtree(gone, ignore_errors=True)
+    for q in (new, gone):
+        shutil.rmtree(q, ignore_errors=True)
+    if aside.exists():  # the program was closed between two renames, or the old mod could not be deleted: a mod in its place is always whole
+        if dest.exists():
+            drop(aside)
+        else:
+            aside.rename(dest)
     if dest.exists():
         for f in dest.rglob("*"):
             if f.is_file():
@@ -1573,23 +1586,35 @@ def _copy_into_game(src: Path, name: str) -> dict:
         except OSError as e:
             shutil.rmtree(part, ignore_errors=True)
             raise ValueError(f"Мод у грі не змінено: не вдалося зробити копію старої версії ({e.strerror or e})") from e
+    mods.mkdir(parents=True, exist_ok=True)
+    busy = "Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть"
+    tight = backup and need > free  # room for one of them only; the backup has the old one
+    if tight:
         try:
             dest.rename(aside)
         except OSError as e:
-            raise ValueError("Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть") from e
-        if need > free:  # room for one of them only; the backup has the old one
-            shutil.rmtree(aside, ignore_errors=True)
-    mods.mkdir(parents=True, exist_ok=True)
+            raise ValueError(busy) from e
+        drop(aside)
     try:
-        shutil.copytree(src, dest, ignore=skip)
+        shutil.copytree(src, new, ignore=skip)
     except OSError as e:  # half a mod is worse than the old one
-        shutil.rmtree(dest, ignore_errors=True)
-        if aside.exists():
-            aside.rename(dest)
-        elif backup:
+        shutil.rmtree(new, ignore_errors=True)
+        if tight and not dest.exists():
             shutil.copytree(backup, dest)
         raise ValueError(f"Мод не вдалося скопіювати в гру ({e.strerror or e}). Попередню версію повернуто") from e
-    shutil.rmtree(aside, ignore_errors=True)
+    try:
+        if dest.exists():
+            dest.rename(aside)
+        new.rename(dest)
+    except OSError as e:
+        if aside.exists() and not dest.exists():
+            aside.rename(dest)
+        elif tight and not dest.exists():
+            shutil.copytree(backup, dest)
+        shutil.rmtree(new, ignore_errors=True)
+        raise ValueError(busy) from e
+    if aside.exists():
+        drop(aside)
     if backup:
         for f in sorted(d for d in backup.parent.iterdir() if d.is_dir() and re.fullmatch(r"\d{8}-\d{6}", d.name))[:-3]:  # the three newest are enough
             shutil.rmtree(f, ignore_errors=True)

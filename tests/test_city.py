@@ -263,6 +263,13 @@ class Corrected(unittest.TestCase):
         self.assertEqual([t.get("building:levels") for _, t in homes], ["9", "9", None])
         self.assertEqual(notes, [])
 
+    def test_the_last_word_counts_and_no_other_house_is_taken(self):
+        ring = lambda x: [(x, 250), (x + 12, 250), (x + 12, 262), (x, 262), (x, 250)]  # noqa: E731
+        homes = [(ring(250), {"building": "yes", "addr:street": "Садова", "addr:housenumber": n, realmap.WHOSE: n}) for n in ("5", "7")]
+        notes, f = [], realmap.frame_of(realmap.options(49.0, 25.0, size=512, alone=True, turn=0))
+        got = realmap._extra([{"floors": 9, "addr": "Садова, 5"}, {"floors": 5, "addr": "Садова, 5"}, {"floors": 3, "addr": "Садова, 99"}], homes, [], f, 1.0, notes)
+        self.assertEqual(([t.get("building:levels") for _, t in homes], got, len(notes)), (["5", None], {"5": 5}, 1))
+
     def test_only_sensible_numbers(self):
         for n in (0, 17, True, "5", 2.5):
             with self.assertRaises(ValueError):

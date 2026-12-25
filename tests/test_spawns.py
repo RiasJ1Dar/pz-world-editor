@@ -74,6 +74,7 @@ class Tables(unittest.TestCase):
             self.assertIsNone(spawns.write(Path(d), "T", {}))
             self.assertFalse(Path(f).exists())
 
+    @unittest.skipUnless(LUA, "no Lua 5.1")
     def test_a_world_of_its_own_has_no_towns_of_kentucky(self):
         fake = """
 local handler

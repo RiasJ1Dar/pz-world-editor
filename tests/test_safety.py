@@ -41,6 +41,18 @@ class Convert(unittest.TestCase):
         self.assertEqual([f.name for f in self.out.iterdir()], ["a.txt"])
         self.assertEqual([f.name for f in self.mods.iterdir()], ["x_B42"])
 
+    def test_a_program_closed_in_the_middle_loses_nothing(self):
+        half, old = self.mods / "x_B42.new", self.mods / "x_B42.old"
+        half.mkdir()
+        with mock.patch.object(convert, "_convert", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                convert.convert_map_mod("x", overwrite=True)
+            self.out.rename(old)  # between the two renames
+            with self.assertRaises(FileExistsError):
+                convert.convert_map_mod("x")
+        self.assertEqual((self.out / "a.txt").read_text(), "old")
+        self.assertEqual([f.name for f in self.mods.iterdir()], ["x_B42"])
+
     def test_success_takes_the_old_one_away(self):
         def good(root, c, b41, out, *a):
             out.mkdir()
@@ -67,7 +79,32 @@ class GameFolder(unittest.TestCase):
             self.assertIsNone(config._chosen())
 
 
+    def test_the_chosen_folder_is_used_at_the_next_start(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            game = Path(t) / "MyGame"
+            game.mkdir()
+            (game / "projectzomboid.jar").touch()
+            (Path(t) / config.GAME_FILE.name).write_text(str(game), encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k != "PZWE_GAME_DIR"} | {"PZWE_ZOMBOID_ROOT": t}
+            r = subprocess.run([sys.executable, "-X", "utf8", "-c", "from pzwe import config; print(config.GAME_DIR)"], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(r.stdout.strip(), str(game), r.stderr)
+
+
 class Check(unittest.TestCase):
+    def test_a_stopped_check_is_no_result(self):
+        import time
+        from pzwe import placement
+        p = {"mod_id": "a", "placements": [], "demolished": [{"bbox": [1, 1, 5, 5], "x": 1, "y": 1}]}
+        with mock.patch.dict(editor_api._tests, {}, clear=True), mock.patch.object(editor_api, "project_build", return_value={"mod": "m"}), mock.patch.object(editor_api, "project_open", return_value=p), \
+                mock.patch.object(editor_api, "_test_mods", return_value=[]), mock.patch.object(gamerun, "run", side_effect=gamerun.Halted("Перевірку в грі зупинено")), mock.patch.object(placement, "open_project", return_value=p):
+            i = editor_api.test_start("a")["id"]
+            end = time.time() + 20
+            while editor_api.test_status(i)["state"] == "running" and time.time() < end:
+                time.sleep(.05)
+            self.assertEqual(editor_api.test_status(i)["state"], "stopped", editor_api.test_status(i))
+
     def test_the_check_going_on_is_known_and_stops(self):
         with mock.patch.dict(editor_api._tests, {}, clear=True):
             self.assertEqual((editor_api.test_now(), editor_api.test_stop()), ({}, {"stopping": None}))
