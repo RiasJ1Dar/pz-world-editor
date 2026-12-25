@@ -74,7 +74,22 @@ def find_game() -> Path | None:
     return None
 
 
-GAME_DIR = Path(os.environ["PZWE_GAME_DIR"]) if os.environ.get("PZWE_GAME_DIR") else Path(_marker["game_dir"]) \
+GAME_FILE = ZOMBOID_ROOT / "PzWorldEditor.game.txt"  # the folder of the game a person chose in the window
+
+
+def is_game(d: Path) -> bool:
+    return (d / "projectzomboid.jar").exists()
+
+
+def _chosen() -> Path | None:
+    try:
+        d = Path(GAME_FILE.read_text(encoding="utf-8").strip())
+        return d if is_game(d) else None
+    except (OSError, ValueError):
+        return None
+
+
+GAME_DIR = Path(os.environ["PZWE_GAME_DIR"]) if os.environ.get("PZWE_GAME_DIR") else _chosen() or Path(_marker["game_dir"]) \
     if _marker.get("game_dir") and Path(_marker["game_dir"], "projectzomboid.jar").exists() else (
     _STEAM_DEFAULT if _STEAM_DEFAULT.exists() else (find_game() or _STEAM_DEFAULT))
 GAME_MAPS = GAME_DIR / "media" / "maps"

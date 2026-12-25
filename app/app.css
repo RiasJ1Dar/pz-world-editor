@@ -180,8 +180,11 @@ button.info:hover,button.info.on{color:#fff;border-color:var(--accent);backgroun
 #objectInfo>button{width:100%;margin-top:6px}#startHere{gap:8px}[data-pick]{cursor:pointer;border-radius:3px}
 .docrow .mark{flex:none;width:18px;height:18px;border-radius:50%;color:#111;font:700 12px/18px "Segoe UI",sans-serif;text-align:center}
 #ask{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);padding:16px;width:min(420px,90vw)}#ask::backdrop{background:#000a}
-#ask.wide{width:min(760px,94vw);max-height:92vh;overflow:auto}#ask .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 18px}@media(max-width:640px){#ask .two{grid-template-columns:minmax(0,1fr)}}#ask .col{display:flex;flex-direction:column;gap:10px}#ask .col img{width:100%;aspect-ratio:1;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:var(--bg)}#ask label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-size:14px}#ask label.chk input{width:auto;margin:0;flex:none}#ask .out,#projMap .out{color:var(--text);font-variant-numeric:tabular-nums}
+#ask.wide{width:min(760px,94vw)!important;max-height:92vh;overflow:auto}#ask .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 18px}@media(max-width:640px){#ask .two{grid-template-columns:minmax(0,1fr)}}#ask .col{display:flex;flex-direction:column;gap:10px}#ask .col img{width:100%;aspect-ratio:1;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:var(--bg)}#ask label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-size:14px}#ask label.chk input{width:auto;margin:0;flex:none}#ask .out,#projMap .out{color:var(--text);font-variant-numeric:tabular-nums}
 #ask form{display:flex;flex-direction:column;gap:10px}#ask h3{margin:0}#ask .msg:empty{display:none}
+#gameForm{display:flex;gap:8px;align-items:end;margin-top:8px}#gameForm label{flex:1}#gameForm input{width:100%}
+#map:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (max-width:900px){#top{overflow-x:auto}#top>*{flex:none}#coords{margin-left:0}}
 @media (max-width:1100px){.brand span + span{display:none}#gotoXY{width:80px}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
 #check label.chk{display:flex;align-items:center;gap:8px;margin:8px 0}#check details{margin:6px 0}#check summary{cursor:pointer}#projLines details .item{margin-top:6px}
@@ -252,3 +255,4 @@ button.danger { background: #a3262b; border-color: #a3262b; color: #fff; }
 #guide{position:fixed;z-index:60;width:min(340px,calc(100vw - 16px));background:var(--panel);border:1px solid var(--accent);border-radius:10px;padding:14px 16px;box-shadow:0 12px 40px #000a;outline:none}
 #guide p{margin:6px 0 12px;line-height:1.5}#guide .row{align-items:center;gap:8px;margin:0}#guide .g2{flex:1}#guide button{min-height:34px}
 #guideRing{position:fixed;z-index:59;pointer-events:none;border:2px solid var(--link);border-radius:10px;box-shadow:0 0 0 4px #8ab0ff44}#guideRing[hidden]{display:none}
+#ask.wide.place{width:min(1080px,94vw)!important}#ask .extras .row{flex-wrap:wrap}#ask .extras [name=exNeed]{flex:1 1 180px}#ask .extras [name=exFloors]{flex:0 0 76px;width:76px}#ask .extras [name=exAddr]{flex:1 1 150px;min-width:0}#ask .extras .exrows .row{flex-wrap:nowrap;justify-content:space-between}#ask .extras .exrows button{flex:none;width:34px}

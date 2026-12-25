@@ -1,0 +1,130 @@
+"""What goes wrong must leave things as they were and be said in words: the converter, the folder of the game, the check in the game."""
+import ast
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from pzwe import config, convert, editor_api, firstrun, gamerun, i18n_en  # noqa: E402
+
+
+class Convert(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.mods = Path(t.name)
+        self.out = self.mods / "x_B42"
+        self.out.mkdir()
+        (self.out / "a.txt").write_text("old")
+        opened = {"root": t.name, "id": "x", "slug": "x", "maps": [{"format": "b41", "name": "m", "dir": t.name}]}
+        for q in (mock.patch.object(convert, "MODS_DIR", self.mods), mock.patch.object(convert, "check_readable", Path), mock.patch.object(convert, "check_writable", lambda p: p),
+                  mock.patch.object(convert.modimport, "open_mod", return_value=opened)):
+            q.start()
+            self.addCleanup(q.stop)
+
+    def test_a_second_time_asks_first(self):
+        with self.assertRaises(FileExistsError):
+            convert.convert_map_mod("x")
+        self.assertEqual((self.out / "a.txt").read_text(), "old")
+
+    def test_a_failure_brings_the_old_mod_back(self):
+        def bad(root, c, b41, out, *a):
+            out.mkdir()
+            (out / "half").touch()
+            raise OSError("full")
+        with mock.patch.object(convert, "_convert", bad), self.assertRaises(OSError):
+            convert.convert_map_mod("x", overwrite=True)
+        self.assertEqual([f.name for f in self.out.iterdir()], ["a.txt"])
+        self.assertEqual([f.name for f in self.mods.iterdir()], ["x_B42"])
+
+    def test_success_takes_the_old_one_away(self):
+        def good(root, c, b41, out, *a):
+            out.mkdir()
+            return {"ok": True}
+        with mock.patch.object(convert, "_convert", good):
+            convert.convert_map_mod("x", overwrite=True)
+        self.assertEqual([f.name for f in self.mods.iterdir()], ["x_B42"])
+        self.assertFalse((self.out / "a.txt").exists())
+
+
+class GameFolder(unittest.TestCase):
+    def test_it_is_found_and_remembered(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(config, "GAME_FILE", Path(t) / "work" / "game.txt"):
+            game = Path(t) / "Lib" / "steamapps" / "common" / "ProjectZomboid"
+            (game / "media").mkdir(parents=True)
+            (game / "projectzomboid.jar").touch()
+            for said in (str(game), f'"{game}"', str(game / "media"), str(Path(t) / "Lib"), str(game.parent)):
+                self.assertEqual(firstrun.game_folder(said), {"game": str(game)})
+                self.assertEqual(config._chosen(), game)
+            for bad in ("", "  ", "relative", str(Path(t) / "nothing")):
+                with self.assertRaises(ValueError):
+                    firstrun.game_folder(bad)
+            (game / "projectzomboid.jar").unlink()
+            self.assertIsNone(config._chosen())
+
+
+class Check(unittest.TestCase):
+    def test_the_check_going_on_is_known_and_stops(self):
+        with mock.patch.dict(editor_api._tests, {}, clear=True):
+            self.assertEqual((editor_api.test_now(), editor_api.test_stop()), ({}, {"stopping": None}))
+            self.assertFalse(gamerun.HALT.is_set())
+            editor_api._tests["a-1"] = {"state": "running", "started": 0, "mod_id": "a"}
+            self.assertEqual(editor_api.test_now()["mod_id"], "a")
+            self.addCleanup(gamerun.HALT.clear)
+            self.assertEqual(editor_api.test_stop(), {"stopping": "a-1"})
+            self.assertTrue(gamerun.HALT.is_set())
+
+    def test_a_stopped_run_closes_only_its_game(self):
+        gone = []
+        proc = mock.Mock(pid=1)
+        self.addCleanup(gamerun.HALT.clear)
+        gamerun.HALT.set()
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "projectzomboid.jar").touch()
+
+            def prepare(profile, *a):
+                profile.mkdir(parents=True)
+                return []
+            with mock.patch.multiple(gamerun, GAME=root, RUNS_DIR=root / "runs", find_mods=lambda m: [], prepare=prepare, command=lambda *a: ["x"], stop=gone.append), \
+                    mock.patch.object(gamerun.subprocess, "Popen", return_value=proc), self.assertRaises(gamerun.Halted):
+                gamerun.run([])
+        self.assertEqual(gone, [proc])
+
+
+class Words(unittest.TestCase):
+    """Everything the program says when it refuses has an English text."""
+    ALONE = {"cli.py", "installer.py", "doctor.py", "i18n_en.py"}  # their own texts or not shown in the window
+
+    @staticmethod
+    def texts(node) -> list[str]:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        if isinstance(node, ast.JoinedStr):
+            return ["".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)]
+        if isinstance(node, ast.IfExp):
+            return Words.texts(node.body) + Words.texts(node.orelse)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            a, b = Words.texts(node.left) or ["{}"], Words.texts(node.right) or ["{}"]
+            return [x + y for x in a for y in b]
+        return []
+
+    def test_every_refusal_is_translated(self):
+        bad = []
+        for f in sorted((ROOT / "pzwe").glob("*.py")):
+            if f.name in self.ALONE:
+                continue
+            for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and n.exc.args:
+                    for s in self.texts(n.exc.args[0]):
+                        if re.search("[а-яіїєґ]", s, re.I) and re.search("[а-яіїєґ]", i18n_en.translate(s.replace("{}", "7")), re.I):
+                            bad.append(f"{f.name}:{n.lineno} {s}")
+        self.assertEqual(bad, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

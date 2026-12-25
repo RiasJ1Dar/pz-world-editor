@@ -169,10 +169,21 @@ def _write_ini() -> None:
     ini.write_text("\n".join(out).strip("\n") + "\n", encoding="utf-8")
 
 
+def game_folder(path: str) -> dict:
+    """Remember where the game is when Steam does not tell it: its folder or the one above it. It counts from the next start."""
+    d = Path(str(path).strip().strip('"'))
+    for q in (d, d.parent, d / "ProjectZomboid", d / "steamapps" / "common" / "ProjectZomboid", d / "common" / "ProjectZomboid"):
+        if str(path).strip() and q.is_absolute() and config.is_game(q):
+            config.GAME_FILE.parent.mkdir(parents=True, exist_ok=True)
+            config.GAME_FILE.write_text(str(q), encoding="utf-8")
+            return {"game": str(q)}
+    raise ValueError(f"У цій теці немає гри Project Zomboid (файлу projectzomboid.jar): {path}")
+
+
 def run_setup() -> dict:
     c = checks()
     if not c["game"]["ok"]:
-        raise FileNotFoundError(f"Project Zomboid не знайдено ({config.GAME_DIR}). Задайте змінну PZWE_GAME_DIR.")
+        raise FileNotFoundError(f"Project Zomboid не знайдено ({config.GAME_DIR}). Вкажіть теку гри у вікні програми.")
     for d in ("mods", "projects", r"temp\runs", r"temp\worlded-imports", "tools"):
         (config.ZOMBOID_ROOT / d).mkdir(parents=True, exist_ok=True)
     if not c["tools"]["ok"]:

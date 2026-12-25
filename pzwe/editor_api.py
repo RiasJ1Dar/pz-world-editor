@@ -1714,12 +1714,13 @@ def _test_mods(p: dict, mod: str) -> list[str]:
 
 def test_start(mod_id: str) -> dict:
     """Build the mod and start a throwaway game world at the first placement (2-4 min, in the background)."""
-    from . import drawn, preview
+    from . import drawn, gamerun, preview
     tid = f"{mod_id}-{int(time.time())}"
     with _tests_lock:  # two games at once would build into the same folders
         if any(t["state"] == "running" for t in _tests.values()):
             raise ValueError("Перевірка в грі вже триває. Дочекайтеся її кінця.")
         _tests[tid] = {"state": "running", "started": time.time(), "mod_id": mod_id}
+        gamerun.HALT.clear()
     try:
         built = project_build(mod_id)
         p = project_open(mod_id)
@@ -1752,8 +1753,12 @@ def test_start(mod_id: str) -> dict:
                            "profile": r.get("profile"), "extras": _things_result(p, vals)}
             if r.get("exit_code"):
                 _tests[tid]["output"] = r.get("output", [])
+        except gamerun.Halted as e:
+            _tests[tid] = {"state": "stopped", "mod_id": mod_id, "error": str(e)}
         except Exception as e:  # noqa: BLE001
             _tests[tid] = {"state": "error", "mod_id": mod_id, "error": str(e)}
+        finally:
+            gamerun.HALT.clear()  # other pictures of the game go on as usual
 
     def run_things():
         """No bunkers, no map edits: stand at the start point or the first thing and look for all of them at once."""
@@ -1866,6 +1871,20 @@ def _extras_result(p: dict, vals: dict) -> dict:
         ok = ok and good
         lines.append("Гравець почав гру в точці старту." if good else f"Гравець з'явився на {vals.get('player')}, а не в точці старту.")
     return {"ok": ok, "lines": lines}
+
+
+def test_now() -> dict:
+    """The check in the game that goes on now: {id, mod_id, seconds}, or {}. A window opened anew follows it further."""
+    return next(({"id": k, "mod_id": t["mod_id"], "seconds": round(time.time() - t["started"])} for k, t in list(_tests.items()) if t["state"] == "running"), {})
+
+
+def test_stop() -> dict:
+    """Stop the check in the game that goes on now: its game window closes, the project stays as it is."""
+    from . import gamerun
+    now = test_now()
+    if now:
+        gamerun.HALT.set()
+    return {"stopping": now.get("id")}
 
 
 def test_status(id: str) -> dict:  # noqa: A002

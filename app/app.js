@@ -31,6 +31,7 @@ const nm = o => (LANG === 'en' && o.en) || o.uk;  // {uk, en} names (supply kits
 const roomUk = (map, n) => (LANG === 'en' ? null : (map || {})[n]) || n || '—';
 function translatePage(root = document) {
   root.querySelectorAll('[data-i18n]').forEach(e => { if (TEXTS[e.dataset.i18n] !== undefined) e.innerHTML = t(e.dataset.i18n); });
+  root.querySelectorAll('[data-i18n-aria-label]').forEach(e => { if (TEXTS[e.dataset.i18nAriaLabel] !== undefined) e.setAttribute('aria-label', t(e.dataset.i18nAriaLabel)); });
   root.querySelectorAll('[data-i18n-title]').forEach(e => { if (TEXTS[e.dataset.i18nTitle] !== undefined) e.title = t(e.dataset.i18nTitle); });
   root.querySelectorAll('[data-i18n-placeholder]').forEach(e => { if (TEXTS[e.dataset.i18nPlaceholder] !== undefined) e.placeholder = t(e.dataset.i18nPlaceholder); });
   if (TEXTS['page.title'] !== undefined) document.title = t('page.title');
@@ -59,13 +60,17 @@ const api = async (path, body) => {
 };
 const apiCall = async (path, body) => {
   const headers = {'X-PZWE-Lang': LANG};  // the server answers messages in this language where it can
-  const r = await fetch('api/' + path, body === undefined ? {headers} :
-    {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  const text = await r.text();
+  let r, text;
+  try {
+    r = await fetch('api/' + path, body === undefined ? {headers} :
+      {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    text = await r.text();
+  } catch (e) { throw Object.assign(new Error(t('api.lost')), {lost: true}); }
   let j;
   try { j = JSON.parse(text); }
   catch (e) { throw new Error(t('api.unknownCall', path.split('?')[0], r.status)); }
-  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  const work = j.state !== undefined || j.running !== undefined;  // how a long work goes: its own failure is an answer, not a failed call
+  if (!r.ok || j.error && !work) throw new Error(j.error || r.statusText);
   return localize(j);
 };
 const modQ = () => S.project.mod_id ? '&mod_id=' + encodeURIComponent(S.project.mod_id) : '';
@@ -442,6 +447,9 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
     e.preventDefault(); undoRedo(e.code === 'KeyY' || e.shiftKey); return;
   }
+  const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key];
+  if (e.target === cv && by) { e.preventDefault(); const k = (e.shiftKey ? .5 : .12) * Math.min(W, H) / S.s; goTo(S.cX + by[0] * k, S.cY + by[1] * k); return; }
+  if (e.target === cv && /^[-+=_]$/.test(e.key)) { e.preventDefault(); zoomAt(W / 2, H / 2, /[+=]/.test(e.key) ? 1.25 : .8); return; }
   const v = {'1': 'terrain', '2': 'types', '3': '3d'}[e.key];
   if (v) setView(v);
   if (S.decoring && e.code === 'KeyR') decorTurn();
@@ -494,8 +502,11 @@ function tab(t) {
 $('#goto').onsubmit = e => {
   e.preventDefault();
   const m = $('#gotoXY').value.match(/(\d+)\D+(\d+)/);
-  if (m) goTo(+m[1], +m[2], Math.max(S.s, 2));
+  const bad = !m ? t('goto.bad') : S.info && (+m[1] >= S.info.size[0] || +m[2] >= S.info.size[1]) ? t('goto.out', ...S.info.size) : '';
+  $('#gotoXY').setCustomValidity(bad); if (bad) return $('#gotoXY').reportValidity();
+  goTo(+m[1], +m[2], Math.max(S.s, 2));
 };
+$('#gotoXY').oninput = e => e.target.setCustomValidity('');
 $('#towns').onchange = e => {
   const o = e.target.selectedOptions[0];
   if (o && o.dataset.x) goTo(+o.dataset.x, +o.dataset.y, 1.2);
@@ -990,11 +1001,14 @@ async function convertMod(path, overwrite) {
   catch (e) { msg.innerHTML = `<span class="bad">${esc(e.message)}</span>`; return; }
   $('#modConv').disabled = true;
   const poll = async () => {
-    const j = await api('mod_convert_status', {}); const m = $('#convMsg'); if (!m) return;
+    let j;
+    try { j = await api('mod_convert_status', {}); }
+    catch (e) { const m = $('#convMsg'); if (m) { m.innerHTML = `<span class="bad">${esc(e.message)}</span>`; setTimeout(poll, 3000); } return; }
+    const m = $('#convMsg'); if (!m) return;
     if (j.state === 'running') { m.innerHTML = t('mods.converting', Math.round(Date.now() / 1000 - j.started)); return setTimeout(poll, 3000); }
     $('#modConv').disabled = false;
     if (j.state === 'error') {
-      if (/уже є/.test(j.error) && confirm(t('mods.replaceB42'))) return convertMod(path, true);
+      if (j.exists && confirm(t('mods.replaceB42'))) return convertMod(path, true);
       m.innerHTML = `<span class="bad">${esc(j.error)}</span>`; return;
     }
     const r = j.result, mp = r.maps;
@@ -1095,7 +1109,8 @@ async function wsDownload() {
   catch (e) { $('#wsJob').innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
 }
 async function pollWorkshop() {
-  const j = await api('workshop_status', {});
+  let j; try { j = await api('workshop_status', {}); }
+  catch (e) { const b = $('#wsJob'); if (b) { b.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; setTimeout(pollWorkshop, 5000); } return; }
   if (S.ws.data) S.ws.data.job = j;
   const box = $('#wsJob');
   if (box) box.innerHTML = wsJobHtml(j);
@@ -2680,8 +2695,8 @@ function sure(text, yes) {   // one question; «no» is the ready answer
   d.querySelector('p').textContent = text; d.querySelector('[data-yes]').textContent = yes; document.body.append(d);
   return new Promise(r => { let ok = false; d.querySelector('[data-no]').onclick = () => d.close(); d.querySelector('[data-yes]').onclick = () => { ok = true; d.close(); }; d.onclose = () => { d.remove(); r(ok); }; d.showModal(); });
 }
-function testClock() {   // how long the check in the game has been going
-  const from = Date.now(), tick = setInterval(() => {
+function testClock(gone = 0) {   // how long the check in the game has been going
+  const from = Date.now() - gone * 1000, tick = setInterval(() => {
     if (!S.testing) return clearInterval(tick);
     const s = Math.round((Date.now() - from) / 1000), box = $('#projMsg'); if (!box.querySelector('.spin')) return;
     if (!box.querySelector('.clk')) box.insertAdjacentHTML('beforeend', '<span class="clk" aria-hidden="true"></span>');
@@ -2692,16 +2707,28 @@ $('#projTest').onclick = async () => {
   const pp = S.project, mapEdits = (pp.cleared || []).length + (pp.demolished || []).length + (pp.moved || []).length + (pp.lines || []).length + (pp.decor || []).length + (pp.ground ? 1 : 0);
   if (!pp.mod_id || (!pp.placements.length && !mapEdits && !hasExtras(pp)))
     return msg(t('test.needContent'), 'bad');
-  const mod = pp.mod_id, say = (text, cls) => { S.testing = null; busyMod(false); msg((S.project.mod_id === mod ? '' : `<b>${esc(mod)}</b>: `) + text, cls); };
-  msg(t('test.starting')); busyMod(true); S.testing = mod; let miss = 0; testClock();
-  try {
-    const job = await api('test', {mod_id: S.project.mod_id});
+  const mod = pp.mod_id;
+  msg(t('test.starting')); busyMod(true); S.testing = mod;
+  try { const job = await api('test', {mod_id: mod}); testFollow(job.id, mod); }
+  catch (e) { S.testing = null; busyMod(false); msg(esc(e.message), 'bad'); }
+};
+// the window was loaded anew while the check goes on
+async function testResume() {
+  if (S.testing) return;
+  const q = await api('test_now').catch(() => ({}));
+  if (q.id) testFollow(q.id, q.mod_id, q.seconds);
+}
+function testFollow(id, mod, gone = 0) {
+  const say = (text, cls) => { S.testing = null; busyMod(false); msg((S.project.mod_id === mod ? '' : `<b>${esc(mod)}</b>: `) + text, cls); };
+  msg(t('test.starting') + `<div class="row"><button id="testStop">${esc(t('test.stop'))}</button></div>`); busyMod(true); S.testing = mod; let miss = 0; testClock(gone);
+  $('#testStop').onclick = async e => { e.target.disabled = true; e.target.textContent = t('test.stopping'); try { await api('test_stop', {}); } catch (x) { e.target.disabled = false; e.target.textContent = t('test.stop'); } };
     const poll = async () => {
       let s;
-      try { s = await api('test?id=' + encodeURIComponent(job.id)); miss = 0; }
+      try { s = await api('test?id=' + encodeURIComponent(id)); miss = 0; }
       catch (e) { if (++miss < 5) return setTimeout(poll, 3000); return say(esc(e.message), 'bad'); }
       if (s.state === 'running') return setTimeout(poll, 3000);
       if (s.state === 'unknown') return say(t('test.lost'), 'bad');
+      if (s.state === 'stopped') return say(esc(s.error), '');
       if (s.state === 'error') return say(esc(s.error), 'bad');
       const v = s.result || {};
       if (s.kind) {
@@ -2721,8 +2748,7 @@ $('#projTest').onclick = async () => {
       if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);
     };
     poll();
-  } catch (e) { say(esc(e.message), 'bad'); }
-};
+}
 
 // changes made by Claude (MCP) land in the same file: pick them up
 async function syncLoop() {
@@ -2751,18 +2777,24 @@ async function syncLoop() {
 const SETUP_NAMES = {game: 'Project Zomboid', tools: 'PZ Mapping Tools', tiles: t('setup.tiles'), ini: t('setup.ini')};
 async function ensureSetup() {
   let st;
-  try { st = await api('setup'); } catch (e) { return; }
+  st = await api('setup');
   if (st.ready) return;
   const box = $('#setup'); box.classList.remove('hidden');
   const draw = st => {
     $('#setupWork').textContent = st.work;
     $('#setupList').innerHTML = Object.entries(st.checks).map(([k, c]) =>
       `<li class="${c.ok ? 'ok' : 'no'}"><b>${c.ok ? '✓' : '…'}</b>${esc(SETUP_NAMES[k] || k)}<small>${esc(c.path)}</small></li>`).join('');
-    $('#setupStep').innerHTML = st.error ? `<span style="color:var(--bad)">${esc(st.error)}</span>` :
+    if (!$('#gameDir')) $('#setupStep').innerHTML = st.error ? `<span style="color:var(--bad)">${esc(st.error)}</span>` :
       st.running ? `${esc(st.step)} ${esc(st.progress)}` : '';
     $('#setupLog').textContent = (st.log || []).join('\n');
     $('#setupGo').disabled = !!st.running || !st.checks.game.ok;
-    if (!st.checks.game.ok) $('#setupStep').innerHTML = t('setup.noGame');
+    if (st.checks.game.ok || $('#gameDir')) return;
+    $('#setupStep').innerHTML = t(EMBEDDED ? 'setup.noGameHost' : 'setup.noGame'); if (EMBEDDED) return;
+    $('#gameForm').onsubmit = async e => {
+      e.preventDefault(); const say = $('#gameSay'); say.className = 'msg';
+      try { const q = await api('game_folder', {path: $('#gameDir').value}); say.className = 'msg ok'; say.textContent = t('setup.gameSaved', q.game); }
+      catch (x) { say.className = 'msg bad'; say.textContent = x.message; }
+    };
   };
   draw(st);
   await new Promise(done => {
@@ -2841,7 +2873,7 @@ function langButton() {
 }
 
 // ------------------------------------------------------------------ start
-(async function init() {
+async function init() {
   translatePage(); langButton();
   if (EMBEDDED) {
     $('#projGame').textContent = t('host.projGame'); $('#projGame').title = t('host.projGameTitle');
@@ -2865,5 +2897,10 @@ function langButton() {
   let known = true; try { known = localStorage.getItem('pzwe_guide') || localStorage.getItem('pzwe_tour'); } catch { /* no storage */ }
   if (!known && !u.get('mod')) guide();
   HOST.send('ready', {version: S.info.version, lang: LANG, project: S.project.mod_id || null});
-  syncLoop();
-})();
+  syncLoop(); testResume();
+}
+init().catch(e => { // say it instead of an empty window
+  console.error(e);
+  const w = $('#mapWait'); w.classList.remove('hidden');
+  w.innerHTML = t('init.failed', esc(e.message)); w.querySelector('button').onclick = () => location.reload();
+});

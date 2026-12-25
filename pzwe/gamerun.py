@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -379,6 +380,13 @@ def stop(proc) -> None:
         proc.wait(10)
 
 
+class Halted(ValueError):
+    """The person stopped the check."""
+
+
+HALT = threading.Event()  # set by the "stop" of a check in the game: only the game started by run() is closed
+
+
 def run(mod_dirs, probe=None, timeout=180, shot="shot.png", watch=0, lang="UA", tag="run", debug=False,
         interactive=False, world=False, args=None, capture_delay=3) -> dict:
     if not (GAME / "projectzomboid.jar").exists():
@@ -400,6 +408,8 @@ def run(mod_dirs, probe=None, timeout=180, shot="shot.png", watch=0, lang="UA", 
         deadline = time.monotonic() + timeout
         next_click, clicks = 0.0, 0
         while True:
+            if HALT.is_set():
+                raise Halted("Перевірку в грі зупинено")
             rf = result_file(profile, ids)
             if world and time.monotonic() > next_click and start_screen(profile):
                 time.sleep(2 if not clicks else 0)
