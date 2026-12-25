@@ -6,9 +6,12 @@ which the editor treats as it treats the game's own cells. So the project file s
 top. A part that is ready is never made again: after a stop, a crash or a lack of memory the work goes on from there."""
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import re
 import shutil
+import sys
 import threading
 import time
 from collections import Counter
@@ -40,6 +43,7 @@ def _load(f: Path):
 
 # ---------------------------------------------------------------- the plan in parts
 
+FEATURES = "features.json.gz"
 FRESH = "not-in-the-mod"  # an empty file in the base while its cells are not in the mod yet
 
 
@@ -87,15 +91,18 @@ def split(p: dict, m: dict, q: dict) -> str:
         x, y, w, k_ = h["bbox"]
         for k in of(x - x0 * C, y - y0 * C, x - x0 * C + w, y - y0 * C + k_, NEAR):
             put[k]["houses"].append(h)
+    signs, same = {}, _same({"m": m, "mod_id": p["mod_id"], "map": p.get("map", basecell.MAP)})
     for (i, j), v in put.items():
-        _save(d / f"part-{i}-{j}.json", v)
+        f = d / f"part-{i}-{j}.json"
+        _save(f, v)
+        signs[f"{i}-{j}"] = hashlib.sha1(same + f.read_bytes()).hexdigest()
     more = [z for z in roads.zones_of({"lines": q["lines"] + q["yard"]})]
     from . import zones
     more += zones.wealth_zones({"moved": q["houses"]})
     _save(d / "zones.json", [z for z in [*q["zones"], *more] if any((int(r[0]) // C, int(r[1]) // C) in own for r in z["rects"])])
     uses = Counter(tuple(h["own"]) for h in q["houses"] if h.get("own"))
     kinds = sorted(uses, key=str)
-    _save(d / "base.json", {"m": m, "mod_id": p["mod_id"], "map": p.get("map", basecell.MAP), "parts": [f"{i}-{j}" for i, j in parts],
+    _save(d / "base.json", {"m": m, "mod_id": p["mod_id"], "map": p.get("map", basecell.MAP), "parts": [f"{i}-{j}" for i, j in parts], "signs": signs,
                             "count": q["count"], "streets": streets(q["lines"]), "taken": sorted({tuple(h["src"]) for h in q["houses"] if not h.get("own")}), "drawn": kinds, "uses": [uses[k] for k in kinds]})
     return name
 
@@ -168,6 +175,41 @@ def joined(d: Path) -> None:
     (d / FRESH).unlink(missing_ok=True)
 
 
+def _same(about: dict) -> bytes:
+    """What a part is made from besides its own file: the map as a whole, this program, the tiles of the game."""
+    from . import __version__, realmap
+    from .config import GAME_DIR
+    m = {k: v for k, v in about["m"].items() if k not in ("city", "real")}  # what came of the real place is in the file of the part
+    code = "" if getattr(sys, "frozen", False) else hashlib.sha1(b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.glob("*.py")))).hexdigest()
+    game = [[f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in sorted((GAME_DIR / "media" / "tile_definitions").glob("*.tiles"))]
+    return json.dumps([m, about["mod_id"], about["map"], __version__, realmap.MADE, code, game], sort_keys=True, ensure_ascii=False).encode()
+
+
+def reuse(d: Path) -> int:
+    """Parts that are the same as in an earlier map of this mod are taken from there. How many."""
+    signs, count = _load(d / "base.json").get("signs", {}), 0
+    want = {signs[k]: k for k in left(d) if k in signs}
+    for old in sorted((q for q in d.parent.iterdir() if q != d and (q / FEATURES).exists()), reverse=True):
+        about, features = _load(old / "base.json"), None
+        for k, sign in about.get("signs", {}).items():
+            if sign not in want or (old / f"part-{k}.json").exists():
+                continue
+            cells = _load(d / f"part-{want[sign]}.json")["cells"]
+            files = [n for x, y in cells for n in (f"{x}_{y}.lotheader", f"world_{x}_{y}.lotpack", f"chunkdata_{x}_{y}.bin")]
+            if not all((old / n).exists() for n in files):
+                continue
+            features = features if features is not None else json.loads(gzip.decompress((old / FEATURES).read_bytes()))
+            for n in files + [f"maps/biomemap_{x}_{y}.png" for x, y in cells]:
+                if (old / n).exists():
+                    (d / n).parent.mkdir(exist_ok=True)
+                    shutil.copy2(old / n, d / n)  # with its time: the mod has the same file already
+            for x, y in cells:
+                _save(d / f"map-{x}-{y}.json", features.get(f"{x}-{y}", [[], []]))
+            (d / f"part-{want.pop(sign)}.json").unlink()
+            count += 1
+    return count
+
+
 def build_part(where: str, k: str) -> int:
     """Make the cells of one part (a job of workers.py)."""
     from . import atlas, biome, district, house_copy, lotbin, newmap, planstore, realmap
@@ -214,6 +256,7 @@ def finish(d: Path, tell=None) -> None:
     from . import atlas, district, house_copy, workers
     about = _load(d / "base.json")
     say = tell or (lambda *a: None)
+    reuse(d)
     todo = left(d)
     if todo:
         cuts: dict = {}
@@ -227,15 +270,16 @@ def finish(d: Path, tell=None) -> None:
         workers.run("part", [[str(d), k] for k in todo], lambda a, n: say("parts", was + a, full))
     if not (d / atlas.FILES[0]).exists():
         say("paper")
-        maps, wood = {}, {}
+        maps, wood, kept = {}, {}, {}
         for f in d.glob("map-*.json"):
             x, y = map(int, f.stem.split("-")[1:])
-            fs, w = _load(f)
+            fs, w = kept[f"{x}-{y}"] = _load(f)
             one = lambda q: (q[0], [[tuple(v) for v in r] for r in q[1]], [tuple(v) for v in q[2]])  # noqa: E731
             if fs:
                 maps[x, y] = [one(v) for v in fs]
             if w:
                 wood[x, y] = [one(v) for v in w]
+        (d / FEATURES).write_bytes(gzip.compress(json.dumps(kept, separators=(",", ":")).encode(), 6))  # for reuse() by the next map
         atlas.write(d, atlas.FILES[1], wood)
         atlas.write(d, atlas.FILES[0], maps)  # the last: when it is there, all is
         for f in d.glob("map-*.json"):

@@ -256,3 +256,13 @@ button.danger { background: #a3262b; border-color: #a3262b; color: #fff; }
 #guide p{margin:6px 0 12px;line-height:1.5}#guide .row{align-items:center;gap:8px;margin:0}#guide .g2{flex:1}#guide button{min-height:34px}
 #guideRing{position:fixed;z-index:59;pointer-events:none;border:2px solid var(--link);border-radius:10px;box-shadow:0 0 0 4px #8ab0ff44}#guideRing[hidden]{display:none}
 #ask.wide.place{width:min(1080px,94vw)!important}#ask .extras .row{flex-wrap:wrap}#ask .extras [name=exNeed]{flex:1 1 180px}#ask .extras [name=exFloors]{flex:0 0 76px;width:76px}#ask .extras [name=exAddr]{flex:1 1 150px;min-width:0}#ask .extras .exrows .row{flex-wrap:nowrap;justify-content:space-between}#ask .extras .exrows button{flex:none;width:34px}
+#tip{position:fixed;inset:auto;margin:0;overflow:visible;width:max-content;max-width:min(320px,calc(100vw - 16px));box-sizing:border-box;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:13px;line-height:1.45;text-align:left;box-shadow:0 10px 32px #0008;pointer-events:none}
+#tip b{display:block;font-size:14px;margin-bottom:2px}#tip b+span{color:var(--muted)}#tip span{white-space:pre-line;overflow-wrap:anywhere}#tip.stay{pointer-events:auto;padding:12px 44px 12px 14px}
+#tip::after{content:"";position:absolute;left:var(--tail);top:-6px;width:10px;height:10px;background:inherit;border:solid var(--line);border-width:1px 0 0 1px;transform:translateX(-50%) rotate(45deg)}#tip.up::after{top:auto;bottom:-6px;border-width:0 1px 1px 0}
+#tip button{position:absolute;right:10px;top:10px;width:24px;height:24px;min-height:0;padding:0;border:0;border-radius:50%;background:var(--line);color:var(--text);line-height:1;font-size:16px}
+@media (prefers-reduced-motion:no-preference){#tip{animation:tipin .14s ease-out}@keyframes tipin{from{opacity:0}}}
+.tour { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.tour img { display: block; width: 100%; margin-top: 4px; border-radius: 6px; cursor: zoom-in; }
+.tour .muted { font-size: 12px; }
+.tour .ok { color: var(--ok); }
+.tour .bad { color: var(--bad-text); }

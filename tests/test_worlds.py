@@ -61,6 +61,19 @@ class Worlds(unittest.TestCase):
         other = {**PROJECT, "new_map": {**PROJECT["new_map"], "base": "b2"}}
         self.assertEqual(worlds.look("M", self.put(other), self.root)[0]["level"], "new")
 
+    def test_a_mod_carried_to_a_server(self):
+        """The note in the mod is about its maker's game, not about this one."""
+        savefix.write_plan(self.src, PROJECT)
+        worlds.stamp(self.src, "M", self.root / "maker")
+        f = self.src / "42" / savefix.RESET_FILE
+        d = json.loads(f.read_text(encoding="utf-8"))
+        for s in d["seen"].values():
+            s["at"] -= 5000
+        f.write_text(json.dumps(d), encoding="utf-8")
+        shutil.copytree(self.src, self.mod)
+        self.world(time.time() - 1000)
+        self.assertEqual(worlds.look("M", savefix.plan(PROJECT), self.root)[0]["level"], "new")
+
     def test_a_mod_copied_by_hand(self):
         """No note of when it came into the game: the time of its file counts, so places built on this map are not made again."""
         savefix.write_plan(self.src, PROJECT)

@@ -251,7 +251,7 @@ class Layout(unittest.TestCase):
         self.assertTrue(any(v.get("bridge") for v in q["lines"]))  # the street crosses the river
         self.assertEqual(q["raster"].getpixel((128 + 70, 128 + 70)), 20)
         self.assertEqual(q["raster"].getpixel((128 - 90, 128 + 60)), 8)
-        self.assertEqual({z["type"] for z in q["zones"]}, {"TownZone", "Forest"})
+        self.assertEqual({z["type"] for z in q["zones"]} - {"Ranch"}, {"TownZone", "Forest"})
         self.assertTrue(any(v["kind"] == "fence" for v in q["lines"]))
 
     def test_into_a_project(self):

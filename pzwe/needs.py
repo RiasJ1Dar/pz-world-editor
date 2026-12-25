@@ -77,7 +77,9 @@ BY_BUILDING = {**dict.fromkeys(("church", "chapel", "cathedral", "mosque", "temp
 # a shop about which the data says nothing more: what such shops of a town are, by how often
 USUAL = {"food": 8, "clothes": 4, "tools": 3, "pharmacy": 2, "electronics": 2, "house": 2, "furniture": 1, "bakery": 2, "butcher": 1, "liquor": 1, "shoes": 1, "books": 1,
          "gifts": 1, "garden": 1, "beauty": 1, "camping": 1, "toys": 1, "carparts": 1, "music": 1, "pawn": 1}
-HEAVY = {"police", "fire", "church", "library", "medical", "theatre", "gym", "mechanic", "fuel", "metal"}  # not on the ground floor of a block of flats
+HEAVY = {"fire", "mechanic", "fuel", "metal"}  # not on the ground floor of a block of flats
+# what a person looks for by name: on the map before any shop
+MAIN = ("church", "school", "medical", "fuel", "police", "fire", "library", "bank", "post", "pharmacy", "theatre")
 SHARE = .22  # how much of a house of the game the rooms of the need take at least
 
 

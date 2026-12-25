@@ -747,10 +747,12 @@ def map_change(mod_id: str, alone: bool | None = None, zombies: int | None = Non
 
 def _joined(mod_id: str, r: dict) -> dict:
     """A map that has just come into the game's world gets its road and power line; without a way there it stays as it is."""
-    from . import bigmap, link
+    from . import bigmap, house_copy, link, services
     p = placement.open_project(mod_id)
     if base := bigmap.folder(p):
         r["result"]["changed"]["notes"] = r["result"]["changed"].get("notes", []) + bigmap.simpler(base)
+    if services.named(p):
+        r["result"]["changed"]["notes"] = r["result"]["changed"].get("notes", []) + services.notes(services.check(p, house_copy.map_dir(mod_id)))
     if not link.can(p):
         return r
     q = _rules(mod_id, link.lay)
@@ -1902,9 +1904,43 @@ def _extras_result(p: dict, vals: dict) -> dict:
     return {"ok": ok, "lines": lines}
 
 
+def tour_start(mod_id: str) -> dict:
+    """Go round the town of a saved map mod in the real game (5-8 min, in the background; ask test_status): at each stop look at the
+    ground, stairs, things, cars and zombies, and take a picture. The mod is taken as it was saved last."""
+    from . import gamerun, house_copy, tour
+    p = project_open(mod_id)
+    d = house_copy.map_dir(mod_id)
+    if not p.get("new_map") or not next(d.glob("*.lotheader"), None):
+        raise ValueError("Об'їзд працює для збереженої нової карти. Створіть карту й натисніть «Зберегти мод»")
+    tid = f"{mod_id}-{int(time.time())}"
+    with _tests_lock:
+        if any(t["state"] == "running" for t in _tests.values()):
+            raise ValueError("Перевірка в грі вже триває. Дочекайтеся її кінця.")
+        _tests[tid] = {"state": "running", "started": time.time(), "mod_id": mod_id, "kind": "tour"}
+        gamerun.HALT.clear()
+
+    def run():
+        try:
+            way = tour.stops(d, cars=tour.car_park(placement.MODS_DIR / mod_id))
+            if not way:
+                raise ValueError("На карті немає будинків, біля яких можна зупинитися")
+            _tests[tid]["of"] = len(way)
+            r = tour.walk(_test_mods(p, str(placement.MODS_DIR / mod_id)), way, lambda i, q: _tests[tid].update(at=i + 1, stop=q["kind"]), gamerun.HALT.is_set)
+            _tests[tid] = {**r, "state": "done", "ended": r["state"], "mod_id": mod_id, "kind": "tour", "of": len(way),
+                           "ok": r["state"] == "done" and not r["errors"] and r["zombies"] > 0 and not any(q["problems"] for q in r["stops"])}
+        except gamerun.Halted as e:
+            _tests[tid] = {"state": "stopped", "mod_id": mod_id, "error": str(e)}
+        except Exception as e:  # noqa: BLE001
+            _tests[tid] = {"state": "error", "mod_id": mod_id, "error": str(e)}
+        finally:
+            gamerun.HALT.clear()
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": tid}
+
+
 def test_now() -> dict:
     """The check in the game that goes on now: {id, mod_id, seconds}, or {}. A window opened anew follows it further."""
-    return next(({"id": k, "mod_id": t["mod_id"], "seconds": round(time.time() - t["started"])} for k, t in list(_tests.items()) if t["state"] == "running"), {})
+    return next(({"id": k, "mod_id": t["mod_id"], "seconds": round(time.time() - t["started"]), "kind": t.get("kind", "")} for k, t in list(_tests.items()) if t["state"] == "running"), {})
 
 
 def test_stop() -> dict:
@@ -2624,6 +2660,12 @@ def register(mcp) -> None:
         """Save the mod and copy it into the player's game (%USERPROFILE%\\Zomboid\\mods\\<mod id>, plus the Bunker
         Lift mod if a bunker needs it); an older copy there is backed up. Returns what to enable in the game."""
         return install_to_game(mod_id)
+
+    @mcp.tool(name="editor_tour_start")
+    def _tour_start(mod_id: str) -> dict:
+        """Go round the town of a saved map mod in the real game: one start, up to 9 stops (church, school, petrol station, tall block, ...),
+        at each the ground, stairs, things and zombies are checked. Poll editor_test_status with the id."""
+        return tour_start(mod_id)
 
     @mcp.tool(name="editor_test_start")
     def _test_start(mod_id: str) -> dict:

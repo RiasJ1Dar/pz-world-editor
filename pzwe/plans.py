@@ -10,7 +10,7 @@ A plan (project["plans"][id]):
   things  [{x, y, z, tile}]        furniture, each a whole object (decor.parts_of)
   stairs  [{x, y, z, dir, set}]    x,y = the north-west end; 5 squares: landing, three steps, foot; dir N | W = the way up
   extra   [[x, y, z, tile]]         rugs, dirt, curtains and the like of a building taken from the game
-  roof    {type, sheet, side, ridge, flat}; type "keep" = old_roof [[x, y, z, [tiles]]], the roof it had in the game
+  roof    {type, sheet, side, ridge, high, flat}; high = another type for the roofs over the upper floors (a bell tower); type "keep" = old_roof [[x, y, z, [tiles]]], the roof it had in the game
   style   {outer, door_out, door_in, window}
 Walls come by themselves between different rooms and around the building.
 """
@@ -32,7 +32,7 @@ STEP = {"N": (0, -1), "S": (0, 1), "W": (-1, 0), "E": (1, 0)}
 BACK = {"N": "S", "S": "N", "W": "E", "E": "W"}
 STYLE = {"outer": "walls_exterior_house_01_32", "door_out": "fixtures_doors_01_44", "door_in": "fixtures_doors_01_0",
          "window": "fixtures_windows_01_24"}
-ROOF = {"type": "gable", "sheet": "roofs_30_02", "side": "S", "ridge": "", "flat": "floors_exterior_street_01_17"}
+ROOF = {"type": "gable", "sheet": "roofs_30_02", "side": "S", "ridge": "", "high": "", "flat": "floors_exterior_street_01_17"}
 FLOOR, WALL, PORCH_FLOOR = "floors_interior_tilesandwood_01_42", "walls_interior_house_02_48", "floors_exterior_tilesandstone_01_3"
 STAIRS = "fixtures_stairs_01_0"
 KINDS = ("door", "window", "wall", "open")
@@ -241,7 +241,7 @@ def clean(p: dict) -> dict:
     extra = [[int(x), int(y), int(z), t] for x, y, z, t in p.get("extra", []) if tileprops.exists(t)]
     if len(things) > 20_000 or len(extra) > 200_000:
         raise ValueError("Забагато предметів у будівлі")
-    if roof["type"] not in (*roofs.TYPES, *(["keep"] if old else [])) or roof["side"] not in roofs.SIDES or roof["ridge"] not in ("", "NS", "EW") \
+    if roof["type"] not in (*roofs.TYPES, *(["keep"] if old else [])) or roof["side"] not in roofs.SIDES or roof["ridge"] not in ("", "NS", "EW") or roof["high"] not in ("", *roofs.TYPES) \
             or not tileprops.exists(roof["sheet"] + "_0") or not tileprops.exists(roof["flat"]):
         raise ValueError("Немає такого даху")
     style = {k: (p.get("style") or {}).get(k) or v for k, v in STYLE.items()}
@@ -420,13 +420,15 @@ def build(plan: dict, levels: list[int] | None = None, roof: bool = True) -> dic
         closed = {k[:2] for k in v.at_ if k[2] == z and v.room(*k) is not None}
         above = {k[:2] for k in v.at_ if k[2] == z + 1}
         top = closed - above
-        kind = plan["roof"]["type"]
+        kind = z > 0 and plan["roof"].get("high") or plan["roof"]["type"]
         for q in top:
             put((*q, z + 1), plan["roof"]["flat"] if kind == "flat" else CEILING)
         outer = wall_set(plan["style"]["outer"])
-        for k, ts in roofs.build(top, kind, z, plan["roof"]["sheet"], (*gable_of(plan["style"]["outer"]), outer["W"], outer["N"]),
+        through = above if plan["roof"].get("high") else set()  # the roof goes on as if there were no tower in it
+        for k, ts in roofs.build(top | through, kind, z, plan["roof"]["sheet"], (*gable_of(plan["style"]["outer"]), outer["W"], outer["N"]),
                                  plan["roof"]["side"], plan["roof"]["ridge"], above).items():
-            put(k, *ts)
+            if k[:2] not in through and not (k[:2] not in top and through & {(k[0], k[1] - 1), (k[0] - 1, k[1])}):
+                put(k, *ts)
     if levels is not None:
         sq = {k: q for k, q in sq.items() if k[2] in levels}
     zs = [k[2] for k in sq] or [0]
@@ -735,7 +737,7 @@ def _furnish_room(p: dict, v: View, name: str, z: int, piece: set, keep: set, rn
     holds = lambda q: "on" not in q and "container" in tileprops.props(q["tiles"][0][0])  # noqa: E731
     # what a shop lives by: the two kinds of shelves, counters and lockers such rooms have most of; without them there is nothing to find
     goods = sorted((q for q in info["things"] if q["each"] > 1.3 and holds(q)), key=lambda q: -q["share"] * q["each"])[:2] if trade else []
-    set_ = _pews(p, info, z, piece, keep, used) if name == "church" else ()
+    set_ = _pews(p, info, z, piece, keep, used) if name == "church" else _stacks(p, info, z, piece, keep, used, rnd) if name in HALLS else ()
     for q in info["things"]:
         if q["name"] in set_:
             continue
@@ -764,6 +766,42 @@ def _furnish_room(p: dict, v: View, name: str, z: int, piece: set, keep: set, rn
             room_left -= s
         if room_left <= 0:
             break
+
+
+HALLS = {"warehouse", "weldingworkshop", "factory", "factorystorage", "storage", "storageunit"}
+GOODS = ("Crate", "Cartbox", "Empty Pallet")
+
+
+def _stacks(p: dict, info: dict, z: int, piece: set, keep: set, used: dict, rnd: random.Random) -> tuple:
+    """The goods of a hall: double rows with ways between them and a break every few squares, each row of one kind; the walls are left
+    for shelves and lockers. The names of what is settled by this; nothing in a room too small for rows."""
+    kind = {q["name"]: q["tiles"][0][0] for q in info["things"] if q["name"] in GOODS and len(decor.parts_of(q["tiles"][0][0])) == 1}
+    xs, ys = [q[0] for q in piece], [q[1] for q in piece]
+    x0, y0, w, h = min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+    across, along = min(w, h), max(w, h)
+    if "Crate" not in kind or across < 9 or along < 10:
+        return ()
+    names, left = [n for n in GOODS if n in kind], 90  # so many chests at most: each is filled by the game
+    turned = w > h
+    first = 3 + (across - 6 - 2) % 5 // 2  # the rows stand in the middle of what is left between the ways
+    for a in range(first, across - 3, 5):
+        name = rnd.choices(names, (5, 3, 2)[:len(names)])[0]
+        for b in range(3, along - 3):
+            if (b - 3) % 8 > 5:
+                continue
+            if (b - 3) % 8 == 0 and rnd.random() < .25:
+                name = rnd.choices(names, (5, 3, 2)[:len(names)])[0]
+            for c in (a, a + 1):
+                x, y = (x0 + b, y0 + c) if turned else (x0 + c, y0 + b)
+                chest = name != "Empty Pallet"
+                if c > across - 4 or (x, y) not in piece or (x, y, z) in keep or any(_solid(o) for o in used.get((x, y, z), ())) or rnd.random() < .12:
+                    continue
+                if any((x + i, y + j) not in piece for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))) or chest and not left:
+                    continue
+                left -= chest
+                p["things"].append({"x": x, "y": y, "z": z, "tile": kind[name]})
+                used.setdefault((x, y, z), []).append(kind[name])
+    return tuple(names)
 
 
 def _pews(p: dict, info: dict, z: int, piece: set, keep: set, used: dict) -> tuple:

@@ -199,6 +199,7 @@ WORDS.update({
     "Квартир на поверсі в під'їзді": "Flats per floor of an entrance",
 })
 WORDS.update({q["uk"]: q["en"] for q in needs.NEEDS.values()})
+WORDS.update({"школа, садок чи університет": "school, kindergarten or university", "крамниці й інші заклади": "shops and others", "і ще": "and more:"})
 
 MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {1}… may change order)
     "Звірено із супутником: ліс збігається на {} %": "Compared with the satellite: woods agree by {0} %",
@@ -260,6 +261,10 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Точність: на своєму місці (до {} квадратів) стоять {} % будинків, форму й розмір мають {} %": "Accuracy: {1} % of the buildings stand in their place (within {0} squares), {2} % have their shape and size",
     "Скільки поверхів у будинках, у даних не сказано: програма здогадалася сама. Виправити можна в «Чого немає на карті»": "The data does not say how many storeys the buildings have: the program guessed. Correct them in “What the map lacks”",
     "Поверхи відомі для {} будинків із {}, для решти програма здогадалася сама. Виправити можна в «Чого немає на карті»": "The storeys of {0} buildings out of {1} are known, the program guessed the rest. Correct them in “What the map lacks”",
+    "Об'їзд працює для збереженої нової карти. Створіть карту й натисніть «Зберегти мод»": "The round works for a saved new map. Make a map and press “Save mod”",
+    "На карті немає будинків, біля яких можна зупинитися": "The map has no buildings to stop at",
+    "Заклади на карті й у даних: {}": "Institutions on the map and in the data: {0}",
+    "Закладів, яких на карті немає (x, y): {}": "Institutions missing on the map (x, y): {0}",
     "Найбільше відрізняються від справжніх (x, y): {}": "They differ most from the real ones (x, y): {0}",
     "{}: номера цього будинку на карті немає, узято найбільший будинок вулиці": "{0}: the map has no such house number, the biggest house of the street was taken",
     "{}: такого місця на карті не знайдено": "{0}: no such place was found on the map",

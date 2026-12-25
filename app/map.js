@@ -20,6 +20,11 @@ function renderMap() {
     const [a, b, c, d] = visibleBox(), w = Math.min(512, c - a), h = Math.min(512, d - b);
     jobStart('view', {area: [(a + c - w) / 2, (b + d - h) / 2, w, h].map(Math.round)}).catch(e => msg(esc(e.message), 'bad'));
   };
+  $('#nmPart').insertAdjacentHTML('afterend', `<button id="nmTour" title="${esc(t('tour.hint'))}">${t('tour.button')}</button>`);
+  $('#nmTour').onclick = async () => {
+    const mod = S.project.mod_id;
+    try { const job = await api('tour', {mod_id: mod}); testFollow(job.id, mod, 0, true); tab('project'); } catch (e) { msg(esc(e.message), 'bad'); }
+  };
   if (m.city && m.real) {
     $('#nmPart').insertAdjacentHTML('afterend', `<button id="nmAgain" title="${esc(t('nmap.againHint'))}">${t('nmap.again')}</button>`);
     $('#nmAgain').onclick = () => { if (confirm(t('nmap.againAsk'))) jobStart('again', {agree: true}).catch(e => msg(esc(e.message), 'bad')); };

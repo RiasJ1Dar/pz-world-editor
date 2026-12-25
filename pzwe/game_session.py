@@ -219,7 +219,7 @@ local function ready(player)
 end
 if SAVE then PZMOD.continue(SAVE[1], SAVE[2], ready, { waitTicks = 120 }) else
 PZMOD.world({ x = X, y = Y, z = Z }, ready,
-    { waitTicks = 120, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
+    { waitTicks = 120, zombies = %(zombies)d, onStart = function() if HOUR >= 0 then getGameTime():setTimeOfDay(HOUR) end end })
 end
 """
 
@@ -238,9 +238,9 @@ def _storage(profile: Path) -> list[Path]:
 
 
 def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: int = 420, lang: str = "EN",
-          wait: bool = True) -> dict:
+          wait: bool = True, zombies: int = 6) -> dict:
     """Launch the game once with these mod folders. wait=True: return when the world is running (or on
-    failure); wait=False: return at once with state "starting" (poll info())."""
+    failure); wait=False: return at once with state "starting" (poll info()). zombies: 6 = none, 4 = as in an ordinary game."""
     pz = _pz()
     from .basements import with_lift_mod
     mods = with_lift_mod(mods)
@@ -253,7 +253,7 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
     from . import newmap
     own = newmap.start_world(mods)
     world = f'"{own}"' if own else "nil"
-    probe.write_text(SESSION_LUA % {"torch": pz.TORCH_LUA, "x": x, "y": y, "z": z, "hour": hour, "world": world, "save": "nil"}, encoding="utf-8")
+    probe.write_text(SESSION_LUA % {"torch": pz.TORCH_LUA, "x": x, "y": y, "z": z, "hour": hour, "world": world, "save": "nil", "zombies": int(zombies)}, encoding="utf-8")
     ids = pz.prepare(profile, found, str(probe), lang)
     return _launch(pz, profile, ids, [x, y, z], lang, wait, timeout)
 
@@ -276,7 +276,7 @@ def again(sid: str, mods: list[str], lang: str = "EN", wait: bool = True, timeou
     for f in (profile / "mods" / "default.txt", save / "mods.txt"):
         f.write_text(pz.active(ids), encoding="utf-8")
     probe = profile / "mods" / pz.QA / "42/media/lua/client/zzz_pzmod_probe.lua"
-    probe.write_text(pz.HELPER + SESSION_LUA % {"torch": pz.TORCH_LUA, "x": 0, "y": 0, "z": 0, "hour": -1, "world": "nil",
+    probe.write_text(pz.HELPER + SESSION_LUA % {"torch": pz.TORCH_LUA, "x": 0, "y": 0, "z": 0, "hour": -1, "zombies": 6, "world": "nil",
                      "save": f"{{ {json.dumps(save.parent.name)}, {json.dumps(save.name)} }}"}, encoding="utf-8")
     for f in [d / n for d in _storage(profile) for n in ("worlded_in.txt", "worlded_out.txt", "pzmod_result.txt")] + [profile / "console.txt"]:
         f.unlink(missing_ok=True)

@@ -28,12 +28,19 @@ class Files(unittest.TestCase):
         self.assertEqual(bad, {})
 
     def test_js_keys_exist(self):
-        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "place.js", "models.js", "photos.js", "guide.js"))
+        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "place.js", "models.js", "photos.js", "guide.js", "tip.js"))
         html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
         used = set(re.findall(r"\bt\('([\w.]+)'", js)) | set(re.findall(r'data-i18n(?:-\w+)?="([\w.]+)"', html))
         have = set(texts("en"))
         used = {k for k in used if not (k.endswith((".", "_")) and any(h.startswith(k) for h in have))}  # t('job.' + stage)
         self.assertEqual(used - have, set())
+
+    def test_every_hint_has_its_words(self):
+        """The balloon hints: a heading and a text in both languages, and nothing left over."""
+        table = re.search(r"const TIPS = \{(.*?)\n\};", (ROOT / "app" / "tip.js").read_text(encoding="utf-8"), re.S)[1]
+        want = {q for k in re.findall(r"(\w+): '", table) for q in (f"tip.{k}", f"tip.{k}Text")}
+        for lang in ("uk", "en"):
+            self.assertEqual({k for k in texts(lang) if k.startswith("tip.")}, want, lang)
 
     def test_label_belongs_to_its_field(self):
         """An <output> inside a <label> takes the label away from the slider after it."""

@@ -2716,24 +2716,41 @@ $('#projTest').onclick = async () => {
 async function testResume() {
   if (S.testing) return;
   const q = await api('test_now').catch(() => ({}));
-  if (q.id) testFollow(q.id, q.mod_id, q.seconds);
+  if (q.id) testFollow(q.id, q.mod_id, q.seconds, q.kind === 'tour');
 }
 const testRow = () => `<div class="row"><button id="testStop">${esc(t('test.stop'))}</button></div>`;
 function testStops() {
   const b = $('#testStop'); if (!b) return;
   b.onclick = async () => { b.disabled = true; b.textContent = t('test.stopping'); try { await api('test_stop', {}); } catch (x) { b.disabled = false; b.textContent = t('test.stop'); } };
 }
-function testFollow(id, mod, gone = 0) {
+const tourName = k => t('tour.k_' + k);
+function tourShow(s) {   // what the round of a town found, stop by stop
+  const bad = s.stops.filter(q => q.problems.length), row = q => {
+    const say = q.problems.map(c => t('tour.p_' + c, c === 'stairs' ? q.where.slice(0, 3).map(v => v.join(', ')).join('; ') : c === 'floor' ? q.no_floor : c === 'slow' ? q.fps : '')).join('; ');
+    return `<li><b>${esc(tourName(q.kind))}</b> <span class="muted">${q.x}, ${q.y}</span> <span class="${say ? 'bad' : 'ok'}">${say ? esc(say) : t('tour.fine')}</span><br>`
+      + `<span class="muted">${t('tour.facts', q.stairs - q.bad_stairs, q.stairs, q.containers - q.empty, q.containers, q.items, q.zombies, q.cars, q.fps)}</span>`
+      + (q.shot ? `<img data-zoom loading="lazy" alt="" src="file?path=${encodeURIComponent(q.shot)}">` : '') + '</li>';
+  };
+  return `<b>${s.ok ? t('tour.good', s.stops.length) : t('tour.found', bad.length, s.stops.length, s.of)}</b>` + (s.ended !== 'done' ? '<br>' + t('tour.closed', esc(s.ended)) : '')
+    + (s.stops.length && !s.zombies ? '<br>' + t('tour.nozombies') : '') + `<ul class="tour">${s.stops.map(row).join('')}</ul>`
+    + (s.errors.length ? `<details><summary>${t('tour.errors', s.errors.length)}</summary><pre>${s.errors.map(esc).join('\n')}</pre></details>` : '');
+}
+function testFollow(id, mod, gone = 0, tour = false) {
   const say = (text, cls) => { S.testing = null; busyMod(false); msg((S.project.mod_id === mod ? '' : `<b>${esc(mod)}</b>: `) + text, cls); };
-  msg(t('test.starting') + testRow()); testStops(); busyMod(true); S.testing = mod; let miss = 0; testClock(gone);
+  const begin = text => { msg(text + testRow()); testStops(); };
+  begin(t(tour ? 'tour.starting' : 'test.starting')); busyMod(true); S.testing = mod; let miss = 0, at = 0; testClock(gone);
     const poll = async () => {
       let s;
       try { s = await api('test?id=' + encodeURIComponent(id)); miss = 0; }
       catch (e) { if (++miss < 5) return setTimeout(poll, 3000); return say(esc(e.message), 'bad'); }
-      if (s.state === 'running') return setTimeout(poll, 3000);
+      if (s.state === 'running') {
+        if (s.at && s.at !== at && S.project.mod_id === mod) { at = s.at; begin(t('tour.at', s.at, s.of, esc(tourName(s.stop)))); }
+        return setTimeout(poll, 3000);
+      }
       if (s.state === 'unknown') return say(t('test.lost'), 'bad');
       if (s.state === 'stopped') return say(esc(s.error), '');
       if (s.state === 'error') return say(esc(s.error), 'bad');
+      if (s.kind === 'tour') return say(tourShow(s), s.ok ? 'ok' : 'bad');
       const v = s.result || {};
       if (s.kind) {
         const txt = {cleared: s.ok ? t('test.clearOk', 2 * s.radius + 1, 2 * s.radius + 1) : t('test.clearBad', s.trees),

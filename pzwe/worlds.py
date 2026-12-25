@@ -5,7 +5,9 @@ A single player's world keeps the list of its maps in map_ver.bin from the day i
 all, not even where nobody was, until its folder is written into that list (refresh). A server has the list in Map= of its .ini."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import struct
 import time
@@ -79,6 +81,11 @@ def _saves(profile: Path) -> list[Path]:
     return [d for d in sorted((profile / "Saves").glob("*/*")) if d.is_dir() and (d / "map").is_dir()]
 
 
+def _where(profile: Path) -> str:
+    """Which game a note is about: a mod carried to a server takes the note of its maker's computer along."""
+    return hashlib.sha1(os.path.normcase(os.path.abspath(profile)).encode()).hexdigest()[:12]
+
+
 def stamp(root: Path, mod_id: str, profile: Path | None = None) -> None:
     """Before a mod goes into the game: since when the game has this very map and these zones (kept while they do not change)."""
     f = Path(root) / "42" / savefix.RESET_FILE
@@ -87,6 +94,7 @@ def stamp(root: Path, mod_id: str, profile: Path | None = None) -> None:
     pl, old = json.loads(f.read_text(encoding="utf-8")), _seen(mod_id, Path(profile or config.PLAYER_PROFILE))
     pl["seen"] = {k: old[k] if (old.get(k) or {}).get("id") == i else {"id": i, "at": int(time.time())}
                   for k, i in pl.get("ids", {}).items() if i}
+    pl["where"] = _where(Path(profile or config.PLAYER_PROFILE))
     f.write_text(json.dumps(pl, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
 
 
@@ -96,7 +104,8 @@ def _seen(mod_id: str, profile: Path) -> dict:
     try:
         pl, q = json.loads(f.read_text(encoding="utf-8")), f.stat()
         at = int(max(q.st_mtime, getattr(q, "st_birthtime", 0)))
-        return pl.get("seen") or {k: {"id": i, "at": at} for k, i in pl.get("ids", {}).items() if i}
+        ours = pl.get("where", _where(config.PLAYER_PROFILE)) == _where(profile)  # older notes: of the player's own game
+        return ours and pl.get("seen") or {k: {"id": i, "at": at} for k, i in pl.get("ids", {}).items() if i}
     except (OSError, ValueError):
         return {}
 

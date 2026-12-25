@@ -22,11 +22,12 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, sheets, zones
+from . import __version__, basecell, bend, bigmap, churches, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, zones
 from . import trees as crowns, village
+from .dice import Dice, Used
 
 C = 256
-MADE = 6  # one more when own_plan draws the same key in another way
+MADE = 7  # one more when own_plan draws the same key in another way
 STONES = [f"location_community_cemetary_01_{i}" for i in (0, 2, 4, 8, 0, 2)]  # headstones that look south
 EXTRA_MAX = 60
 SHIFT, HOUSES_MAX, LINES_MAX, TREES_MAX, ZONES_MAX, PLANS_MAX = 8, 8000, 6000, 6000, 300, 1500
@@ -850,8 +851,8 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                     trees.append(p)
                 elif t.get("barrier") in ("gate", "swing_gate", "lift_gate", "sliding_gate", "wicket_gate", "entrance"):
                     gates.append(p)
-                elif use := _use(t):
-                    use_at.append((p, use, needs.of(t)))
+                elif (need := needs.of(t)) or _use(t):
+                    use_at.append((p, _use(t) or "services", need))
             continue
         if "rings" in q:
             if t.get("building", "no") != "no" and len(q["rings"]) == 1:  # with its yards, all of it at once
@@ -993,7 +994,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
             homes = _works(homes, seen["works"], satellite.step(n), r["scale"], notes)
         _houses(out, homes, use_at, belts, taken, m, r["scale"], x0, y0)
         _paving(im, out["houses"], seen, done, r["scale"], x0, y0)
-        luck = random.Random(m["seed"] * 19 + 11)
+        luck = Dice(m["seed"] * 19 + 11)
         for q in out["yard"]:  # the way into a garage stays free
             if q["kind"] == "parking":
                 (a, b), (c, d) = q["points"]
@@ -1002,14 +1003,14 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                         taken[y][x] = taken[y][x] or 2
         out["count"]["pumps"] = parking.pumps(out, out.pop("stations", []), pen, taken, x0, y0, luck)
         out["count"]["cars"] = parking.places(out, _blocks, pen, taken, r["scale"], _most(400, n), x0, y0, luck)
-        out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, random.Random(m["seed"] * 31 + 7))
+        out["count"]["yards"] = _yards(out, belts, taken, n, x0, y0, Dice(m["seed"] * 31 + 7))
         if seen:
             out["count"]["gardens"] = _gardens(im, out["houses"], belts, seen, taken, r["scale"], x0, y0, random.Random(m["seed"] * 13 + 5))
     dead = [(rings, holes) for rings, holes, t in belts if t.get("landuse") == "cemetery" or t.get("amenity") == "grave_yard"]
     if r["fences"]:
         fences += [([*ring, ring[0]], "iron_low") for rings, _ in dead for ring in rings if not _fenced(ring, fences)]
         out["count"]["fences"] = _fences(out, fences, gates, taken, n, x0, y0)
-    out["count"]["graves"] = _graves(out, dead, taken, n, x0, y0, random.Random(m["seed"] * 17 + 3))
+    out["count"]["graves"] = _graves(out, dead, taken, n, x0, y0, Dice(m["seed"] * 17 + 3))
     spots = {(int(x), int(y)) for x, y in trees}
     hard = [v in (ground.KINDS["asphalt_light"][0], ground.KINDS["asphalt_old"][0]) for v in range(256)]
     for x, y in sorted(spots)[:_most(TREES_MAX, n)]:
@@ -1121,6 +1122,7 @@ def _graves(out: dict, dead: list, taken: list, n: int, x0: int, y0: int, luck) 
             c, d = (min(n - 1, math.ceil(max(p[i] for p in ring))) for i in (0, 1))
             if c - a < 6 or d - b < 6:
                 continue
+            luck.at(a, b)
             mask = Image.new("1", (c - a + 1, d - b + 1))
             pen = ImageDraw.Draw(mask)
             pen.polygon([(x - a, y - b) for x, y in ring], fill=1)
@@ -1218,6 +1220,8 @@ def _kind(ring: list, t: dict, area: float, use_at: list, belts: list) -> str:
     own = _use(t) or KIND_OF.get(t["building"])
     if t["building"] == "residential" and area < 260:
         own = "home"
+    if own == "home" and area > 100 and any(use == "education" and _inside(p, ring) for p, use, _ in use_at):
+        return "education"  # a kindergarten in what was a house
     if own in ("home", "shed", "farm", "industry", "education", "medical"):
         return own
     x0, x1, y0, y1 = min(p[0] for p in ring), max(p[0] for p in ring), min(p[1] for p in ring), max(p[1] for p in ring)
@@ -1314,9 +1318,50 @@ def _storeys(homes: list, scale: float) -> None:
             homes[i] = homes[i][0], {**homes[i][1], GUESS: str(n)}
 
 
+def _mid(box: tuple) -> tuple[float, float]:
+    return box[0] + box[2] / 2, box[1] + box[3] / 2
+
+
+def _beside(homes: list, use_at: list, far: int = 8) -> list:
+    """The point of a kindergarten or a doctor is often put at the door, not in the building: it goes to the middle of the nearest one."""
+    points = [q for q in use_at if q[1] in ("education", "medical")]
+    boxes = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r), r, t) for r, t in homes] if points else []
+    moved = {}
+    for q in points:
+        x, y = q[0]
+        near = [(max(0, a - x, x - c) + max(0, b - y, y - d), (a + c) / 2, (b + d) / 2, r, t) for a, b, c, d, r, t in boxes
+                if a - far <= x <= c + far and b - far <= y <= d + far]
+        if any(_inside(q[0], v[3]) for v in near):
+            continue
+        fit = [v for v in near if not _use(v[4]) and v[4]["building"] not in NOT_BUILT | {"garage", "garages", "shed"} and _area([v[3]]) > 60 and _inside(v[1:3], v[3])]
+        if fit:
+            moved[id(q)] = (min(fit, key=lambda v: v[0])[1:3], *q[1:])
+    return [moved.get(id(q), q) for q in use_at]
+
+
+def _grounds(homes: list, belts: list, use_at: list) -> list:
+    """The grounds of a police station, a hospital or a petrol station are often marked, and its building is just a building: the largest
+    one there is it. [(point in it, use, need)]"""
+    lands = [(rings, need, t) for rings, _, t in belts if (need := needs.of(t)) in needs.MAIN]
+    if not lands:
+        return []
+    mids = [((min(p[0] for p in r) + max(p[0] for p in r)) / 2, (min(p[1] for p in r) + max(p[1] for p in r)) / 2) for r, _ in homes]
+    out = []
+    for rings, need, t in lands:
+        ring = max(rings, key=lambda g: _area([g]))
+        x0, x1, y0, y1 = min(p[0] for p in ring), max(p[0] for p in ring), min(p[1] for p in ring), max(p[1] for p in ring)
+        here = [i for i, p in enumerate(mids) if x0 <= p[0] <= x1 and y0 <= p[1] <= y1 and _inside(p, ring)]
+        if any(needs.of(homes[i][1]) == need for i in here) or any(q[2] == need and x0 <= q[0][0] <= x1 and y0 <= q[0][1] <= y1 and _inside(q[0], ring) for q in use_at):
+            continue
+        fit = [i for i in here if homes[i][1]["building"] not in NOT_BUILT | {"garage", "garages", "shed"} and not needs.of(homes[i][1]) and _inside(mids[i], homes[i][0])]
+        big = max(fit, key=lambda i: _area([homes[i][0]]), default=None)
+        out.append((mids[big] if big is not None else ((x0 + x1) / 2, (y0 + y1) / 2), _use(t) or "services", need))
+    return out
+
+
 def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: dict, scale: float, x0: int, y0: int) -> None:
     """Houses of the game in place of the real buildings, the big ones first."""
-    n, rnd, luck, pools, plans_ = m["size"], random.Random(m["seed"]), random.Random(m["seed"] + 1), {}, {}
+    n, rnd, luck, pools, plans_ = m["size"], Dice(m["seed"]), Dice(m["seed"] + 1), {}, {}
     want, homely, spare, have = [], 0, [], []
     level = lambda t: int(t["building:levels"]) if re.fullmatch(r"\d{1,2}", t.get("building:levels", "")) else 0  # noqa: E731
     known = sorted(level(t) for _, t in homes if level(t) and (t["building"] in BUILDING["flats"] or level(t) > 3))
@@ -1329,6 +1374,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         plain = sum(said) < .5 * len(said)
     else:  # where the blocks are marked as blocks, the rest are none
         plain = village or len(blocks) >= 5
+    use_at = _beside(homes, use_at) + _grounds(homes, belts, use_at)
     done: set = set()
     at: dict = {}  # what lies near: a city has thousands of both
     for i, q in enumerate(use_at):
@@ -1351,7 +1397,8 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             continue
         near = [q for _, q in sorted((v for i in range(int(a) // 64, int(c) // 64 + 1) for j in range(int(b) // 64, int(d) // 64 + 1) for v in at.get((i, j), ())), key=lambda v: v[0])]
         inside = [q for q in near if a <= q[0][0] <= c and b <= q[0][1] <= d and _inside(q[0], ring)]
-        serve = list(dict.fromkeys([q for q in (needs.of(t) if PIECE not in t else "", *(q[2] for q in inside)) if q]))
+        serve = sorted(dict.fromkeys([q for q in (needs.of(t) if PIECE not in t else "", *(q[2] for q in inside)) if q]), key=lambda q: q not in needs.MAIN)
+        spots = {q[2]: q[0] for q in inside}
         done |= {id(q) for q in inside}
         area = _area([ring])
         w, h = c - a, d - b
@@ -1386,6 +1433,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         own = kind in OWN and fl > 2 and min(w, h) > 6.5 and max(w, h) > 9
         longest = 70 if kind == "flats" or not exact and own else plangen.BIG if exact and kind != "home" else 26 if exact else {"home": 17, "flats": 30, "shed": 12}.get(kind, 45)
         k = max(1, round(max(w, h) / longest)) if max(w, h) > 1.4 * longest else 1  # a terrace: several houses in a row
+        luck.at(a, b)
         rich = wealth(t, kind, fl, luck) if m["real"].get("wealth", True) else ""
         if kind == "shop" and not serve:
             serve = [needs.usual(luck)] if PIECE not in t and (t.get("shop") or t["building"] in BUILDING["shop"]) and m["real"].get("supply", True) else []
@@ -1398,9 +1446,13 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         rings = [[]] * len(parts)
         if exact and (kind == "flats" and fl > 2 or kind != "home" and area > 300 and not HALLS & set(serve)):
             rings = [ring] if len(parts) == 1 else outline.lengths(ring, k) if len(parts) == k else rings
+        mine: dict = {}  # each in the part of a long building where it really is
+        for q in serve:
+            p = spots.get(q)
+            mine.setdefault(min(range(len(parts)), key=lambda i: math.dist(p, _mid(parts[i][0]))) if p else 0, []).append(q)
         for i, (part, form) in enumerate(parts):
-            want.append([part[2] * part[3], kind, fl, rich, part, serve if not i else [], form, {**t, RING: rings[i]} if rings[i] else t])
-            if not serve and (kind in ("home", "shop", "office") and fl < 3) and t["building"] in ("yes", "retail", "commercial") and 60 <= w * h / k * scale * scale <= 500:
+            want.append([part[2] * part[3], kind, fl, rich, part, mine.get(i, []), form, {**t, RING: rings[i]} if rings[i] else t])
+            if not mine.get(i) and (kind in ("home", "shop", "office") and fl < 3) and t["building"] in ("yes", "retail", "commercial") and 60 <= w * h / k * scale * scale <= 500:
                 spare.append(want[-1])
     # a shop of the data with no building round it: the nearest plain house is it
     lone = [q for q in use_at if id(q) not in done and q[2]]
@@ -1408,19 +1460,29 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     for i, q in enumerate(spare):
         room.setdefault((int(q[4][0] + q[4][2] / 2) // 32, int(q[4][1] + q[4][3] / 2) // 32), []).append((i, q))
     gone: set = set()
-    for p, _, need in lone:
+    for p, _, need in sorted(lone, key=lambda q: q[2] not in needs.MAIN):  # a post office has the first choice, then the shops
         close = [q for i, q in sorted((v for i in (-1, 0, 1) for j in (-1, 0, 1) for v in room.get((int(p[0]) // 32 + i, int(p[1]) // 32 + j), ())), key=lambda v: v[0]) if id(q) not in gone]
         near = min(close, key=lambda q: math.dist(p, (q[4][0] + q[4][2] / 2, q[4][1] + q[4][3] / 2)), default=None)
-        if near and math.dist(p, (near[4][0] + near[4][2] / 2, near[4][1] + near[4][3] / 2)) < 30:
+        if near and math.dist(p, _mid(near[4])) < 30:
             near[1], near[5] = "shop", [need]
             gone.add(id(near))
             have.append(need)
+        elif need in ("fuel", "police", "fire") and exact and 12 < p[0] < n - 12 and 12 < p[1] < n - 12:  # nobody has drawn its building: a small one of its own
+            want.append([108, "shop", 1, "", (p[0] - 6, p[1] - 4.5, 12, 9), [need], None, {"building": "yes"}])
+            have.append(need)
+        elif need in needs.MAIN and need not in needs.HEAVY:  # a post office beside a shop: it has a room in the same house
+            gap = lambda b: max(0, b[0] - p[0], p[0] - b[0] - b[2]) + max(0, b[1] - p[1], p[1] - b[1] - b[3])  # noqa: E731
+            host = min((q for q in want if q[1] in ("shop", "food", "office", "services") and len(q[5]) < 3 and need not in q[5] and q[4][2] * q[4][3] > 80),
+                       key=lambda q: gap(q[4]), default=None)
+            if host and gap(host[4]) < 16:
+                host[5] = [need, *host[5]]
+                have.append(need)
     spare = [q for q in spare if id(q) not in gone]
     added = []
     if m["real"].get("supply", True) and spare:
         heart = [q[0] for q in use_at] or [(q[4][0], q[4][1]) for q in want]
         mx, my = (sorted(q[i] for q in heart)[len(heart) // 2] for i in (0, 1))
-        spare.sort(key=lambda q: (q[1] == "home", math.hypot(q[4][0] - mx, q[4][1] - my) * luck.uniform(.4, 1.6)))
+        spare.sort(key=lambda q: (q[1] == "home", math.hypot(q[4][0] - mx, q[4][1] - my) * luck.at(*q[4][:2]).uniform(.4, 1.6)))
         for need, q in zip(needs.missing(have, homely), spare[:max(1, len(want) // 8)]):
             q[1], q[3], q[5] = "shop", "", [need]
             added.append(need)
@@ -1459,6 +1521,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         if not i % 200:
             jobs.tell("houses", i, min(top, len(want)))
         note()
+        rnd.at(*box[:2])
         first, was, whose, need = len(out["houses"]), rich, t.get(WHOSE), serve
         if serve:  # a kiosk of 3 x 3 has no room for shelves
             x, y, w, h = box
@@ -1480,7 +1543,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             if len(serve) == 1 or max(box[2:]) < 14:
                 use = serve[0]
                 if use not in pools:
-                    pools[use] = [{**q, "used": 0} for v in district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd, want=40, suits=needs.suits(use)).values() for q in v]
+                    pools[use] = [{**q, "used": Used()} for v in district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd.of(use), want=40, suits=needs.suits(use)).values() for q in v]
                 got = _best(pools[use], fl, box, taken, n, rnd)
             if not got and _own(out, plans_, kind if kind in ("medical", "education") else "+".join(["shop", *serve]), 1, box, taken, n, x0, y0):
                 continue
@@ -1488,10 +1551,10 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                 _settle(out, got, taken, x0, y0, serve[0])
                 continue
         if kind not in pools:
-            pools[kind] = [{**q, "used": 0} for v in district._pool(POOLS[kind], [1, 8], rnd, want=40).values() for q in v]
+            pools[kind] = [{**q, "used": Used()} for v in district._pool(POOLS[kind], [1, 8], rnd.of(kind), want=40).values() for q in v]
         got = _best(pools[kind], fl, box, taken, n, rnd)
         if not got and kind not in ("home", "shed"):  # nothing so big: a smaller house of any use is better than a bare field
-            pools.setdefault("home", [{**q, "used": 0} for v in district._pool(POOLS["home"], [1, 8], rnd, want=40).values() for q in v])
+            pools.setdefault("home", [{**q, "used": Used()} for v in district._pool(POOLS["home"], [1, 8], rnd.of("home"), want=40).values() for q in v])
             got = _best(pools["home"], fl, box, taken, n, rnd) if box[2] * box[3] < 500 else None
         if not got:
             if kind in OWN:
@@ -1513,10 +1576,10 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
     small = fl < 3 or HALLS & set(serve[:1])
     if small and len(serve) < 2:
         if use not in pools:
-            pools[use] = [{**q, "used": 0} for v in (district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd, want=40, suits=needs.suits(use)) if serve else
-                                                     district._pool(POOLS[kind], [1, 8], rnd, want=40)).values() for q in v]
+            pools[use] = [{**q, "used": Used()} for v in (district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd.of(use), want=40, suits=needs.suits(use)) if serve else
+                                                     district._pool(POOLS[kind], [1, 8], rnd.of(kind), want=40)).values() for q in v]
         share = len(shape) / (box[2] * box[3]) if shape else 1
-        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and q["used"] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
+        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and q["used"][Used.cell(*box[:2])] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
                 and abs(q["area"] / max(1, q["floors"]) / (q["box"][2] * q["box"][3]) - share) < .14]
         if kind == "home" and not serve and like and rnd.random() > .2:  # the houses of the game have no cellar, ours nearly always do
             like = []
@@ -1803,7 +1866,7 @@ def _rows(want: list) -> list:
 def _settle(out: dict, got: tuple, taken: list, x0: int, y0: int, need: str = "") -> None:
     """A house of the game takes its place."""
     q, x, y, side, far = got
-    q["used"] += 1
+    q["used"][Used.cell(x, y)] += 1
     w, h = q["box"][2:]
     for j in range(y - 1, y + h + 1):
         taken[j][x - 1:x + w + 1] = b"\2" * (w + 2)
@@ -1963,7 +2026,7 @@ def own_plan(key: tuple, furniture: bool = True) -> dict:
         except PermissionError:  # another helper puts it in place at this moment
             time.sleep(wait)
     if turn:  # the same building looking another way
-        return _keep_plan(kept, plans.clean(planparts.turned(own_plan((*key[:4], 0, *shape), furniture), turn)))
+        return _keep_plan(kept, _crowned(kind, plans.clean(planparts.turned(own_plan((*key[:4], 0, *shape), furniture), turn))))
     seed = a * 7 + b * 3 + fl + (1009 * int(kind[5:]) if kind[:5] == "house" else 0)
     try:
         p = _own_bare(kind, a, b, fl, shape, seed)
@@ -1972,13 +2035,20 @@ def own_plan(key: tuple, furniture: bool = True) -> dict:
     if p.pop("less", False):
         kept.parent.mkdir(parents=True, exist_ok=True)
         kept.with_suffix(".less").touch()
-    return _keep_plan(kept, plangen.finish(p, seed, furniture, plangen.copied_floors(0, fl - 1)))
+    return _keep_plan(kept, _crowned(kind, plangen.finish(p, seed, furniture, plangen.copied_floors(0, max(map(int, p["levels"]))))))
+
+
+def _crowned(kind: str, p: dict) -> dict:
+    return churches.crown(p) if "+church" in kind and kind[:5] != "flats" and "church" in {r["name"] for r in p["rooms"]} else p
 
 
 def _own_bare(kind: str, a: int, b: int, fl: int, shape: list, seed: int) -> dict:
     """The walls and rooms of own_plan."""
     area = outline.cells(shape[0]) if shape else None
     kind, *serve = kind.split("+")
+    if serve[:1] == ["church"] and kind != "flats":
+        p = churches.design(a, b, seed, area)
+        return p if not plans.check(p)["warnings"] else churches.design(a, b, seed)
     rooms = [(needs.NEEDS[q]["main"], needs.NEEDS[q]["back"][0]) for q in serve]
     if kind == "boxes":
         return plangen.boxes(a, b, ("brick", "panel")[seed % 2], seed)
@@ -2049,15 +2119,15 @@ def _best(pool: list, fl: int, box: tuple, taken: list, n: int, rnd: random.Rand
     x, y, w, h = box
     far = {s: _far(box, s, taken, n) for s in district.OUT}
     order = sorted((s for s in far if far[s] is not None), key=lambda s: far[s])
-    rows = []
-    for q in pool:
+    rows, spot = [], Used.cell(x, y)
+    for i, q in enumerate(pool):
         bw, bh = q["box"][2:]
-        cost = abs(math.log(bw / w)) + abs(math.log(bh / h)) + .06 * q["used"] + .1 * rnd.random()
+        cost = abs(math.log(bw / w)) + abs(math.log(bh / h)) + .06 * q["used"][spot] + .1 * rnd.random()
         cost += (.6 if fl < 3 else .15) * min(3, abs(q["floors"] - fl)) if fl else 0
         if order:
             cost += 0 if q["side"] == order[0] else .3 if q["side"] in order else .8
         if cost < 2.2 and bw * bh < 2.6 * w * h + 30:
-            rows.append((cost, id(q), q))
+            rows.append((cost, i, q))
     k = district.MARGIN + district.CLEAR
     for _, _, q in sorted(rows, key=lambda r: r[:2])[:14]:
         bw, bh = q["box"][2:]
@@ -2167,17 +2237,19 @@ def _yards(out: dict, belts: list, taken: list, n: int, x0: int, y0: int, rnd: r
             u, v = (h["bbox"][0] - x0) // 64, (h["bbox"][1] - y0) // 64
             town.update((u + a, v + b) for a in (-1, 0, 1) for b in (-1, 0, 1))
     want = [((h["bbox"][0] - x0 + h["bbox"][2] / 2, h["bbox"][1] - y0 + h["bbox"][3] / 2), max(h["bbox"][2:]) / 2 + 16, rnd.choice(("poultry", "chickensmall", "chickensmall", "rabbitsmall", "pigonlyone", "turkeysmall", "sheepsmall")))
-            for h in homes if rnd.random() < (.02 if ((h["bbox"][0] - x0) // 64, (h["bbox"][1] - y0) // 64) in town else share)]
+            for h in homes if rnd.at(*h["bbox"][:2]).random() < (.02 if ((h["bbox"][0] - x0) // 64, (h["bbox"][1] - y0) // 64) in town else share)]
     for rings, _, t in belts:
         if t.get("landuse") == "farmyard" or t.get("landuse") == "animal_keeping":
             for g in rings:
                 xs, ys = [p[0] for p in g], [p[1] for p in g]
+                rnd.at(min(xs), min(ys))
                 want.append((((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2), max(max(xs) - min(xs), max(ys) - min(ys)) / 2 + 12, rnd.choice(("cow", "cow", "pig", "sheep", "chicken"))))
     count = 0
     for (cx, cy), far, name in want:
         if count >= _most(200, n):
             break
         (w, h), style = YARDS[name]
+        rnd.at(cx, cy)
         if rnd.random() < .5:
             w, h = h, w
         spots = [(round(cx + a * far - w / 2), round(cy + b * far - h / 2)) for r in (.6, 1) for a, b in ((r, r), (-r, r), (r, -r), (-r, -r), (0, r), (0, -r), (r, 0), (-r, 0))]
@@ -2306,6 +2378,8 @@ def _all_of(m: dict, d: dict, agree: bool) -> dict:
         q["houses"] = [h for h in q["houses"] if (h["bbox"][0] // C, h["bbox"][1] // C) in own]
         q["decor"] = [v for v in q["decor"] if (v["x"] // C, v["y"] // C) in own]
     _tally(m, d["items"], q)
+    f, x0, y0, own = frame_of(m), m["cells"][0] * C, m["cells"][1] * C, newmap.own_cells({"new_map": m})
+    m["real"]["places"] = services.places(d["items"], f.put, m["size"], lambda x, y: (int(x + x0) // C, int(y + y0) // C) in own)  # compared with the finished map
     return q
 
 
@@ -2512,6 +2586,7 @@ def _big(p: dict, m: dict, q: dict, town: list | None) -> dict:
     d = placement.MODS_DIR / p["mod_id"] / bigmap.DIR / name
     if town:
         bigmap._save(d / "town.json", town)
+    bigmap._save(d / services.FILE, m["real"].pop("places", []))
     k = min(1, 4096 / max(big.size))
     big.resize((round(big.width * k), round(big.height * k))).save(d / "map.png")
     bigmap.pictures(d, big, m.get("shape"))
