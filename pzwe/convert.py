@@ -6,7 +6,8 @@ into cells and chunks changes:
   squares    -> the B42 cell that holds them
   rooms      -> cut along the new cell borders (a room across a border becomes one room in each cell)
   buildings  -> per cell, the rooms of the building that fall in it
-  zombie density -> per 8x8 chunk, the value of the B41 10x10 chunk under its middle
+  zombie density -> per 8x8 chunk, the value of the B41 10x10 chunk under its middle, in the numbers of B42: there it
+    went up to 255, here a town has 1-4 (the same places of the game's own map in both builds: 48 -> 0.9, 112 -> 1.4, 208 -> 1.7)
   spawnpoints.lua -> B42 world positions (posX = worldX * 300 + posX)
   objects.lua, worldmap.xml, thumb.png -> copied (world coordinates already)
 The text sources are written with lotsrc and compiled by the editor (navigation rebuilt from the game's tile
@@ -58,7 +59,7 @@ def _density(old: dict, tx: int, ty: int) -> str:
             v = 0
             if c is not None and c.density:
                 lx, ly = (X - c.cx * OLD) // 10, (Y - c.cy * OLD) // 10
-                v = c.density[lx * 30 + ly]
+                v = min(4, (c.density[lx * 30 + ly] + 32) // 64)
             vals.append(v)
     rows = ["".join(f"{v:4d}" for v in vals[i:i + 32]) + " " for i in range(0, 1024, 32)]
     return "zombieDensity = 1024\n{\n" + "\n".join(rows) + "\n}\n"

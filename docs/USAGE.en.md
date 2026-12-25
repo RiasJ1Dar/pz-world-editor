@@ -87,7 +87,7 @@ What it can be:
 - **Zombie type.** Police, army, doctors, farm and the other types from the game's files.
 - **Terrain.** Town, forest, farm, farmland, road: it decides what foraging finds. The game reads it in 8×8 squares, so the shape is aligned to them.
 
-Zones of one kind cannot overlap, zones of different kinds can. They work only in a **new world**.
+Zones of one kind cannot overlap, zones of different kinds can. They work in an old world too; cars and livestock appear where nobody has been yet.
 
 ## Spawn points
 
@@ -222,7 +222,7 @@ Items already downloaded are never downloaded twice. Each downloaded mod opens i
 ## Save and play
 
 1. «Проєкт» → «Зберегти мод». A project with a red (blocked) placement is not saved.
-2. Copy `<work>\mods\<name>` to `%USERPROFILE%\Zomboid\mods` or publish it to the Workshop. Enable it and **start a new world**: the game places basements only when it creates a world.
+2. Copy `<work>\mods\<name>` to `%USERPROFILE%\Zomboid\mods` or publish it to the Workshop. Enable it and start a new world. For a world already played use «Install to game» and «Add to this world» in the program.
 3. Before publishing a mod with moved houses, remove the `*.source` files from its map folder.
 
 «Перевірити в грі» (check in game) launches the game itself, with a throw-away profile in `temp\runs`; your own profile is not touched.
@@ -233,7 +233,7 @@ If you already have worlds with this mod, the program shows at once what the cha
 - nobody has been there yet: the changes just appear, nothing to do;
 - the place has been visited: "Refresh the places seen" lets the game make them anew, the rest of the world stays;
 - the world does not see the map of the mod yet: "Add to this world" (see below);
-- a new world is needed (a separate map, zones): "Make the world anew". The program asks twice and erases nothing: the old world is put away in `%USERPROFILE%\Zomboid\worlded-old-worlds`.
+- a new world is needed (a separate map, a town in place of a town of the game): "Make the world anew". The program asks twice and erases nothing: the old world is put away in `%USERPROFILE%\Zomboid\worlded-old-worlds`.
 
 **Adding a town or other map changes to a world already played.** A single player's world keeps the list of its maps from the day it was made, so switching the mod on is not enough: the game does not show the new map. After "Install into the game" press "Add to a world already played…" and pick the world. The program switches the mod on in it, writes the map in and lets the game make again only those visited places where something new appears. What was built there will be gone; the rest of the world and the characters stay. A copy of the changed files is kept in `worlded-old-worlds`. The game must be closed. Such a world has no zones (cattle, animal paths, parking, richer and poorer loot): the game reads them only when a world is made. For a server the map goes into its settings, the line `Map=`.
 
@@ -259,4 +259,4 @@ From source: `.venv\Scripts\python.exe -I PzWorldEditor.py do …`. Exit codes: 
 | `no Tiles folder`, empty pictures | Run the installer again (Start menu, «Встановлення й видалення») or press «Підготувати» in the window. |
 | `outside the writable folders` / `inside a protected folder` | Writes go only to `mods`, `projects` and `temp` of the work folder; check `PZWE_ZOMBOID_ROOT`. |
 | «Немає SteamCMD» (no SteamCMD) | Install SteamCMD into `<work>\tools\steamcmd` or set `PZWE_STEAMCMD`. |
-| A basement is missing in game | Basements appear only in a new world. |
+| A basement is missing in game | Check that the mod is on. If the world is older than the mod, press «Install to game» and «Add to this world». |

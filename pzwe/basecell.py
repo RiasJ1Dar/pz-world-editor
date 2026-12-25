@@ -24,7 +24,7 @@ def world(p: dict | None, map_folder: str | None = None) -> str:
     m = (p or {}).get("new_map")
     if not m or "\n" in name:
         return name
-    return f"{name}\n" + ",".join(map(str, [*m["cells"], int(bool(m.get("alone"))), int(m.get("density", 0)), m.get("ground", "grass_dark"), "/".join(m.get("shape") or []),
+    return f"{name}\n" + ",".join(map(str, [*m["cells"], int(bool(m.get("alone"))), 0, m.get("ground", "grass_dark"), "/".join(m.get("shape") or []),
                                        "/".join(f"{x}_{y}" for x, y in m.get("road", [])), _base(p)]))
 
 

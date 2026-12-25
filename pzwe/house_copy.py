@@ -19,7 +19,7 @@ import marshal
 import os
 from functools import lru_cache
 
-from . import atlas, basecell, bigmap, biome, cellrules, decor, district, gamebasements, ground, jobs, link, lotbin, lotsrc, newmap, placement, replaced, roads, tileprops
+from . import atlas, basecell, bigmap, biome, cellrules, crowd, decor, district, gamebasements, ground, jobs, link, lotbin, lotsrc, newmap, placement, replaced, roads, tileprops
 from .backup import backup_files, new_stamp
 from .config import GAME_MAPS, check_writable, swap
 from .placement import MODS_DIR
@@ -788,12 +788,14 @@ def _shells(out: Path, p: dict, map_folder: str) -> None:
     for c in need:
         if not (out / f"{c[0]}_{c[1]}.lotheader").exists():
             lotbin.save_shell(out, *c, lotbin.parse_header((game / f"{c[0]}_{c[1]}.lotheader").read_bytes())
-                              if basecell.in_game(world, *c) else basecell.blank_header(p["new_map"]["density"]))
+                              if basecell.in_game(world, *c) else basecell.blank_header())
 
 
 def _side_files(mod_id: str, out: Path, p: dict, map_folder: str) -> str | None:
     """What goes with the cells: the room index fix, the in-game map, the biome maps, the game's basements."""
     lua = write_demolish_lua(mod_id, map_folder)
+    if p.get("new_map"):
+        crowd.write(p, out)
     atlas.update(out, p, map_folder)
     newmap.write(out, p)
     biome.update(out, p, map_folder)
@@ -848,7 +850,7 @@ def compose(p: dict, dcx: int, dcy: int, map_folder: str = "Muldraugh, KY", whol
     world = basecell.world(whole, map_folder)
     dhdr, dpack = lotbin.load(basecell.folder(world, dcx, dcy), dcx, dcy)
     if (whole.get("new_map") or {}).get("city") and (dcx, dcy) in newmap.own_cells(whole):
-        dhdr.density_text = lotsrc.density_text(bytes([whole["new_map"]["density"]]) * 1024)
+        dhdr.density_text = lotsrc.density_text(bytes(1024))  # crowd.write counts the zombies at the end
     did = {"dem": _demolish(dhdr, dpack, dcx, dcy, gone, map_folder) if gone else {"squares": 0}, "cut": _clear(dpack, dcx, dcy, areas) if areas else {"removed": 0},
            "done": [_apply(dhdr, dpack, dcx, dcy, m, map_folder, p.get("mod_id")) for m in p.get("moved", []) if m["cell"] == here]}
     link.fill(dpack, whole, dcx, dcy, world)

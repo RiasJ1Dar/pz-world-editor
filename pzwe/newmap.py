@@ -1,6 +1,6 @@
 """A map made from nothing: its cells, its first ground, streets, zombies and spawn point.
 
-project["new_map"] = {cells: [x, y, w, h] in cells of 256, alone, base, look, ground, density, size, seed, forest, zombies}
+project["new_map"] = {cells: [x, y, w, h] in cells of 256, alone, base, look, ground, size, seed, forest, zombies}
 alone = False: the cells are added to the game's world, in a free place beside its map (map.info with lots=Muldraugh, KY).
 alone = True:  a world of its own, chosen in the menu or with Map=<mod> on a server.
 What the generator draws goes into the usual layers of the project (ground, lines, spawn_points), so all of it can be
@@ -51,7 +51,7 @@ def cells(p: dict) -> dict[tuple[int, int], list]:
     if not m:
         return {}
     first = min(own_cells(p))
-    return {c: [["map", m["ground"], m["density"], *([m["city"]] if m.get("city") else [])] + ([m["cells"], m["alone"]] if c == first else [])] for c in own_cells(p)}
+    return {c: [["map", m["ground"], ["crowd", m.get("zombies", 90)], *([m["city"]] if m.get("city") else [])] + ([m["cells"], m["alone"]] if c == first else [])] for c in own_cells(p)}
 
 
 def free(x: int, y: int, w: int, h: int, gap: int = 0) -> bool:
@@ -175,7 +175,7 @@ def options(size=256, base="wild", look="mixed", seed=42, forest=35, zombies=90,
     if not (0 <= x <= ROOM - n and 0 <= y <= ROOM - n if alone or over else free(x, y, n, n)):
         raise ValueError("Тут уже є карта гри: виберіть вільне місце")
     return {"cells": [x, y, n, n], "alone": bool(alone), "base": base, "look": look, "ground": LOOKS[look][1],
-            "density": 0 if base == "blank" else round(zombies / 12), "size": size, "seed": seed, "forest": forest, "zombies": zombies,
+            "size": size, "seed": seed, "forest": forest, "zombies": zombies,
             "river": bool(river), **({"over": over} if over else {})}
 
 
@@ -286,13 +286,13 @@ def change(p: dict, alone=None, zombies=None, where: str | None = None) -> dict:
     if zombies is not None:
         if not 0 <= int(zombies) <= 255:
             raise ValueError("Зомбі: від 0 до 255")
-        m["zombies"], m["density"] = int(zombies), round(int(zombies) / 12)
+        m["zombies"] = int(zombies)
     if alone is not None:
         where = "alone" if alone else "beside"
     if where:
         from . import worldroom
         worldroom.put(p, where)
-    return {k: m[k] for k in ("alone", "zombies", "density")}
+    return {k: m[k] for k in ("alone", "zombies")}
 
 
 # ---------------------------------------------------------------- the in-game map

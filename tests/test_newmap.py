@@ -67,7 +67,7 @@ class Generator(unittest.TestCase):
         p = {}
         newmap.make(p, base="blank")
         self.assertNotIn("ground", p)
-        self.assertEqual(p["new_map"]["density"], 0)
+        self.assertNotIn("density", p["new_map"])  # crowd.py counts it from the houses
 
     def test_alone_needs_no_game_cells(self):
         p = {"mod_id": "T", "demolished": [{"cell": [41, 40], "bbox": [10500, 10250, 5, 5]}]}
@@ -83,7 +83,7 @@ class World(unittest.TestCase):
         w = basecell.world(p)
         self.assertTrue(basecell.has(w, x, y) and basecell.has(w, 41, 40))
         self.assertFalse(basecell.has(basecell.MAP, x, y))
-        self.assertEqual(set(cellrules.game_density(x, y, w)), {10})
+        self.assertEqual(set(cellrules.game_density(x, y, w)), {0})
         newmap.change(p, alone=True)
         self.assertFalse(basecell.has(basecell.world(p), 41, 40))
         self.assertEqual(basecell.world({}), basecell.MAP)
@@ -115,7 +115,7 @@ class Build(unittest.TestCase):
         self.assertTrue(any(t.startswith("street_trafficlines") for v in floor for t in v[1]))
         self.assertTrue(lotbin.is_shell(out, x + 1, y + 1))  # zombies count up to the edge of the map
         self.assertEqual(spawns.check(p["spawn_points"][0], {**p, "spawn_points": []})["status"], "ok")
-        self.assertEqual(E.density_cells(f"{x}_{y}", M)["cells"][f"{x}_{y}"]["game"][:2], "08")
+        self.assertEqual(E.density_cells(f"{x}_{y}", M)["cells"][f"{x}_{y}"]["game"].count("00") > 900, True)
         E.ground_paint(M, [{"what": "sand", "shape": "area", "rect": [x * 256 + 2, y * 256 + 2, 4, 4]}])
         E.project_build(M)
         self.assertTrue((placement.MODS_DIR / M / "42" / "worlded-spawns.json").exists())

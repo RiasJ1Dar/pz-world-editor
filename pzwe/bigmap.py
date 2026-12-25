@@ -294,7 +294,7 @@ def _zones(path: str, _cache: dict = {}) -> list[dict]:  # noqa: B006
 
 def copy_cells(p: dict, out: Path, cells: list, tell=None) -> int:
     """Cells of the base nobody changed go to the mod as they are."""
-    d, n, zombies = folder(p), 0, bytes([p["new_map"]["density"]]) * 1024  # the end of a header: zombies of each chunk
+    d, n = folder(p), 0
     for i, (x, y) in enumerate(cells):
         for name in (f"{x}_{y}.lotheader", f"world_{x}_{y}.lotpack", f"chunkdata_{x}_{y}.bin"):
             a, b = d / name, out / name
@@ -302,10 +302,6 @@ def copy_cells(p: dict, out: Path, cells: list, tell=None) -> int:
             if not b.exists() or b.stat().st_mtime_ns != s.st_mtime_ns or b.stat().st_size != s.st_size:
                 shutil.copy2(a, b)
                 n += 1
-            if name.endswith("lotheader"):
-                raw = b.read_bytes()
-                if raw[-1024:] != zombies:
-                    b.write_bytes(raw[:-1024] + zombies)
         if tell and i % 16 == 0:
             tell("join", i, len(cells))
     return n

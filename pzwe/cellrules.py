@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from . import basecell, lotbin, lotsrc, zones
+from . import basecell, crowd, lotbin, lotsrc, newmap, zones
 from .config import GAME_DIR, GAME_MAPS
 
 C = lotsrc.CELL
@@ -92,9 +92,15 @@ def game_density(cx: int, cy: int, map_folder: str = MAP) -> bytes | None:
 
 def density(p: dict, cx: int, cy: int, map_folder: str = MAP) -> bytes | None:
     """The numbers of a cell with the project's changes. A block covered in part gets the mean of its 64 squares."""
-    old = game_density(cx, cy, map_folder)
-    if old is None:
-        return None
+    if (cx, cy) in newmap.own_cells(p):
+        old = crowd.seen(p, p.get("mod_id", ""), cx, cy)
+    else:
+        old = game_density(cx, cy, map_folder)
+    return painted(p, cx, cy, old) if old is not None else None
+
+
+def painted(p: dict, cx: int, cy: int, old: bytes) -> bytes:
+    """The numbers of a cell with the areas and the paint of the project on top."""
     out, d = bytearray(old), p.get("density", {})
     squares: dict[int, dict[int, int]] = {}  # block -> {square: value}
     for a in d.get("areas", []):

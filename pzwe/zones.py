@@ -580,6 +580,27 @@ Events.OnLoadMapZones.Add(function()
     end
     if cars then world:checkVehiclesZones() end
 end)
+
+-- A world made before this mod, or before this zone, brings its own list of zones and drops the ones above (all but the
+-- parking, which is not in it): what is missing is added once more, and the world keeps it from then on.
+local function known(q)
+    local all = getZones(q.x, q.y, q.z)
+    for i = 0, (all and all:size() or 0) - 1 do
+        local v = all:get(i)
+        if v:getType() == q.type and v:getName() == q.name and v:getX() == q.x and v:getY() == q.y
+            and v:getWidth() == q.w and v:getHeight() == q.h then return true end
+    end
+    return false
+end
+
+Events.OnLoadedMapZones.Add(function()
+    if isClient() then return end
+    for _, q in ipairs(ZONES) do
+        if q.type ~= "ParkingStall" and not known(q) then
+            getWorld():registerZone(q.name, q.type, q.x, q.y, q.z, q.w, q.h)
+        end
+    end
+end)
 '''
 
 
@@ -595,6 +616,30 @@ Events.OnLoadMapZones.Add(function()
         local more = { Action = q.action }
         if q.animal ~= "" then more.AnimalType = q.animal end
         grid:registerGeometryZone("", "Animal", 0, "polyline", q.points, more)
+    end
+end)
+
+-- The same for a world made earlier: its own list of paths took the place of the one above.
+Events.OnLoadedMapZones.Add(function()
+    if isClient() then return end
+    local grid = getWorld():getMetaGrid()
+    for _, q in ipairs(PATHS) do
+        local x, y, u, v = q.points[1], q.points[2], q.points[1], q.points[2]
+        for i = 3, #q.points, 2 do
+            x, y = math.min(x, q.points[i]), math.min(y, q.points[i + 1])
+            u, v = math.max(u, q.points[i]), math.max(v, q.points[i + 1])
+        end
+        local cell = grid:getCellData(math.floor(q.points[1] / 256), math.floor(q.points[2] / 256))
+        local there = cell == nil
+        for i = 0, (cell and cell:getAnimalZonesSize() or 0) - 1 do
+            local a = cell:getAnimalZone(i)
+            if a:getX() == x and a:getY() == y and a:getWidth() == u - x + 1 and a:getHeight() == v - y + 1 then there = true end
+        end
+        if not there then
+            local more = { Action = q.action }
+            if q.animal ~= "" then more.AnimalType = q.animal end
+            grid:registerGeometryZone("", "Animal", 0, "polyline", q.points, more)
+        end
     end
 end)
 '''

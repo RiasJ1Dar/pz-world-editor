@@ -170,7 +170,6 @@ def options(lat, lon, size=512, scale=1.0, turn=None, look="mixed", zombies=90, 
     if turn is not None and not -45 <= float(turn) <= 45:
         raise ValueError("Поворот: від -45 до 45 градусів")
     m = newmap.options(size=size, base="blank", look=look, seed=int(seed), forest=0, zombies=zombies, alone=alone, at=at, most=SIZE_MAX, over=over)
-    m["density"] = round(m["zombies"] / 12)
     m["real"] = {"lat": lat, "lon": lon, "scale": scale, "turn": None if turn is None else float(turn), "place": " ".join(str(place or "").split())[:120],
                  "houses": bool(houses), "paths": bool(paths), "fences": bool(fences), "wealth": bool(wealth), "supply": bool(supply), "form": form, "file": file or None, "sky": bool(sky), **({"straight": True} if straight else {})}
     if town:  # its border, as a ring of [lon, lat]

@@ -132,13 +132,13 @@ def plan(p: dict) -> dict:
     own = set(map(tuple, cells))
     inside = {c for c in chunks if (c[0] // 32, c[1] // 32) in own}  # what is changed on the new map itself
     chunks -= inside
-    why = [k for k, on in (("alone", new.get("alone")), ("town", new.get("over")), ("zones", p.get("game_zones") or new.get("city"))) if on]
+    why = [k for k, on in (("alone", new.get("alone")), ("town", new.get("over"))) if on]
     return {"api": 1, "basements": recs, "edits": edits, "chunks": sorted([list(c) for c in chunks]),
             **({"cells": [list(c) for c in cells]} if cells else {}), **({"new_world": why} if why else {}),
             **({"inside": sorted([list(c) for c in inside])} if inside else {}),
             **({"marks": {f"{x},{y}": _id(sorted(v))[:8] for (x, y), v in sorted(marks.items())}} if marks else {}),
             "ids": {"map": _id([new.get("base"), new.get("alone"), new.get("over"), new.get("cells"), *([new["city"]] if new.get("city") else [])]) if new else "",
-                    "zones": _id([p.get("game_zones"), new.get("city")]) if "zones" in why else ""}}
+                    "zones": ""}}  # since 0.8.0 the mod adds its zones to an old world itself (zones.LUA_TEMPLATE)
 
 
 def _id(v) -> str:

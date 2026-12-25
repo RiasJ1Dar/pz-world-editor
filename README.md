@@ -39,7 +39,7 @@
 - **Густина зомбі, назви кімнат, свої плитки, карта в грі** (`M`).
 - **3D-моделі** гри й модів як декорації, перешкоди, контейнери, двері чи речі, і **розрахунок світла** вночі.
 - **Фото-підказки**: знімки справжнього будинку поруч, поки ви малюєте; вони лишаються на вашому комп'ютері.
-- **164 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+- **171 MCP-інструмент**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
 | Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
@@ -105,7 +105,7 @@ Python **3.11+** (перевірено на 3.14).
 | Змінна | Типово |
 |---|---|
 | `PZWE_ZOMBOID_ROOT` — робоча тека | тека встановленого `PzWorldEditor.exe`; з вихідного коду — тека над `apps\`, інакше `%USERPROFILE%\PZWorldEditor` |
-| `PZWE_GAME_DIR` — гра | знаходиться в бібліотеках Steam |
+| `PZWE_GAME_DIR` — гра | знаходиться в бібліотеках Steam; якщо ні, програма сама спитає теку й запам'ятає її |
 | `PZWE_TILES` — тайли | `<робоча тека>\tools\PZ_Tiles` (або `TilesDirectory` з `PZTools.ini`) |
 | `PZWE_NO_UPDATE_CHECK=1` | не питати GitHub про нову версію (типово раз на запуск питає й лише показує посилання, нічого не завантажує) |
 | `PZWE_EDITOR_ROOT` — PZ Mapping Tools | `<робоча тека>\tools\PZ_Mapping_Tools` |
@@ -144,9 +144,8 @@ Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ### Обмеження
 
-- **Підвали з'являються лише в новому світі.** Гра розставляє їх, коли створює світ.
-- **Перенесені й знесені будинки видно там, де гравець ще не був**, бо це мод карти, який перекриває клітинку.
-- **Конвертер B41 → B42 перевірено на компіляції й малюнках, у грі — ще ні.** Lua-код старих модів він не переписує.
+- **Світ, у якому вже грали, сам змін не побачить** там, де гравець був. «Встановити в гру» покаже такі світи й запропонує «Додати в цей світ»: програма зробить копію, дасть грі збудувати ці місця наново й допише підвали. Речі, залишені там, зникнуть.
+- **Конвертер B41 → B42** переробляє карту: лоти, кімнати, точки появи, густоту зомбі. Lua-код старих модів він не переписує.
 - **Будівлі з власних тайлів чужого мода поки не ставляться.**
 - **«Перевірити в грі»** запускає гру з тимчасовим профілем у `temp\runs`, без Steam-оверлею. Ваш профіль `%USERPROFILE%\Zomboid` не змінюється.
 - Неофіційний інструмент, не пов'язаний з The Indie Stone.
@@ -203,7 +202,7 @@ Another program can embed the editor (`--embedded` with a token, the page behind
 - **Zombie density, room names, own tiles, the in-game map** (`M`).
 - **3D models** of the game and of mods as scenery, obstacles, containers, doors or items, and **light at night**.
 - **Reference photos** beside you while you draw; they stay on your computer.
-- **164 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+- **171 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
 ### Install (for players)
 
@@ -217,11 +216,11 @@ No admin rights. Default folder: `%USERPROFILE%\PZWorldEditor`.
 
 **From source:** Python 3.11+; clone into `<work>\apps\pz-world-editor`, run `setup.cmd`, then `WorldEditor.cmd` (the window offers the same one-click preparation). Build the exe with `build_exe\build.cmd`.
 
-Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_TILES`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above); `PZWE_NO_UPDATE_CHECK=1` turns off the once-per-run question to GitHub about a newer version (it only shows a link). MCP: `claude mcp add worlded -s user -- "<folder>\PzWorldEditor.exe" --mcp`.
+Paths can be overridden with `PZWE_ZOMBOID_ROOT`, `PZWE_GAME_DIR`, `PZWE_TILES`, `PZWE_EDITOR_ROOT`, `PZWE_PLAYER_PROFILE`, `PZWE_STEAMCMD`, `PZWE_WRITE_ROOTS` and `PZWE_PROTECTED` (see the table above); when Steam does not know the game, the window asks for its folder and remembers it; `PZWE_NO_UPDATE_CHECK=1` turns off the once-per-run question to GitHub about a newer version (it only shows a link). MCP: `claude mcp add worlded -s user -- "<folder>\PzWorldEditor.exe" --mcp`.
 
 ### Limits
 
-Basements appear only in new worlds. Moved or demolished houses show where the player has not been yet. The B41 → B42 converter is checked by compiling and rendering, not yet in game. Buildings that use a mod's own tiles cannot be placed yet. This is an unofficial tool, not affiliated with The Indie Stone.
+A world already played does not show changes by itself where the player has been: «Install to game» lists such worlds and can add the changes (a copy is kept, those places are built anew). The B41 → B42 converter does not rewrite the Lua code of old mods. Buildings that use a mod's own tiles cannot be placed yet. This is an unofficial tool, not affiliated with The Indie Stone.
 
 ### License
 

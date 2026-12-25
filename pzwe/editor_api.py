@@ -620,6 +620,10 @@ def project_build(mod_id: str, host: bool = False) -> dict:
         if r["status"] == "block":
             raise ValueError(f"{q['basement']} на {q['x']},{q['y']}: " + " ".join(r["problems"]))
     r = placement.save_project(p)
+    from . import house_copy
+    if p.get("new_map") and (out := house_copy.map_dir(mod_id)).is_dir():
+        from . import crowd
+        crowd.write(p, out)  # a map made before 0.8 has the same crowd everywhere, in the fields too
     if host:
         from . import worlds
         worlds.stamp(Path(r["mod"]), mod_id)
@@ -912,12 +916,12 @@ def district_remove(mod_id: str, id: str) -> dict:  # noqa: A002
 
 def density_cells(cells: str, mod_id: str | None = None) -> dict:
     """Zombie density of cells "41_38,42_38": {cell: {game, now}}, 1024 bytes in hex, block x * 32 + block y."""
-    from . import cellrules
+    from . import cellrules, crowd, newmap
     p = placement.open_project(mod_id) if mod_id else {}
-    out, world = {}, basecell.world(p)
+    out, world, own = {}, basecell.world(p), newmap.own_cells(p)
     for c in cells.split(",")[:64]:
         cx, cy = (int(v) for v in c.split("_"))
-        game = cellrules.game_density(cx, cy, world)
+        game = crowd.seen(p, mod_id, cx, cy) if (cx, cy) in own else cellrules.game_density(cx, cy, world)
         if game is not None:
             now = cellrules.density(p, cx, cy, world)
             out[c] = {"game": game.hex(), "now": now.hex() if now != game else None}

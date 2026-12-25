@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pzwe import editor_api as E, history, placement, zones  # noqa: E402
+from pzwe import editor_api as E, history, placement, savefix, zones  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_DIR, RUNS_DIR, ZOMBOID_ROOT  # noqa: E402
 
@@ -72,6 +72,17 @@ class Geometry(unittest.TestCase):
                     {"type": "ZombiesType", "name": "Police", "points": [[0, 0], [1, 0], [0, 1]]}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 zones.make(**bad)
+
+    def test_an_old_world_gets_the_zones_too(self):
+        """A save made before the mod drops what OnLoadMapZones has registered: the file adds it once more after that (seen on a server)."""
+        z = zones.make(zones.ZOMBIES, "Police", rect=[100, 100, 40, 40])
+        text = zones.lua({"game_zones": [z]})
+        self.assertIn("Events.OnLoadedMapZones.Add", text)
+        self.assertIn("not known(q)", text)
+        self.assertIn("OnLoadedMapZones", zones.PATHS_TEMPLATE)
+        p = {"mod_id": "x", "game_zones": [z]}
+        pl = savefix.plan(p)
+        self.assertEqual((pl.get("new_world"), pl["ids"]["zones"]), (None, ""))
 
     @unittest.skipUnless(LUAC.exists(), "no luac")
     def test_lua_compiles(self):
