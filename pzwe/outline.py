@@ -166,6 +166,7 @@ def _side(ring: list, p: tuple, d: tuple) -> list:
 
 
 BENT = 24  # squares; nothing shorter is cut
+THIN = 12  # but wings that fill less than .4 of their box are: as a box such a house would be three times its size
 
 
 def pieces(ring: list, deep: int = 4) -> list:
@@ -173,7 +174,7 @@ def pieces(ring: list, deep: int = 4) -> list:
     [ring] when it is straight enough. As one box it would take the ground of everything it goes round."""
     size, _, q = _turn(ring)
     area, (x0, y0, x1, y1) = _area(ring), _box(q)
-    if not deep or max(x1 - x0, y1 - y0) < BENT or area < 60 or area > .7 * size:
+    if not deep or max(x1 - x0, y1 - y0) < (THIN if area < .4 * size else BENT) or area < 60 or area > .7 * size:
         return [ring]
     long = [(math.hypot(bx - ax, by - ay), abs(math.sin(2 * math.atan2(by - ay, bx - ax)))) for (ax, ay), (bx, by) in zip(q, q[1:])]
     if area > .4 * size and sum(d for d, s in long if s > .2) < .3 * sum(d for d, _ in long):

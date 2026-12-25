@@ -166,11 +166,14 @@ async function placeDialog() {
   // places the map lacks: what it is and its address, or a click on the picture
   const kinds = el('exNeed'), addr = el('exAddr'), rows = d.querySelector('.exrows'), needs = (await api('place_needs').catch(() => ({needs: []}))).needs;
   kinds.innerHTML = needs.map(q => `<option value="${esc(q.id)}">${esc(nm(q))}</option>`).join(''); if (needs.some(q => q.id === 'medical')) kinds.value = 'medical';
+  const high = el('exFloors'); kinds.insertAdjacentHTML('beforeend', `<option value="floors">${esc(t('ex.floors'))}</option>`);
+  kinds.onchange = () => { high.hidden = kinds.value !== 'floors'; };
   const exShow = () => {
-    rows.innerHTML = extra.map((q, i) => `<div class="row"><span>${esc(nm(needs.find(v => v.id === q.need) || {uk: q.need, en: q.need}))}: ${esc(q.addr)}</span><button type="button" data-ex="${i}" aria-label="${esc(t('ex.off', q.addr))}">×</button></div>`).join('');
+    rows.innerHTML = extra.map((q, i) => `<div class="row"><span>${esc(q.floors ? t('ex.has', q.floors) : nm(needs.find(v => v.id === q.need) || {uk: q.need, en: q.need}))}: ${esc(q.addr)}</span><button type="button" data-ex="${i}" aria-label="${esc(t('ex.off', q.addr))}">×</button></div>`).join('');
     rows.querySelectorAll('[data-ex]').forEach(b => { b.onclick = () => { extra.splice(+b.dataset.ex, 1); exShow(); }; }); stale();
   };
-  const exAdd = () => { if (!addr.value.trim()) { addr.focus(); return; } extra.push({need: kinds.value, addr: addr.value.trim()}); addr.value = ''; exShow(); };
+  const exAdd = () => { if (!addr.value.trim()) { addr.focus(); return; } if (kinds.value === 'floors' && !high.reportValidity()) return;
+    extra.push(kinds.value === 'floors' ? {floors: +high.value, addr: addr.value.trim()} : {need: kinds.value, addr: addr.value.trim()}); addr.value = ''; exShow(); };
   d.querySelector('[data-exadd]').onclick = exAdd;
   addr.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); exAdd(); } };
   pic.onclick = e => { // the point of the picture: the server gives a net of its places

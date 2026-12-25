@@ -743,8 +743,11 @@ def map_change(mod_id: str, alone: bool | None = None, zombies: int | None = Non
 
 def _joined(mod_id: str, r: dict) -> dict:
     """A map that has just come into the game's world gets its road and power line; without a way there it stays as it is."""
-    from . import link
-    if not link.can(placement.open_project(mod_id)):
+    from . import bigmap, link
+    p = placement.open_project(mod_id)
+    if base := bigmap.folder(p):
+        r["result"]["changed"]["notes"] = r["result"]["changed"].get("notes", []) + bigmap.simpler(base)
+    if not link.can(p):
         return r
     q = _rules(mod_id, link.lay)
     q["result"] = {**r["result"], "changed": {**r["result"]["changed"], "link": q["result"]["changed"]}}

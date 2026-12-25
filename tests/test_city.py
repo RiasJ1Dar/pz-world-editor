@@ -160,6 +160,25 @@ class WholeTown(unittest.TestCase):
             box, last = realmap._data_box(m), asked[-1]
             self.assertTrue(last[0] <= box[0] and last[1] <= box[1] and last[2] >= box[2] and last[3] >= box[3])  # the corners have data too
 
+    def test_the_town_moves_off_the_lines_between_cells(self):
+        m = realmap.options(49.02, 25.79, size=1536, alone=True, town=self.ring, turn=0)
+        f = realmap.frame_of(m)
+        at = lambda x, y: list(f.back(x, y))  # noqa: E731
+        m["real"]["town"] = [tuple(at(*q)) for q in ((60, 60), (1330, 60), (1330, 1440), (60, 1440), (60, 60))]
+        row = [{"id": f"w{i}", "tags": {"building": "yes"}, "rings": [[at(x + 1024 - 10, y), at(x + 1024 + 10, y), at(x + 1024 + 10, y + 12), at(x + 1024 - 10, y + 12), at(x + 1024 - 10, y)]]}
+               for i, (x, y) in enumerate(((0, 300), (0, 560), (0, 1100), (-512, 330)))]
+        lon, lat = realmap._off_the_lines(row, m)
+        m["real"] |= {"lon": lon, "lat": lat}
+        g = realmap.frame_of(m)
+        for q in row:
+            for i in (0, 1):
+                v = [g.put(p)[i] for p in q["rings"][0]]
+                self.assertEqual((min(v) - 3) // 256, (max(v) + 3) // 256)
+        v = [g.put(p) for p in m["real"]["town"]]
+        self.assertTrue(min(map(min, v)) >= 20 and max(p[0] for p in v) <= 1536 - 20 and max(p[1] for p in v) <= 1536 - 20, v)
+        self.assertIsNone(realmap._off_the_lines(row, m))  # nothing better any more
+        self.assertIsNone(realmap._off_the_lines([], m))
+
     def test_what_stays_outside_is_counted(self):
         m = realmap.options(49.001, 25.781, size=256, alone=True, town=self.ring, turn=0)
         far, near, other = self.house(25.79, 49.02), self.house(25.781, 49.001), self.house(25.9, 49.02)
@@ -202,6 +221,58 @@ class Preview(unittest.TestCase):
                 with self.assertRaises(realmap.osm.NoAnswer):
                     realmap.data(m, True)
                 self.assertEqual(got[1:], [60, None])  # too big a file: the servers again, without hurry
+
+
+class Truth(unittest.TestCase):
+    """How true a town is, building by building."""
+    def setUp(self):
+        self.m = realmap.options(49.0, 25.0, size=512, alone=True, turn=0)
+        self.f = realmap.frame_of(self.m)
+        self.x0, self.y0 = (v * 256 for v in self.m["cells"][:2])
+
+    def item(self, id_, x, y, w, h, **tags):
+        return {"id": id_, "tags": {"building": "yes", **tags}, "rings": [[list(self.f.back(*p)) for p in ((x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y))]], "holes": []}
+
+    def house(self, x, y, w, h, floors=2):
+        return {"bbox": [self.x0 + x, self.y0 + y, w, h], "floors": floors}
+
+    def truth(self, items, stand):
+        return realmap._truth(self.m, {v["id"]: v for v in items}, stand, self.x0, self.y0)
+
+    def test_place_shape_and_floors(self):
+        items = [self.item("a", 50, 50, 20, 12, **{"building:levels": "2"}), self.item("b", 100, 50, 20, 12, **{"building:levels": "5"}), self.item("c", 150, 50, 30, 20)]
+        t = self.truth(items, [(self.house(50, 50, 20, 12), ["a"]), (self.house(120, 50, 20, 12), ["b"]), (self.house(150, 50, 30, 6), ["c"])])
+        self.assertEqual((t["all"], t["place"], t["shape"], t["floors"], t["floors_same"]), (3, 33, 67, 2, 1))
+        self.assertEqual({(v["far"], v["like"]) for v in t["worst"]}, {(20, 100), (7, 30)})
+
+    def test_a_row_is_judged_as_one(self):
+        t = self.truth([self.item("a", 50, 50, 10, 12), self.item("b", 60, 50, 10, 12)], [(self.house(50, 50, 20, 12), ["a", "b"])])
+        self.assertEqual((t["all"], t["place"], t["shape"], t["worst"]), (1, 100, 100, []))
+        self.assertEqual(self.truth([], []), {})
+
+
+class Corrected(unittest.TestCase):
+    """The floors a person gives a building."""
+    def test_all_the_parts_of_the_building_get_them(self):
+        m = realmap.options(49.0, 25.0, size=512, alone=True, turn=0, extra=[{"floors": 9, "addr": "49.0, 25.0"}])
+        f, homes = realmap.frame_of(m), []
+        for x, who in ((250, "a"), (262, "a"), (300, "b")):
+            homes.append(([(x, 250), (x + 12, 250), (x + 12, 262), (x, 262), (x, 250)], {"building": "yes", realmap.WHOSE: who}))
+        notes = []
+        realmap._extra(m["real"]["extra"], homes, [], f, 1.0, notes)
+        self.assertEqual([t.get("building:levels") for _, t in homes], ["9", "9", None])
+        self.assertEqual(notes, [])
+
+    def test_only_sensible_numbers(self):
+        for n in (0, 17, True, "5", 2.5):
+            with self.assertRaises(ValueError):
+                realmap.options(49.0, 25.0, extra=[{"floors": n, "addr": "49.0, 25.0"}])
+
+    def test_a_thin_corner_is_cut_into_its_wings(self):
+        ring = [(0, 0), (22, 0), (22, 4), (4, 4), (4, 22), (0, 22), (0, 0)]
+        self.assertGreater(len(outline.pieces(ring)), 1)
+        thick = [(0, 0), (22, 0), (22, 12), (12, 12), (12, 22), (0, 22), (0, 0)]
+        self.assertEqual(len(outline.pieces(thick)), 1)
 
 
 if __name__ == "__main__":

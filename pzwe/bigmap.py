@@ -11,6 +11,7 @@ import re
 import shutil
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import basecell, placement
@@ -92,8 +93,10 @@ def split(p: dict, m: dict, q: dict) -> str:
     from . import zones
     more += zones.wealth_zones({"moved": q["houses"]})
     _save(d / "zones.json", [z for z in [*q["zones"], *more] if any((int(r[0]) // C, int(r[1]) // C) in own for r in z["rects"])])
+    uses = Counter(tuple(h["own"]) for h in q["houses"] if h.get("own"))
+    kinds = sorted(uses, key=str)
     _save(d / "base.json", {"m": m, "mod_id": p["mod_id"], "map": p.get("map", basecell.MAP), "parts": [f"{i}-{j}" for i, j in parts],
-                            "count": q["count"], "streets": streets(q["lines"]), "taken": sorted({tuple(h["src"]) for h in q["houses"] if not h.get("own")}), "drawn": sorted({tuple(h["own"]) for h in q["houses"] if h.get("own")}, key=str)})
+                            "count": q["count"], "streets": streets(q["lines"]), "taken": sorted({tuple(h["src"]) for h in q["houses"] if not h.get("own")}), "drawn": kinds, "uses": [uses[k] for k in kinds]})
     return name
 
 
@@ -237,6 +240,13 @@ def finish(d: Path, tell=None) -> None:
         atlas.write(d, atlas.FILES[0], maps)  # the last: when it is there, all is
         for f in d.glob("map-*.json"):
             f.unlink()
+
+
+def simpler(d: Path) -> list[str]:
+    """realmap.simpler() of a big map that is ready."""
+    from . import realmap
+    about = _load(d / "base.json")
+    return realmap.simpler([(tuple(k), n) for k, n in zip(about["drawn"], about.get("uses", ()))])
 
 
 def _drawn(key) -> bool:

@@ -158,7 +158,8 @@ def frame_of(m: dict) -> Frame:
 def options(lat, lon, size=512, scale=1.0, turn=None, look="mixed", zombies=90, houses=True, paths=True, fences=True, seed=1, wealth=True, supply=True, form="map", alone=False, at=None, over=None,
             file=None, place="", town=None, extra=None, sky=True, straight=False) -> dict:
     """straight: every quarter is turned with its streets until both go along the axes (bend.py); settle() does it.
-    extra: places the data lacks: [{need: a key of needs.NEEDS, addr: "street, number" or "lat, lon"}]."""
+    extra: what the data lacks: [{need: a key of needs.NEEDS, addr: "street, number" or "lat, lon"}] for a place, [{floors: 1…16, addr}] for
+    the height of a building."""
     lat, lon, scale = float(lat), float(lon), float(scale)
     if not (-84 <= lat <= 84 and -179 <= lon <= 179):
         raise ValueError("Ділянка має лежати між 179° заходу й сходу та 84° півдня й півночі")
@@ -182,12 +183,18 @@ def options(lat, lon, size=512, scale=1.0, turn=None, look="mixed", zombies=90, 
             raise ValueError(f"За один раз можна додати до {EXTRA_MAX} закладів")
         m["real"]["extra"] = []
         for q in extra:
-            if q.get("need") not in needs.NEEDS:
+            high = q.get("floors")
+            if high is not None and not (isinstance(high, int) and not isinstance(high, bool) and 1 <= high <= HIGHEST):
+                raise ValueError(f"Поверхів може бути від 1 до {HIGHEST}")
+            if high is None and q.get("need") not in needs.NEEDS:
                 raise ValueError(f"Немає такого закладу: {q.get('need')}")
             if not (addr := " ".join(str(q.get("addr") or "").split())[:120]):
                 raise ValueError("Напишіть адресу закладу")
-            m["real"]["extra"].append({"need": q["need"], "addr": addr})
+            m["real"]["extra"].append({"floors": high, "addr": addr} if high else {"need": q["need"], "addr": addr})
     return m
+
+
+HIGHEST = 16  # floors a person can give a building
 
 
 def snap(need: float) -> int:
@@ -242,6 +249,10 @@ def settle(opts: dict, agree: bool) -> tuple[dict, dict]:
             x, y, need = frame(turn, net)
             m = options(**{**opts, "lat": y, "lon": x, "size": snap(need), "turn": turn})
             m["real"]["bend"] = net
+    if at := _off_the_lines(d["items"] if d else data(m, agree)["items"], m):
+        real = m["real"]
+        m = options(**{**opts, "lat": at[1], "lon": at[0], "size": m["size"], "turn": turn})
+        m["real"] |= {k: real[k] for k in ("bend",) if real.get(k)}
     m = _within(m)
     box = _data_box(m)
     if d is None or not (first[0] <= box[0] and first[1] <= box[1] and first[2] >= box[2] and first[3] >= box[3]):
@@ -249,6 +260,34 @@ def settle(opts: dict, agree: bool) -> tuple[dict, dict]:
     return m, _town_only(d, m)
 
 
+def _off_the_lines(items: list[dict], m: dict) -> tuple[float, float] | None:
+    """A building of the game lies in one cell of the map, so one on the line between two cells has to stand aside. The whole town is
+    moved by some squares to where the lines meet the fewest and smallest buildings, without a cell more: the new middle of the map."""
+    f, ring, houses = frame_of(m), m["real"]["town"], []
+    for q in items:
+        if q["tags"].get("building", "no") in NOT_BUILT | {"no"} or not q.get("rings") or not regions._inside(q["rings"][0][0], [ring]):
+            continue
+        r = f.whole(q["rings"][0])
+        houses.append([(min(p[i] for p in r) - 3, max(p[i] for p in r) + 3) for i in (0, 1)])
+    move = []
+    for i in (0, 1):
+        at = [f.put(p)[i] for p in ring]
+        lo, hi = min(at) - EDGE, max(at) + EDGE
+        end = min(m["size"], math.ceil(hi / C) * C) if m["size"] > bigmap.RECORDS else m["size"]
+        cost = [0.0] * C  # of every shift: the sides of the buildings that a line would go through
+        for a, b in (h[i] for h in houses):
+            side = b - a
+            if side < C:
+                for k in range(-math.floor(b), math.ceil(-a)):
+                    cost[k % C] += side
+        can = [k for k in range(math.ceil(-lo), math.floor(end - hi) + 1)] or [0]
+        best = min(can, key=lambda k: (cost[k % C], abs(k)))
+        move.append(best if cost[best % C] < .95 * cost[0] else 0)
+    half = m["size"] / 2
+    return f.back(half - move[0], half - move[1]) if any(move) else None
+
+
+EDGE = 21  # squares round a town at the least
 WORTH = .03  # the share of houses that has to get straight
 
 
@@ -1021,10 +1060,10 @@ def _street(name: str) -> frozenset:
 def _extra(extra: list[dict], homes: list, named: list, f, scale: float, notes: list) -> None:
     """Make houses the places the person named: by the address, by a point, or the biggest house of the street without numbers."""
     mid = lambda ring: ((min(p[0] for p in ring) + max(p[0] for p in ring)) / 2, (min(p[1] for p in ring) + max(p[1] for p in ring)) / 2)  # noqa: E731
-    used: set = set()
+    shops, high = set(), set()  # one building can have both
     for q in extra:
         q.pop("at", None)
-        what, got = needs.NEEDS[q["need"]], None
+        what, got, used = needs.NEEDS.get(q.get("need")), None, high if q.get("floors") else shops
         if point := re.fullmatch(r"\s*(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)\s*", q["addr"]):
             at = f.put((float(point[2]), float(point[1])))
             got = min((i for i in range(len(homes)) if i not in used), key=lambda i: (not _inside(at, homes[i][0]), math.dist(at, mid(homes[i][0]))), default=None)
@@ -1050,10 +1089,15 @@ def _extra(extra: list[dict], homes: list, named: list, f, scale: float, notes: 
             continue
         used.add(got)
         ring, t = homes[got]
+        q["at"] = [round(v, 6) for v in f.back(*mid(ring))[::-1]]  # lat, lon
+        if q.get("floors"):
+            for i, (r, v) in enumerate(homes):  # all the parts of one building
+                if i == got or v.get(WHOSE) and v.get(WHOSE) == t.get(WHOSE):
+                    homes[i] = (r, {**v, "building:levels": str(q["floors"])})
+            continue
         key = next(k for k in needs.KEYS if what.get(k))
         old = {k: v for k, v in t.items() if k not in needs.KEYS}
         homes[got] = (ring, {**old, "building": "yes", key: what[key].split()[0]})
-        q["at"] = [round(v, 6) for v in f.back(*mid(ring))[::-1]]  # lat, lon
 
 
 def _fenced(ring: list, fences: list) -> bool:
@@ -1470,7 +1514,7 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
             pools[use] = [{**q, "used": 0} for v in (district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd, want=40, suits=needs.suits(use)) if serve else
                                                      district._pool(POOLS[kind], [1, 8], rnd, want=40)).values() for q in v]
         share = len(shape) / (box[2] * box[3]) if shape else 1
-        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and q["used"] < 6 and q["floors"] <= max(2, fl)
+        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and q["used"] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
                 and abs(q["area"] / max(1, q["floors"]) / (q["box"][2] * q["box"][3]) - share) < .14]
         if kind == "home" and not serve and like and rnd.random() > .2:  # the houses of the game have no cellar, ours nearly always do
             like = []
@@ -1874,7 +1918,7 @@ def _drawn(kind: str, a: int, b: int, fl: int, area, seed: int, basements: int =
         try:
             p = plangen.design(kind, a, b, floors, under, seed=seed, furniture=False, cells=cells, **more)
             if not plans.check(p)["warnings"]:
-                return p
+                return p if (cells, floors) == (area, fl) else {**p, "less": True}
             last = ValueError("a room no door leads to")
         except ValueError as e:
             last = e
@@ -1899,6 +1943,12 @@ def _keep_plan(f: Path, p: dict) -> dict:
     return p
 
 
+def simpler(uses: list) -> list[str]:
+    """What to tell of the buildings that could not be drawn with all their floors or with their outline. uses: [(a key of _own, how many)]."""
+    n = sum(k for key, k in uses if own_file((*key[:4], 0, *key[5:]), True).with_suffix(".less").exists())
+    return [f"Простіше, ніж насправді, намальовано будинків: {n}. Вони замалі або надто незвичні для своїх поверхів чи форми"] if n else []
+
+
 def own_plan(key: tuple, furniture: bool = True) -> dict:
     """The building of a key of _own: always the same, so it is kept for the next town."""
     kind, a, b, fl, turn, *shape = key
@@ -1916,7 +1966,10 @@ def own_plan(key: tuple, furniture: bool = True) -> dict:
     try:
         p = _own_bare(kind, a, b, fl, shape, seed)
     except ValueError:  # one odd building must not stop a whole town: a plain one of the same size
-        p = plangen.design("shop" if kind.split("+")[0] == "flats" else "house" if kind[:5] == "house" else "warehouse", a, b, 1, seed=seed, furniture=False)
+        p = {**plangen.design("shop" if kind.split("+")[0] == "flats" else "house" if kind[:5] == "house" else "warehouse", a, b, 1, seed=seed, furniture=False), "less": True}
+    if p.pop("less", False):
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.with_suffix(".less").touch()
     return _keep_plan(kept, plangen.finish(p, seed, furniture, plangen.copied_floors(0, fl - 1)))
 
 
@@ -1979,7 +2032,7 @@ def _best(pool: list, fl: int, box: tuple, taken: list, n: int, rnd: random.Rand
     for q in pool:
         bw, bh = q["box"][2:]
         cost = abs(math.log(bw / w)) + abs(math.log(bh / h)) + .06 * q["used"] + .1 * rnd.random()
-        cost += .15 * min(3, abs(q["floors"] - fl)) if fl else 0
+        cost += (.6 if fl < 3 else .15) * min(3, abs(q["floors"] - fl)) if fl else 0
         if order:
             cost += 0 if q["side"] == order[0] else .3 if q["side"] in order else .8
         if cost < 2.2 and bw * bh < 2.6 * w * h + 30:
@@ -2239,7 +2292,8 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
     """How many buildings of the data stand on the map: the numbers a person can check."""
     own, f = newmap.own_cells({"new_map": m}), frame_of(m)
     x0, y0 = m["cells"][0] * C, m["cells"][1] * C
-    there = {v for h in q["houses"] for of in [h.pop("of", None)] for v in (of if isinstance(of, list) else [of])}
+    stand: list = [(h, of if isinstance(of, list) else [of]) for h in q["houses"] for of in [h.pop("of", None)] if of]
+    there, real = {v for _, of in stand for v in of}, {}
     given = lost = 0
     if not m["real"].get("houses", True):
         items = []
@@ -2251,9 +2305,84 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
         if ring and min(min(p) for p in ring) >= 6 and max(max(p) for p in ring) <= n - 7 and (int(x0 + sum(p[0] for p in ring) / len(ring)) // C, int(y0 + sum(p[1] for p in ring) / len(ring)) // C) in own:
             given += 1
             lost += v["id"] not in there
+            real[v["id"]] = v
     q["count"] |= {"houses": len(q["houses"]), "tall": sum(h["floors"] > 2 for h in q["houses"]), "given": given, "lost": lost}
     if given:
         q["notes"].append(f"Будівель у даних: {given}, з них на карті: {given - lost} ({100 * (given - lost) / given:.1f} %). Решта менша за найменший будинок гри, стоїть просто на дорозі або зрослася із сусідньою")
+        if t := _truth(m, real, stand, x0, y0):
+            q["count"]["truth"] = t
+            q["notes"].append(f"Точність: на своєму місці (до {NEAR} квадратів) стоять {t['place']} % будинків, форму й розмір мають {t['shape']} %")
+            if not t["floors"]:
+                q["notes"].append("Скільки поверхів у будинках, у даних не сказано: програма здогадалася сама. Виправити можна в «Чого немає на карті»")
+            elif t["floors"] < .9 * t["all"]:
+                q["notes"].append(f"Поверхи відомі для {t['floors']} будинків із {t['all']}, для решти програма здогадалася сама. Виправити можна в «Чого немає на карті»")
+            if t["worst"]:
+                q["notes"].append("Найбільше відрізняються від справжніх (x, y): " + "; ".join(f"{v['x']}, {v['y']}" for v in t["worst"][:6]))
+
+
+NEAR, LIKE = 3, .7  # a building is in its place within so many squares, and has its shape when so much of the two is the same
+
+
+def _truth(m: dict, real: dict, stand: list, x0: int, y0: int) -> dict:
+    """How true the town is, building by building: the shares (%) that stand in their place and have their shape and size (each turned
+    straight, as the game wants it), how many floors the data knows, and those that differ most: [{x, y, far, like, size}]."""
+    f, group, sets = frame_of(m), {}, {}  # a row of garages is one house of several buildings, a long block several houses of one
+    for h, of in stand:
+        ids = [v for v in of if v in real]
+        if not ids:
+            continue
+        one = {"ids": set(ids), "houses": [h]}
+        for old in {id(group[v]): group[v] for v in ids if v in group}.values():
+            one["ids"] |= old["ids"]
+            one["houses"] += old["houses"]
+            sets.pop(id(old))
+        sets[id(one)] = one
+        group |= dict.fromkeys(one["ids"], one)
+    rows, known, same, n = [], 0, 0, 0
+    middle = lambda q: (sum(p[0] for p in q) / len(q), sum(p[1] for p in q) / len(q))  # noqa: E731
+    for g in sets.values():
+        rings = [f.whole(real[v]["rings"][0]) for v in g["ids"]]
+        own = set().union(*(outline.squares(r) for r in rings))
+        has = set()
+        for h in g["houses"]:
+            x, y, w, k = h["bbox"]
+            if len(h.get("own", ())) > 5:
+                _, a, b, _, turn, shape = h["own"]
+                cells = outline.turn(outline.cells(shape), a, b, turn)
+            else:
+                cells = ((i, j) for i in range(w) for j in range(k))
+            has |= {(x - x0 + i, y - y0 + j) for i, j in cells}
+        if not own or not has:
+            continue
+        a, b = middle(own), middle(has)
+        far = math.dist(a, b)
+        if len(rings) > 1:
+            like = min(len(own), len(has)) / max(len(own), len(has))
+        else:
+            v = real[next(iter(g["ids"]))]
+            _, turn, ring = outline._turn(rings[0])
+            mid = tuple(sum(q) / 2 for q in zip(outline._box(rings[0])[:2], outline._box(rings[0])[2:]))
+            straight = outline.squares(ring)
+            for q in v.get("holes") or []:
+                hole = f.whole(q)
+                own -= outline.squares(hole)
+                straight -= outline.squares(outline._turned(hole, turn, mid))
+            like = 0.0
+            for q in filter(None, (straight, own)):
+                c = middle(q)
+                dx, dy = round(b[0] - c[0]), round(b[1] - c[1])
+                both = sum((x + dx, y + dy) in has for x, y in q)
+                like = max(like, both / (len(q) + len(has) - both))
+            if re.fullmatch(r"\d{1,2}", v["tags"].get("building:levels", "")) and int(v["tags"]["building:levels"]):
+                known += 1
+                same += max(h["floors"] for h in g["houses"]) == int(v["tags"]["building:levels"])
+        n += 1
+        rows.append((len(own), far, like, round(b[0]) + x0, round(b[1]) + y0))
+    if not n:
+        return {}
+    bad = sorted((r for r in rows if r[0] >= 60 and (r[1] > 8 or r[2] < .5)), key=lambda r: -math.sqrt(r[0]) * (min(1, r[1] / 20) + 1 - r[2]))[:12]
+    return {"place": round(100 * sum(r[1] <= NEAR for r in rows) / n), "shape": round(100 * sum(r[2] >= LIKE for r in rows) / n), "all": n, "floors": known, "floors_same": same,
+            "worst": [{"x": x, "y": y, "far": round(far), "like": round(100 * like), "size": size} for size, far, like, x, y in bad]}
 
 
 def preview(agree: bool = False, **opts) -> dict:
@@ -2268,6 +2397,9 @@ def preview(agree: bool = False, **opts) -> dict:
     if r.get("town"):
         f = frame_of(m)
         ImageDraw.Draw(im).line([f.put(p) for p in [*r["town"], r["town"][0]]], fill="#ffb02e", width=max(2, m["size"] // 340))
+    for v in q["count"].get("truth", {}).get("worst", ()):  # those that differ most from the real ones
+        x, y, k = v["x"] - m["cells"][0] * C, v["y"] - m["cells"][1] * C, max(math.sqrt(v["size"]), m["size"] / 90)
+        ImageDraw.Draw(im).ellipse((x - k, y - k, x + k, y + k), outline="#ff4d4d", width=max(2, m["size"] // 400))
     if m["size"] > 1024:
         im = im.resize((round(1024 * im.width / max(im.size)), round(1024 * im.height / max(im.size))), Image.LANCZOS if m["size"] <= 4096 else Image.BOX)
     out = io.BytesIO()
@@ -2398,12 +2530,14 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
     at = _start(m, q)
     if q["houses"]:
         drawn: dict = {}
+        uses = Counter(tuple(h["own"]) for h in q["houses"] if h.get("own"))
         for h in q["houses"]:
             if key := h.pop("own", None):
                 if key not in drawn:
                     drawn[key] = planstore.add(p, own_plan(key))
                 r, b = drawn[key]
                 h |= {"src": h["bbox"][:2], "source": planstore.source(r), "type": b["type"], "floors": b["floors"], "rooms": r["rooms"]}
+        q["notes"] += simpler(list(uses.items()))
     lay(p, q)
     if q["zones"]:
         p["game_zones"] = p.get("game_zones", []) + q["zones"]
