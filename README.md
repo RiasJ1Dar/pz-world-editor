@@ -36,10 +36,11 @@
 - **Редактор будівель**: малюйте свій будинок, підвал чи бункер із кімнатами, меблями, сходами й дахом, у вигляді «як у грі» або на плані. Будинок і бункер під ним можна з'єднати в одну будівлю. Читає й пише BuildingEd (`.tbx`), TileZed (`.tmx`) і підвали гри (`.pzby`).
 - **Дороги, колії, паркани, парковки, земля, дерева**: малюйте їх просто на карті.
 - **Нові карти й райони**: порожня карта, природа, містечко з вулицями або **ціле справжнє місто чи село за назвою** (OpenStreetMap, звірене із супутником): з будинками за контуром, квартирами, підвалами, магазинами й дорогою до світу гри.
+- **Перевірка міста**: програма порівнює заклади в даних і на карті та вміє сама об'їхати місто в тестовій грі й показати звіт про сходи, речі й зомбі. Повторна побудова після дрібної зміни малює лише змінені ділянки.
 - **Густина зомбі, назви кімнат, свої плитки, карта в грі** (`M`).
 - **3D-моделі** гри й модів як декорації, перешкоди, контейнери, двері чи речі, і **розрахунок світла** вночі.
 - **Фото-підказки**: знімки справжнього будинку поруч, поки ви малюєте; вони лишаються на вашому комп'ютері.
-- **171 MCP-інструмент**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+- **172 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
 | Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
@@ -199,10 +200,11 @@ Another program can embed the editor (`--embedded` with a token, the page behind
 - **Building editor**: draw your own house, basement or bunker with rooms, furniture, stairs and a roof, as in the game or on a plan; join a house with the bunker under it. Reads and writes BuildingEd (`.tbx`), TileZed (`.tmx`) and the game's basements (`.pzby`).
 - **Roads, tracks, fences, car parks, ground, trees** drawn on the map.
 - **New maps and districts**: empty ground, wilderness, a town with streets, or **a real place from OpenStreetMap** with houses of the game along its streets.
+- **Checks of a town**: the places in the data are compared with those on the map, and one button tours the town in a test game and reports stairs, items and zombies. Building again after a small change draws only the changed parts.
 - **Zombie density, room names, own tiles, the in-game map** (`M`).
 - **3D models** of the game and of mods as scenery, obstacles, containers, doors or items, and **light at night**.
 - **Reference photos** beside you while you draw; they stay on your computer.
-- **171 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+- **172 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
 ### Install (for players)
 

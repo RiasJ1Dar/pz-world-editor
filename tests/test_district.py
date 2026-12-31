@@ -28,6 +28,13 @@ class Rules(unittest.TestCase):
             with self.assertRaises(ValueError):
                 district.rules(**bad)
 
+    def test_ground_stays_under_the_strip_along_a_trailer(self):
+        old = ["blends_natural_01_21", "vegetation_trees_01_8"]
+        self.assertEqual(house_copy._laid(old, ["location_trailer_01_17", "location_trailer_01_0"]),
+                         ["blends_natural_01_21", "location_trailer_01_17", "location_trailer_01_0"])
+        self.assertEqual(house_copy._laid(old, ["floors_exterior_street_01_16"]), ["floors_exterior_street_01_16"])  # a porch is the ground
+        self.assertEqual(house_copy._laid(old, []), ["blends_natural_01_21"])
+
     def test_made(self):
         self.assertFalse(district.made(["blends_natural_01_16", "vegetation_trees_01_8"]))
         self.assertFalse(district.made(["blends_natural_01_16", "fencing_01_4"]))

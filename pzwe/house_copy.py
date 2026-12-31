@@ -238,6 +238,14 @@ def _cut_new(src_x: int, src_y: int, margin: int, map_folder: str) -> dict:
             "map": atlas.house_features(b, map_folder)}
 
 
+def _laid(old: list[str], mine: list[str]) -> list[str]:
+    """A square beside a house brought to a new place: its porch takes the place of the ground there; the strip along the wall of a trailer
+    is called a floor too, but it only lies on the ground, and without ground under it there would be a hole."""
+    if mine and tileprops.is_floor(mine[0]) and "FloorOverlay" not in tileprops.props(mine[0]):
+        return mine
+    return [t for t in old if not t.startswith(TREES)] + mine
+
+
 def _apply(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict, map_folder: str,
            mod_id: str | None = None) -> dict:
     """Write one moved house (a project record) into the loaded destination cell, in memory."""
@@ -270,11 +278,7 @@ def _apply(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv: dict
                 if mv.get("lot") and z == 0 and not (e and e[0] >= 0 and cut_["rooms"][e[0]][0] != "emptyoutside"):
                     # a district: the ground of the new place stays, only what belongs to the house comes along
                     has = _get(dpack, lx, ly, 0)
-                    old = [t for t in has[1] if not t.startswith(TREES)] if has else []
-                    mine = district.made(e[1]) if e else []
-                    if mine and tileprops.is_floor(mine[0]):
-                        old = []
-                    e = (e[0] if e else -1, old + mine)
+                    e = (e[0] if e else -1, _laid(has[1] if has else [], district.made(e[1]) if e else []))
                 if e and e[1]:
                     _set(dpack, lx, ly, z, (first + e[0] if e[0] >= 0 else -1, list(e[1])))
                     for t in e[1]:
