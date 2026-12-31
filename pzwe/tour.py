@@ -19,14 +19,14 @@ APART = 300  # squares between two stops, when the town is big enough
 STALLS = 8  # so many places for cars must hold at least one car
 LOOK = 28  # squares to each side of the player: what the game keeps loaded with some to spare
 ORDER = ("church", "school", "medical", "fuel", "police", "fire", "library", "food", "bank", "theatre")
-NO_FLOOR = 25  # squares without ground at one stop: more than the odd hole of a shaft
+NO_FLOOR = 25  # squares without ground at one stop: the holes over the stairs of cellars are not counted
 SLOW = 20  # frames a second
 
 PROBE = r"""local R,TOP=%d,%d local p=getPlayer() local px,py=math.floor(p:getX()),math.floor(p:getY()) local c=getCell()
 local n,nofl,cont,emp,items,veh,st,bad,seen,byr,cars=0,0,0,0,0,0,0,0,{},{},{}
 local where=""
 for z=-1,TOP do for x=px-R,px+R do for y=py-R,py+R do local q=c:getGridSquare(x,y,z) if q then
-if z==0 then n=n+1 if not q:getFloor() then nofl=nofl+1 end local v=q:getVehicleContainer() if v and not cars[v] then cars[v]=true veh=veh+1 end end
+if z==0 then n=n+1 if not q:getFloor() then local d=c:getGridSquare(x,y,-1) if not (d and d:HasStairs()) then nofl=nofl+1 end end local v=q:getVehicleContainer() if v and not cars[v] then cars[v]=true veh=veh+1 end end
 local dx,dy=0,0 if q:HasStairTopNorth() then dy=-1 elseif q:HasStairTopWest() then dx=-1 end
 if dx+dy~=0 then st=st+1 local e=c:getGridSquare(x+dx,y+dy,z+1) if not e or not e:getFloor() or e:isSolid() or e:isSolidTrans() then bad=bad+1 if bad<6 then where=where..x..","..y..","..z..";" end end end
 local r=q:getRoom() local rn=r and r:getName() or "-" local o=q:getObjects() for i=0,o:size()-1 do local k=o:get(i):getContainer() if k then
