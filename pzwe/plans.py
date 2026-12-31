@@ -16,6 +16,7 @@ Walls come by themselves between different rooms and around the building.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import random
 from collections import Counter, deque
@@ -757,13 +758,15 @@ def _furnish_room(p: dict, v: View, name: str, z: int, piece: set, keep: set, rn
     order.sort(key=lambda o: ("on" in o[0], "front" in o[0], o[0].get("back", 0) < .6, -size(o[0])))
     room_left = int(len(piece) * .55)
     full = {k for k, ts in used.items() if any(_solid(t) for t in ts)}
+    walk, sides = _Walk(v, z, piece, keep, full), {}
     for q, n in order:
-        stands = _stands(v, q, z, piece, keep)
-        for _ in range(min(n, 120)):
-            s = _place(p, v, q, z, piece, keep, used, full, rnd, stands)
-            if s is None:
+        spots = _Spots(q, z, _stands(v, q, z, piece, keep, sides), used, full)
+        for k in range(n := min(n, 120)):
+            if not (got := _place(p, z, spots, walk, rnd)):
                 break
-            room_left -= s
+            room_left -= got[0]
+            if k < n - 1:
+                spots.changed(got[1])
         if room_left <= 0:
             break
 
@@ -837,84 +840,117 @@ def _pews(p: dict, info: dict, z: int, piece: set, keep: set, used: dict) -> tup
     return "Pew", "Altar"
 
 
-def _stands(v, q, z, piece, keep) -> list[tuple]:
-    """Where a thing can stand as far as walls and doors go: these do not change while a room is furnished. In the order of _place."""
+def _stands(v, q, z, piece, keep, sides: dict) -> list[tuple]:
+    """Where a thing can stand as far as walls and doors go: these do not change while a room is furnished. In the order of _place.
+    sides = what is on each side of a square, kept for the whole room."""
     row, out = _row_of(q["tile"]), []
     order = sorted(piece)
+    if not sides:
+        sides |= {s: {e: v.side(*s, z, e) for e in STEP} for s in order}
+    lies, wants, faces = "on" in q, q.get("back", 0) >= .6, "front" in q
     for t, d in zip(row["tiles"], row["dirs"]):
         parts = decor.parts_of(t)
         base = [(a, b) for a, b, c, _ in parts if c == 0]
-        solid = any(_solid(tile) for *_, tile in parts)
+        solid, many = any(_solid(tile) for *_, tile in parts), len(base) > 1
+        inner = [(s, e) for s in base for e in STEP if many and (s[0] + STEP[e][0], s[1] + STEP[e][1]) in base]
+        if back := BACK.get(d):
+            behind = [s for s in base if (s[0] + STEP[back][0], s[1] + STEP[back][1]) not in base]
+            next_to = [(s[0] + i * STEP[d][1], s[1] + i * STEP[d][0]) for s in base for i in (-1, 1)]
+            before = [s for s in ((s[0] + STEP[d][0], s[1] + STEP[d][1]) for s in base) if s not in base]
         for x, y in order:
             at = [(x + a, y + b) for a, b in base]
-            if any(s not in piece for s in at):
+            if many and not piece.issuperset(at) or not many and at and at[0] not in piece:
                 continue
-            if len(at) > 1 and any(v.side(*s, z, e) for s in at for e in STEP if (s[0] + STEP[e][0], s[1] + STEP[e][1]) in at):
+            if inner and any(sides[x + a, y + b][e] for (a, b), e in inner):
                 continue
             plus, beside, ahead = 0.0, (), ()
-            if "on" not in q:
+            if not lies:
                 if solid and any((*s, z) in keep for s in at):
                     continue
-                if d in BACK:
-                    behind = [s for s in at if (s[0] + STEP[BACK[d]][0], s[1] + STEP[BACK[d]][1]) not in at]
-                    back = [v.side(*s, z, BACK[d]) for s in behind]
-                    if q.get("back", 0) >= .6 and not all(e and e["kind"] != "door" for e in back):
+                if back:
+                    wall = [sides[x + a, y + b][back] for a, b in behind]
+                    if wants and not all(e and e["kind"] != "door" for e in wall):
                         continue
-                    beside = [(s[0] + i * STEP[d][1], s[1] + i * STEP[d][0], z) for s in at for i in (-1, 1)]
-                    plus = .8 * sum(1 for e in back if e and e["kind"] == "wall") / max(1, len(back))
-                    ahead = [(s[0] + STEP[d][0], s[1] + STEP[d][1]) for s in at]
-                    ahead = [s for s in ahead if s not in at]
-                    if "front" not in q and any(s not in piece for s in ahead):
+                    ahead = [(x + a, y + b, z) for a, b in before]
+                    if not faces and any(s[:2] not in piece for s in ahead):
                         continue
+                    beside = [(x + a, y + b, z) for a, b in next_to]
+                    plus = .8 * sum(1 for e in wall if e and e["kind"] == "wall") / max(1, len(wall))
                 elif q.get("back") is None and solid:
-                    walls = sum(1 for s in at for e in STEP if v.side(*s, z, e))
-                    plus = (walls == 0) * 1.5 if len(at) > 1 else walls * .4
-            out.append((t, d, x, y, at, solid, plus, beside, [(*s, z) for s in ahead]))
+                    walls = sum(1 for s in at for e in sides[s].values() if e)
+                    plus = (walls == 0) * 1.5 if many else walls * .4
+            out.append((t, d, x, y, at, solid, plus, beside, ahead))
     return out
 
 
-def _place(p, v, q, z, piece, keep, used, full, rnd, stands: list) -> int | None:
-    """Put a thing where it fits best. used = what lies on every square, full = the squares one cannot walk on."""
-    tiles, found = set(_row_of(q["tile"])["tiles"]), []
-    for n, (t, d, x, y, at, solid, plus, beside, ahead) in enumerate(stands):
-        here = [tile for x_, y_ in at if (x_, y_, z) in used for tile in used[x_, y_, z]]
+class _Spots:
+    """How good every place of _stands is now. One more thing changes that only near itself, so the rest is not weighed again:
+    a big shop puts a hundred shelves in thousands of places."""
+
+    def __init__(self, q, z, stands: list, used: dict, full: set):
+        self.q, self.z, self.stands, self.used, self.full = q, z, stands, used, full
+        self.tiles, self.near = set(_row_of(q["tile"])["tiles"]), None
+        self.worth = [self._weigh(s) for s in stands]
+
+    def _weigh(self, stand) -> tuple | bool | None:
+        """What is added to the chance; None = no place, False = no place either, but a number of chance is spent on it."""
+        q, z, used, full = self.q, self.z, self.used, self.full
+        _, d, _, _, at, solid, plus, beside, ahead = stand
+        here = [tile for x, y in at if (x, y, z) in used for tile in used[x, y, z]]
         if "on" in q:
-            if not here or any(_kind(h) != q["on"] for h in here):
-                continue
-            if (_facing(here[0]) or d) != d:
-                continue
-            score = rnd.random()
-        else:
-            if here and (not solid or any((*s, z) in full for s in at)):
-                continue
-            score = rnd.random()
-            if d in BACK:
-                if q["each"] > 1.6 and any(h in tiles and _facing(h) == d for s in beside for h in used.get(s, ())):
-                    score += .7  # counters and shelves make a row
-                score += plus
-                if "front" in q:
-                    if any(_kind(h) == q["front"] for s in ahead for h in used.get(s, ())):
-                        score += 5
-                    elif q.get("back", 0) < .6:
-                        continue
-                elif any(s in full for s in ahead):
-                    continue
-            else:
-                score += plus
-        found.append((-score, n))
-    found.sort()
-    walk = _Walk(v, z, piece, keep, full) if found and "on" not in q else None
-    for _, n in found:
-        t, _, x, y, at, solid = stands[n][:6]
-        if walk and solid and not walk.free(set(at)):
+            return None if not here or any(_kind(h) != q["on"] for h in here) or (_facing(here[0]) or d) != d else (0, 0, 0)
+        if here and (not solid or any((*s, z) in full for s in at)):
+            return None
+        if d not in BACK:
+            return 0, plus, 0
+        row = q["each"] > 1.6 and any(h in self.tiles and _facing(h) == d for s in beside for h in used.get(s, ()))  # counters and shelves make a row
+        front = 0
+        if "front" in q:
+            if any(_kind(h) == q["front"] for s in ahead for h in used.get(s, ())):
+                front = 5
+            elif q.get("back", 0) < .6:
+                return False
+        elif any(s in full for s in ahead):
+            return False
+        return .7 * row, plus, front
+
+    def changed(self, squares: list) -> None:
+        if self.near is None:
+            self.near = {}
+            for n, (*_, at, _, _, beside, ahead) in enumerate(self.stands):
+                for s in {*((*a, self.z) for a in at), *beside, *ahead}:
+                    self.near.setdefault(s, []).append(n)
+        for n in {n for s in squares for n in self.near.get(s, ())}:
+            self.worth[n] = self._weigh(self.stands[n])
+
+    def best(self, rnd):
+        """The places from the best one on."""
+        chance = rnd.random
+        found = []
+        for n, w in enumerate(self.worth):
+            if w is not None:
+                score = chance()
+                if w:
+                    found.append((-(score + w[0] + w[1] + w[2]), n))
+        heapq.heapify(found)
+        while found:
+            yield self.stands[heapq.heappop(found)[1]]
+
+
+def _place(p, z, spots: _Spots, walk: _Walk, rnd) -> tuple | None:
+    """Put a thing where it fits best -> (how many solid tiles, the squares it took)."""
+    used, full = spots.used, spots.full  # what lies on every square, the squares one cannot walk on
+    for t, _, x, y, at, solid, *_ in spots.best(rnd):
+        if solid and "on" not in spots.q and not walk.free(set(at)):
             continue
         p["things"].append({"x": x, "y": y, "z": z, "tile": t})
-        parts = decor.parts_of(t)
-        for a, b, c, tile in parts:
-            used.setdefault((x + a, y + b, z + c), []).append(tile)
-            if _solid(tile):
-                full.add((x + a, y + b, z + c))
-        return len([1 for *_, tile in parts if _solid(tile)])
+        parts = [((x + a, y + b, z + c), tile, _solid(tile)) for a, b, c, tile in decor.parts_of(t)]
+        for s, tile, hard in parts:
+            used.setdefault(s, []).append(tile)
+            if hard:
+                full.add(s)
+        walk.less({s[:2] for s, _, hard in parts if hard and s[2] == z})
+        return sum(hard for *_, hard in parts), [s for s, *_ in parts]
     return None
 
 
@@ -957,7 +993,14 @@ class _Walk:
         for x, y in self.open:
             if (x, y, z) not in links:
                 links[x, y, z] = [(x + dx, y + dy) for d, (dx, dy) in STEP.items() if (x + dx, y + dy) in piece and not v.side(x, y, z, d)]
-        self.links, self.z, self.whole = links, z, None
+        self.links, self.z, self.whole, self.safe = links, z, None, None
+
+    def less(self, squares: set) -> None:
+        """Something solid stands on these squares now."""
+        if gone := squares & self.open:
+            self.open -= gone
+            self.whole = True if gone == self.safe else None  # free() has just seen that the rest is in one piece
+        self.safe = None
 
     def _seen(self, free: set) -> set:
         start = next((q for q in self.first if q in free), None) or min(free)
@@ -986,16 +1029,19 @@ class _Walk:
         return doors <= seen
 
     def free(self, more: set) -> bool:
+        self.safe = None
         if self.whole is None:
             self.whole = bool(self.open) and len(self._seen(self.open)) == len(self.open)
-        left = self.open - more
-        if not left:
+        if self.open <= more:
             return False
         if not (self.whole and more <= self.open and self._round(more)):
+            left = self.open - more
             if len(self._seen(left)) < len(left):
                 return False
-        beside = ((q[0] + dx, q[1] + dy) in left for q in more for dx, dy in STEP.values())
-        return any(beside)
+        if not any((o := (q[0] + dx, q[1] + dy)) in self.open and o not in more for q in more for dx, dy in STEP.values()):
+            return False
+        self.safe = more & self.open
+        return True
 
 
 # ---------------------------------------------------------------- a building of the game as a plan
