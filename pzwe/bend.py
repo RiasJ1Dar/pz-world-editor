@@ -24,17 +24,21 @@ Q = math.pi / 2
 def _solve(x: list, w: int, h: int, right: list, down: list, own: list, e: list, times: int, r: float) -> None:
     """Relaxation of a net of springs: right[p], down[p] = the springs to the next knots, own[p] = one to the ground (it pulls to 0;
     what it wants is in e already), e[p] = the outer force."""
+    m, n = w | 1, (w | 1) * h  # with an odd number of knots in a row the neighbours of the even ones are all odd: whole slices at once
+    if m > w:
+        right, down, own, e, x_ = ([v for k in range(0, w * h, w) for v in (*q[k:k + w], 0.0)] for q in (right, down, own, e, x))
+    else:
+        x_ = x
     left = [0.0, *right[:-1]]
-    up = [0.0] * w + down[:-w]
+    up = [0.0] * m + down[:-m]
     every = [a + b + c + d + o or 1.0 for a, b, c, d, o in zip(left, right, up, down, own)]
-    y = [0.0] * w + x + [0.0] * (w + 1)  # with an edge, so that no neighbour has to be asked whether it is there
-    order = [[(p + w, left[p] / every[p], right[p] / every[p], up[p] / every[p], down[p] / every[p], e[p] / every[p])
-              for p in range(w * h) if (p // w + p % w) % 2 == odd] for odd in (0, 1)]
+    y = [0.0] * m + x_ + [0.0] * (m + 1)  # with an edge, so that no neighbour has to be asked whether it is there
+    parts = [(m + odd, *([a / b for a, b in zip(q[odd::2], every[odd::2])] for q in (left, right, up, down, e))) for odd in (0, 1)]
     for _ in range(times):
-        for some in order:
-            for p, a, b, c, d, f in some:
-                y[p] += r * (a * y[p - 1] + b * y[p + 1] + c * y[p - w] + d * y[p + w] + f - y[p])
-    x[:] = y[w:w + w * h]
+        for at, a_, b_, c_, d_, f_ in parts:
+            y[at:m + n:2] = [v + r * (a * p + b * q + c * s + d * t + f - v) for v, p, q, s, t, a, b, c, d, f in zip(
+                y[at:m + n:2], y[at - 1:m + n - 1:2], y[at + 1:m + n + 1:2], y[at - m:n:2], y[at + m:2 * m + n:2], a_, b_, c_, d_, f_)]
+    x[:] = y[m:m + n] if m == w else [v for k in range(m, m + n, m) for v in y[k:k + w]]
 
 
 class Net:
@@ -103,15 +107,23 @@ def samples(lines: list, size: int) -> list[tuple[list, int]]:
             for i, j in sorted(many, key=lambda k: (-many[k], k))[:SAMPLES]]
 
 
+def tried_on(lines: list, size: int, stiff: float) -> float:
+    """How bad this part of a town still is after such a turn (also a job of workers.py)."""
+    n = net(lines, size, stiff)
+    return crooked(lines, n) + HARM * pressed(lines, n) if n else crooked(lines)
+
+
 def best(lines: list, size: int) -> tuple[Net | None, float, float]:
     """The program finds itself what does the most good: it turns the ground under the houses more and more freely and weighs the
     houses that got straight against the ground that was spoilt; in a big town it tries that on the densest quarters.
     -> (the net, the share of crooked houses before, the share after)"""
     before, parts = crooked(lines), samples(lines, size)
-    least, chosen, nets = sum(crooked(q) for q, _ in parts), None, []
-    for stiff in STIFF:
-        nets = [(q, net(q, n, stiff)) for q, n in parts]
-        v = sum(crooked(q, n) + HARM * pressed(q, n) if n else crooked(q) for q, n in nets)
+    least, chosen = sum(crooked(q) for q, _ in parts), None
+    if len(parts) > 1:  # a big town: every core tries something
+        from . import workers
+        tried = workers.run("bend", [[q, n, stiff] for stiff in STIFF for q, n in parts])
+    for k, stiff in enumerate(STIFF):
+        v = sum(tried[k * len(parts) + i] if len(parts) > 1 else tried_on(q, n, stiff) for i, (q, n) in enumerate(parts))
         if v < least:
             least, chosen = v, stiff
         elif v > least + .02 * len(parts):  # it only gets worse from here

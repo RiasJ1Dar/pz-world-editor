@@ -115,6 +115,9 @@ def _job(kind: str, a):
     if kind == "part":
         from . import bigmap
         return bigmap.build_part(*a)
+    if kind == "bend":
+        from . import bend
+        return bend.tried_on(*a)
     if kind == "view":
         from . import cityview
         return cityview.cell(*a)
