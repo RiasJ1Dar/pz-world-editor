@@ -248,6 +248,34 @@ def tile_mods() -> dict[str, dict]:
     return out
 
 
+@lru_cache(maxsize=1)
+def sheet_homes() -> dict[str, tuple[str, ...]]:
+    """Which mods here bring a sheet of tiles: {sheet: mod ids}."""
+    out: dict[str, tuple[str, ...]] = {}
+    for m in tile_mods().values():
+        for n in m["numbers"]:
+            f = _find(m["root"], n + ".tiles")
+            for s in tileprops.sheets(f) if f else ():
+                if m["id"] not in out.get(s, ()):
+                    out[s] = (*out.get(s, ()), m["id"])
+    return out
+
+
+def needed_by(mod: str) -> list[str]:
+    """The mod and those its mod.info requires, and theirs."""
+    from . import objects
+    out, todo = [], [mod]
+    while todo:
+        m = todo.pop(0)
+        root = objects.mods_here().get(m)
+        if m in out:
+            continue
+        out.append(m)
+        if root:
+            todo += [r.strip().lstrip("\\") for r in ",".join(_info(root).get("require", [])).split(",") if r.strip()]
+    return out
+
+
 def _find(root: Path, rel: str) -> Path | None:
     return next((d / "media" / rel for d in _dirs(root) if (d / "media" / rel).is_file()), None)
 
@@ -409,6 +437,8 @@ def requires(p: dict) -> list[str]:
             except (ValueError, OSError):
                 pass  # the plan is gone, and its things with it
         out |= {m for s, m in noted.items() if s in have}
+    for r in p.get("moved", []):  # houses of other people's maps, with their tiles
+        out |= set(r.get("tile_mods", {}).values())
     return sorted(out)
 
 

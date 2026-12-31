@@ -1,4 +1,5 @@
 """Houses of the game in changed cells: the game takes them from the mod and from its own map, one copy has to go."""
+import os
 import shutil
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from pzwe.backup import MOD_BACKUPS  # noqa: E402
 
 GAME = basecell.game_dir(basecell.MAP)
 CELL = (31, 48)  # a few houses near Rosewood
-M = "WETestDoubles"
+M = f"WETestDoubles{os.getpid()}"
 
 
 @unittest.skipUnless((GAME / "31_48.lotheader").exists(), "the game is not here")

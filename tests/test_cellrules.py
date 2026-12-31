@@ -1,4 +1,5 @@
 """Zombie density and room names of the map (cellrules.py)."""
+import os
 import shutil
 import sys
 import unittest
@@ -10,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from pzwe import cellrules as R, editor_api as E, history, house_copy, lotbin, lotsrc, placement  # noqa: E402
 
 CX, CY = 41, 38  # Muldraugh
-MOD = "WETestCellRules"
+MOD = f"WETestCellRules{os.getpid()}"
 X0, Y0 = CX * 256, CY * 256
 
 

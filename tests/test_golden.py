@@ -4,6 +4,7 @@ The same files were the reference for PZ Server Studio's basement code (pz-serve
 both programs agree: catalog sizes, spot checks, bunker lift stops and the mod files for one and two basements.
 Skipped without the game.
 """
+import os
 import json
 import shutil
 import sys
@@ -51,7 +52,7 @@ class Golden(unittest.TestCase):
                 self.assertEqual(basements.lift_data(r, vanilla.get(c["basement"])), c.get("lift"))
 
     def test_mod_files(self):
-        tmp = RUNS_DIR / "_golden-test"
+        tmp = RUNS_DIR / f"_golden-test{os.getpid()}"
         for name in ("basement-mod-one.json", "basement-mod-two.json"):
             g = gold(name)
             i = g["input"]

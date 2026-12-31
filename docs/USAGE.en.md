@@ -203,7 +203,7 @@ Keep photos of a real house or street beside you while drawing: the “Photos”
 «Каталог» → «З модів»:
 
 1. Enter a mod folder or `.zip` and press «Відкрити», or pick one from the list. Steam subscriptions and Workshop downloads are found automatically.
-2. «Подивитись» previews a building and «Поставити у свій мод» places it, the same way as moving a house.
+2. «Подивитись» previews a building and «Поставити у свій мод» places it, the same way as moving a house. A building made of another mod's tiles says which mod: with that mod (for B42) on your computer it can be placed, and your mod then requires it; without it the button is off.
 3. A B41 map mod also gets «Перевести карту в B42»: it converts the whole map into a new mod `<work>\mods\<id>_B42`.
 
 **Furniture and tiles of mods.** When a mod has tiles of its own (furniture, floors, walls), the windows for furniture and floors have a list of sources: the game or that mod. A thing is put whole, on the map or in a drawn house, even when it takes several squares. Your mod gets the `require=` line by itself, so the player needs that mod too. If it was only downloaded by the editor and there is no Steam subscription, the editor reminds you. The Workshop library finds such mods: switch it to furniture and tiles.

@@ -1,5 +1,6 @@
 """Stashes, cars, zombie-free zones and the start point (pzwe/extras.py): project editing, «Облаштувати бункер»
 and the generated Lua. Skipped without the game (bunker rooms come from its .pzby files)."""
+import os
 import json
 import shutil
 import subprocess
@@ -48,7 +49,7 @@ class Editing(unittest.TestCase):
         extras.add(p, "vehicle", 110, 200, script="Base.Van", dir="W")
         extras.add(p, "zone", 100, 200, r=30)
         extras.add(p, "spawn", 101, 201, -2)
-        tmp = RUNS_DIR / "_extras-test"
+        tmp = RUNS_DIR / f"_extras-test{os.getpid()}"
         shutil.rmtree(tmp, ignore_errors=True)
         try:
             f = Path(extras.write(tmp, "T", p))

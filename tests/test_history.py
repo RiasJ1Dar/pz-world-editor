@@ -1,5 +1,6 @@
 """history: undo and redo of project changes, map cells rebuilt with them."""
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
 HAVE_GAME = (GAME_DIR / "media" / "binmap").is_dir()
-M = "WETestUndo"
+M = f"WETestUndo{os.getpid()}"
 
 
 @unittest.skipUnless(HAVE_GAME, "the game is not installed")

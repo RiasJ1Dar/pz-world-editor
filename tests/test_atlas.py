@@ -1,4 +1,5 @@
 """The in-game map (atlas.py)."""
+import os
 import shutil
 import sys
 import tempfile
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from pzwe import atlas, editor_api as E, history, house_copy, placement  # noqa: E402
 
 GAME = atlas.GAME_MAPS / "Muldraugh, KY"
-MOD = "WETestAtlas"
+MOD = f"WETestAtlas{os.getpid()}"
 X, Y = 10637, 10417  # the police station of Muldraugh
 
 

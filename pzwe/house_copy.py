@@ -94,9 +94,22 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
     if source:
         b = _source_building(source, mod_id)
         bx, by, bw, bh = b["bbox"]
-        if b["missing_tilesets"]:
-            problems.append("Будинок зроблено з тайлів самого мода, яких у грі немає: " + ", ".join(b["missing_tilesets"][:6])
-                            + ". Такі будинки поки не переношу")
+        if source.get("import"):
+            from . import modimport
+            around = modimport.foreign(modimport.extract(source["import"], source["key"], margin))
+            found, nobody = modimport.homes(source["import"], around | set(b["missing_tilesets"]))
+            lost = [s for s in nobody if s in b["missing_tilesets"]]
+            if nobody and not lost:  # outside the rooms: the yard, but also the outer side of the east and south walls
+                warnings.append(f"Біля будинку не буде частини речей і, можливо, стін: немає модів із плитками {', '.join(nobody[:6])}")
+            if lost:
+                names = ", ".join(lost[:6])
+                problems.append(f"Гра не бачить плиток {names}: їх приносить сам мод із цією картою. Встановіть його в гру, а якщо він "
+                                "для B41, спершу перенесіть на B42 і візьміть будинок звідти" if set(lost) <= modimport.brings(source["import"]) else
+                                f"Будинок зроблено з плиток, яких немає ні в грі, ні в модах на цьому комп'ютері: {names}. "
+                                "Встановіть мод із ними (під B42)")
+            elif found:
+                warnings.append(f"У будинку є плитки з інших модів: {', '.join(sorted(set(found.values())))}. Ваш мод не "
+                                "працюватиме без них")
         if bw > C - 6 or bh > C - 6:
             problems.append(f"Завелика будівля (понад {C - 6} клітинок)")
         if b.get("deep"):
@@ -325,7 +338,7 @@ def _apply_source(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, m
     dropped: dict[str, int] = {}
     squares = 0
     lo, hi = ext["levels"]
-    b41 = ext["building"]["format"] == "b41"
+    b41, theirs = ext["building"]["format"] == "b41", mv.get("tile_mods", {})
     for z in range(lo, hi + 1):
         for X in range(rx, rx + rw):
             for Y in range(ry, ry + rh):
@@ -334,7 +347,7 @@ def _apply_source(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, m
                 if e:
                     tiles = []
                     for t in e[1]:  # B41 tiles the game no longer has: old jumbo trees -> tree markers, others out
-                        nt = modimport.b42_tile(t, old=b41)
+                        nt = t if modimport._tileset(t) in theirs else modimport.b42_tile(t, old=b41)
                         if nt:
                             tiles.append(nt)
                         else:
@@ -874,6 +887,8 @@ def rebuild_cell(mod_id: str, dcx: int, dcy: int, map_folder: str = "Muldraugh, 
     The old files are backed up first (backup.backup_dir: temp\\worlded-backups for a mod). No moves left: the cell
     files are only put away."""
     p = placement.open_project(mod_id)
+    from . import owntiles
+    owntiles.use(p)  # the walls and floors of other mods count for the paths of zombies too
     moves = [m for m in p.get("moved", []) if m["cell"] == [dcx, dcy]]
     gone = [d for d in p.get("demolished", []) if d["cell"] == [dcx, dcy]]
     areas = [a for a in p.get("cleared", []) if [dcx, dcy] in a["cells"]]
@@ -1076,6 +1091,11 @@ def copy_house(mod_id: str, src_x: int, src_y: int, dst_x: int, dst_y: int, marg
            "rooms": sum(v for k, v in b["rooms"].items() if k != "emptyoutside")}
     if source:
         rec["source"] = source
+        if "import" in source:
+            found, _ = modimport.homes(source["import"], modimport.foreign(modimport.extract(source["import"], source["key"], margin)))
+            if found:  # the yard may have some as well; what nobody here has is left out
+                rec["tile_mods"] = found
+                p["tile_mods"] = {**p.get("tile_mods", {}), **found}
     if b.get("deep") and _under(b, dst_x, dst_y) != rec["bbox"]:
         rec["deep"] = _under(b, dst_x, dst_y)
     p.setdefault("moved", []).append(rec)

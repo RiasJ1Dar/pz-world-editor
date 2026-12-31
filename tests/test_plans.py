@@ -1,4 +1,5 @@
 """The building editor: plans.py, roofs.py, pzby.py, planstore.py, plan_api.py, plan_tools.py."""
+import os
 import shutil
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
 HAVE_GAME = (GAME_DIR / "media" / "binmap").is_dir()
-M = "WETestPlanSuite"
+M = f"WETestPlanSuite{os.getpid()}"
 HOUSE = [{"op": "room", "name": "livingroom", "rect": [1, 1, 7, 7]}, {"op": "room", "name": "kitchen", "rect": [8, 1, 4, 7]}, {"op": "openings", "z": 0}]
 CELLAR = [{"op": "room", "name": "basement", "rect": [0, 0, 8, 8], "z": -1}, {"op": "stairs", "x": 2, "y": 1, "z": -1, "dir": "N"}]
 DEEP = [{"op": "room", "name": "bunker", "rect": [0, 0, 20, 12], "z": -2}, {"op": "room", "name": "basement", "rect": [0, 0, 8, 12], "z": -1},

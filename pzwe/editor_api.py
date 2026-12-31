@@ -455,12 +455,12 @@ def mods_available() -> dict:
 def mod_open(path: str, refresh: bool = False) -> dict:
     """Open a map mod (.zip or folder): its buildings, those the game also has marked "vanilla"."""
     from . import modimport
-    return modimport.open_mod(path, refresh)
+    return modimport.whose_tiles(modimport.open_mod(path, refresh)["slug"])
 
 
 def mod_buildings(slug: str) -> dict:
     from . import modimport
-    return modimport.catalog(slug)
+    return modimport.whose_tiles(slug)
 
 
 def workshop_list(limit: int | None = 50, refresh: bool = False, kind: str = "maps") -> dict:
@@ -513,6 +513,8 @@ def mod_building_preview(slug: str, key: str) -> dict:
     """A picture of one building of an opened mod (iso, all its levels)."""
     from . import modimport, render
     ext = modimport.extract(slug, key, margin=3)
+    from . import owntiles
+    owntiles.use({"tile_mods": modimport.homes(slug, modimport.foreign(ext))[0]})
     x, y, w, h = ext["rect"]
     sq = {k: v[1] for k, v in ext["squares"].items()}
     b = ext["building"]
@@ -2751,7 +2753,7 @@ def register(mcp) -> None:
     def _mod_open(path: str, refresh: bool = False) -> dict:
         """Open someone's map mod (a .zip or a mod folder, B41 or B42 lots) and list its buildings: key, type,
         size, floors, rooms; "vanilla" marks buildings the game has on the same spot; "missing_tilesets" are the
-        mod's own tiles the game lacks (such buildings cannot be moved yet). Put one into your mod with
+        tiles the game lacks (it can be moved when a mod with them is on this computer: yours will then require it). Put one into your mod with
         editor_house_move_check / editor_house_move and source={"import": slug, "key": key}."""
         r = mod_open(path, refresh)
         return {**r, "buildings": [b for b in r["buildings"] if not b["vanilla"]][:300]}

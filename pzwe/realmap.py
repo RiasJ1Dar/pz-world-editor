@@ -2017,9 +2017,15 @@ def _keep_plan(f: Path, p: dict) -> dict:
     return p
 
 
-def simpler(uses: list) -> list[str]:
-    """What to tell of the buildings that could not be drawn with all their floors or with their outline. uses: [(a key of _own, how many)]."""
-    n = sum(k for key, k in uses if own_file((*key[:4], 0, *key[5:]), True).with_suffix(".less").exists())
+def less(key: tuple) -> bool:
+    """The building of this key of _own could not be drawn as it is."""
+    return own_file((*key[:4], 0, *key[5:]), True).with_suffix(".less").exists()
+
+
+def simpler(uses: list, known=()) -> list[str]:
+    """What to tell of the buildings that could not be drawn with all their floors or with their outline. uses: [(a key of _own, how many)];
+    known: keys that are known to be such though their plans are not kept any more."""
+    n = sum(k for key, k in uses if key in known or less(key))
     return [f"Простіше, ніж насправді, намальовано будинків: {n}. Вони замалі або надто незвичні для своїх поверхів чи форми"] if n else []
 
 

@@ -263,14 +263,19 @@ def finish(d: Path, tell=None) -> None:
     todo = left(d)
     if todo:
         cuts: dict = {}
-        for x, y in about["taken"]:
+        need = [h for k in todo for h in _load(d / f"part-{k}.json")["houses"]]  # one part of a town does not need the plans of all of it
+        taken = {tuple(h["src"]) for h in need if not h.get("own")}
+        own = {tuple(h["own"]) for h in need if h.get("own")}
+        for x, y in (q for q in about["taken"] if tuple(q) in taken):
             if not house_copy.cut_file(x, y, district.MARGIN, about["map"]).exists():
                 cuts.setdefault((x // C, y // C), []).append([x, y, district.MARGIN])
         workers.run("cut", [[about["map"], v] for v in cuts.values()], lambda a, n: say("take", a, n))
-        fresh = [[list(k), True] for k in map(tuple, about["drawn"]) if not _drawn(k)]
+        fresh = [[list(k), True] for k in map(tuple, about["drawn"]) if k in own and not _drawn(k)]
         workers.run("plan", fresh, lambda a, n: say("draw", a, n))
         full, was = len(about["parts"]), len(about["parts"]) - len(todo)
         workers.run("part", [[str(d), k] for k in todo], lambda a, n: say("parts", was + a, full))
+    if todo or not (d / LESS).exists():
+        _simple(d, about)
     if not (d / atlas.FILES[0]).exists():
         say("paper")
         maps, wood, kept = {}, {}, {}
@@ -289,11 +294,22 @@ def finish(d: Path, tell=None) -> None:
             f.unlink()
 
 
+LESS = "simpler.json"
+
+
+def _simple(d: Path, about: dict) -> None:
+    """Keep which of its buildings are drawn simpler than they are: the plans of the parts taken from an earlier map may be gone."""
+    from . import realmap
+    before = {tuple(k) for f in d.parent.glob("*/" + LESS) for k in _load(f)}
+    _save(d / LESS, [k for k in about["drawn"] if tuple(k) in before or realmap.less(tuple(k))])
+
+
 def simpler(d: Path) -> list[str]:
     """realmap.simpler() of a big map that is ready."""
     from . import realmap
     about = _load(d / "base.json")
-    return realmap.simpler([(tuple(k), n) for k, n in zip(about["drawn"], about.get("uses", ()))])
+    known = {tuple(k) for k in _load(d / LESS)} if (d / LESS).exists() else set()
+    return realmap.simpler([(tuple(k), n) for k, n in zip(about["drawn"], about.get("uses", ()))], known)
 
 
 def _drawn(key) -> bool:

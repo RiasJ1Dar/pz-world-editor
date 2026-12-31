@@ -1,4 +1,5 @@
 """The road and the power line from a new map to the game's world, and cells added under lines."""
+import os
 import shutil
 import sys
 import unittest
@@ -11,7 +12,7 @@ from pzwe import editor_api as E  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_MAPS  # noqa: E402
 
-M, C = "WETestLinkUnit", 256
+M, C = f"WETestLinkUnit{os.getpid()}", 256
 
 
 def tiles(d, x, y, _kept={}):  # noqa: B006

@@ -1,4 +1,5 @@
 """A map made from nothing: place, generator, cells, files of the map folder, undo."""
+import os
 import shutil
 import sys
 import unittest
@@ -10,7 +11,7 @@ from pzwe import editor_api as E  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
-M = "WETestNewMapUnit"
+M = f"WETestNewMapUnit{os.getpid()}"
 FOREST, WATER = ground.KINDS["forest"][0], ground.KINDS["water"][0]
 
 

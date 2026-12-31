@@ -1,4 +1,5 @@
 """modcheck: conflicts between the world mods of one server."""
+import os
 import json
 import shutil
 import sys
@@ -10,7 +11,7 @@ from pzwe import modcheck, placement, savefix  # noqa: E402
 from pzwe.config import GAME_DIR, RUNS_DIR  # noqa: E402
 
 HAVE_GAME = (GAME_DIR / "media" / "binmap").is_dir()
-TMP = RUNS_DIR / "_modcheck-test"
+TMP = RUNS_DIR / f"_modcheck-test{os.getpid()}"
 
 
 def _mod(name: str, lua: str = "", cells=(), reset: dict | None = None) -> str:

@@ -1,4 +1,5 @@
 """savefix: the plan a mod carries for an existing world, and map_basements.bin read/write/merge."""
+import os
 import shutil
 import sys
 import unittest
@@ -62,7 +63,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(len(pl["basements"]), 1)
         self.assertIn([10000 // 8, 10000 // 8], pl["chunks"])
         self.assertIn([10644 // 8, 9750 // 8], pl["chunks"])
-        save = RUNS_DIR / "_savefix-test"
+        save = RUNS_DIR / f"_savefix-test{os.getpid()}"
         shutil.rmtree(save, ignore_errors=True)
         try:
             (save / "map" / "1330").mkdir(parents=True)

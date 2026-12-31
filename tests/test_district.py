@@ -1,4 +1,5 @@
 """Districts: houses along the streets, doors to the street, one step of undo, taken away as a whole."""
+import os
 import random
 import shutil
 import sys
@@ -10,7 +11,7 @@ from pzwe import basecell, camp, plans, district, history, house_copy, placement
 from pzwe import editor_api as E  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 
-M = "WETestDistrictUnit"
+M = f"WETestDistrictUnit{os.getpid()}"
 AT = [41, 66]
 X, Y = AT[0] * 256, AT[1] * 256
 RECT = [X, Y, 256, 256]

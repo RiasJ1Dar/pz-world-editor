@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image  # noqa: E402
 
-from pzwe import decor, editor_api, i18n_en, plans, planstore, objects as O, owntiles as W, placement, render, tileprops as T, tilesheets  # noqa: E402
+from pzwe import decor, editor_api, house_copy, i18n_en, modimport, plans, planstore, objects as O, owntiles as W, placement, render, tileprops as T, tilesheets  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
 GAME = (GAME_DIR / "media" / "tile_definitions").is_dir()
@@ -264,6 +264,75 @@ class Project(unittest.TestCase):
             g.write_bytes(bad)
             with self.assertRaises(ValueError):
                 tilesheets.index_pack(g)
+
+
+class HousesOfOtherMaps(unittest.TestCase):
+    """A house of someone's map made of tiles that are not the game's: it can be moved when a mod with them is here."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        for c in (W.tile_mods, W.sheet_homes, W.mod_tiles, W._mod_sprites):
+            c.cache_clear()
+            self.addCleanup(c.cache_clear)
+
+    def mod(self, name, sheet, number, require=""):
+        d = self.root / name
+        (d / "42/media").mkdir(parents=True)
+        (d / "42/mod.info").write_text(f"id={name}\nname={name}\ntiledef={name} {number}\n" + (f"require={require}\n" if require else ""), encoding="utf-8")
+        (d / f"42/media/{name}.tiles").write_bytes(W.tiles_bytes(sheet, [T.props("carpentry_01_16")]))
+        return d
+
+    def test_whose_tiles(self):
+        a, b, c = self.mod("ATiles", "oth_01", 555), self.mod("BTiles", "oth_01", 556), self.mod("TheMap", "map_01", 557, "\\BTiles")
+        with mock.patch.object(O, "_mod_roots", lambda: [a, b, c]):
+            self.assertEqual(W.sheet_homes(), {"oth_01": ("ATiles", "BTiles"), "map_01": ("TheMap",)})
+            with mock.patch.object(modimport, "catalog", lambda slug: {"id": "TheMap", "root": str(c)}):
+                # the mod that the map requires goes before another one with a sheet of the same name
+                self.assertEqual(modimport.homes("x", {"oth_01", "map_01", "none_01"}), ({"map_01": "TheMap", "oth_01": "BTiles"}, ["none_01"]))
+                self.assertEqual(modimport.brings("x"), {"map_01"})
+            with mock.patch.object(modimport, "catalog", lambda slug: {"id": None, "root": str(self.root)}):
+                self.assertEqual(modimport.homes("x", {"oth_01"}), ({"oth_01": "ATiles"}, []))
+                self.assertEqual(modimport.brings("x"), {"map_01", "oth_01"})
+
+    def test_the_list_says_whose(self):
+        """The window lets a building be placed when a mod here has its tiles."""
+        c = {"id": None, "root": str(self.root), "buildings": [{"key": "a", "missing_tilesets": []}, {"key": "b", "missing_tilesets": ["oth_01"]},
+                                                              {"key": "c", "missing_tilesets": ["none_01", "oth_01"]}]}
+        a = self.mod("ATiles", "oth_01", 555)
+        with mock.patch.object(O, "_mod_roots", lambda: [a]), mock.patch.object(modimport, "catalog", lambda slug: c):
+            r = editor_api.mod_buildings("x")["buildings"]
+        self.assertEqual([(b.get("tiles_from"), b.get("no_tiles")) for b in r], [(None, None), (["ATiles"], []), (["ATiles"], ["none_01"])])
+        self.assertNotIn("tiles_from", c["buildings"][1])
+
+    def test_which_tiles(self):
+        ext = {"squares": {(0, 0, 0): (0, ["carpentry_01_16", "oth_01_0", "jumbo_tree_01_0"]), (1, 0, 0): (-1, ["yard_01_3"])}}
+        self.assertEqual(modimport.foreign(ext), {"oth_01", "yard_01"})  # an old tree becomes one of the game's
+
+    def test_the_project_needs_the_mod(self):
+        p = {"mod_id": "WETestNone", "moved": [{"tile_mods": {"oth_01": "ATiles"}}]}
+        self.assertEqual(W.requires(p), ["ATiles"])
+        p["moved"].clear()
+        self.assertEqual(W.requires(p), [])
+
+    def test_check(self):
+        b = {"key": "m:0_0:0", "bbox": [0, 0, 5, 5], "rooms": {"bedroom": 1}, "levels": [0], "floors": 1, "type": "house", "missing_tilesets": ["oth_01"], "format": "b42", "cell": [0, 0]}
+        said = lambda found, lost, own, around={"oth_01"}: self.plan(b, found, lost, own, around)
+        r = said({"oth_01": "ATiles"}, [], set())
+        self.assertFalse([q for q in r["problems"] if "плиток" in q])
+        self.assertTrue([w for w in r["warnings"] if "ATiles" in w])
+        self.assertTrue([q for q in said({}, ["oth_01"], {"oth_01"})["problems"] if "перенесіть на B42" in q])
+        self.assertTrue([q for q in said({}, ["oth_01"], set())["problems"] if "Встановіть мод із ними" in q])
+        r = said({"oth_01": "ATiles"}, ["yard_01"], set(), {"oth_01", "yard_01"})
+        self.assertTrue([w for w in r["warnings"] if "yard_01" in w])
+        self.assertFalse([q for q in r["problems"] if "плиток" in q])
+
+    def plan(self, b, found, lost, own, around):
+        with mock.patch.object(house_copy, "_source_building", lambda *a: b), mock.patch.object(modimport, "extract", lambda *a: {}), \
+                mock.patch.object(modimport, "foreign", lambda e: around), mock.patch.object(modimport, "homes", lambda *a: (found, lost)), \
+                mock.patch.object(modimport, "brings", lambda s: own):
+            return house_copy.plan(0, 0, 10700, 9100, source={"import": "x", "key": "m:0_0:0"})
 
 
 class English(unittest.TestCase):

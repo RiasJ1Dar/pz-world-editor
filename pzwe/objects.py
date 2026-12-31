@@ -179,7 +179,7 @@ def forget_mods() -> None:
     """New mods have come to this computer."""
     from . import owntiles
     loot.cache_clear()
-    for f in (owntiles.tile_mods, owntiles.mod_tiles, owntiles._mod_sprites):
+    for f in (owntiles.tile_mods, owntiles.sheet_homes, owntiles.mod_tiles, owntiles._mod_sprites):
         f.cache_clear()
 
 

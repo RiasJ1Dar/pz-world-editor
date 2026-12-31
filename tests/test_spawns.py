@@ -1,5 +1,6 @@
 """Spawn points (pzwe/spawns.py): the square, professions, the project with undo, the mod's Lua run with the game faked."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from pzwe.config import GAME_DIR, ZOMBOID_ROOT  # noqa: E402
 
 HAVE_GAME = (GAME_DIR / "media" / "binmap").is_dir()
 LUA = next((f for f in (ZOMBOID_ROOT / "tools" / "lua51").glob("lua*.exe") if f.stem in ("lua", "lua5.1", "lua51")), None)
-M = "WETestSpawns"
+M = f"WETestSpawns{os.getpid()}"
 
 FAKE = """
 local handler

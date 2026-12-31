@@ -644,8 +644,14 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Тут є паркан чи стіна: {} клітинок; у дворі їх не стане, а поруч лишаться обрізані кінці":
         "There is a fence or wall here: {0} squares; it disappears in the yard, and cut ends stay next to it",
     "Клітинки карти {},{} немає в грі": "Map cell {0},{1} is not in the game",
-    "Будинок зроблено з тайлів самого мода, яких у грі немає: {}. Такі будинки поки не переношу":
-        "The house is made of the mod's own tiles that the game does not have: {0}. Such houses are not moved yet",
+    "Гра не бачить плиток {}: їх приносить сам мод із цією картою. Встановіть його в гру, а якщо він для B41, спершу перенесіть на B42 і візьміть будинок звідти":
+        "The game does not see the tiles {0}: the map mod brings them itself. Install it in the game; if it is for B41, convert it to B42 first and take the house from there",
+    "Будинок зроблено з плиток, яких немає ні в грі, ні в модах на цьому комп'ютері: {}. Встановіть мод із ними (під B42)":
+        "The house is made of tiles that neither the game nor the mods on this computer have: {0}. Install the mod with them (for B42)",
+    "Біля будинку не буде частини речей і, можливо, стін: немає модів із плитками {}":
+        "Some things and maybe walls next to the house will be missing: no mod here has the tiles {0}",
+    "У будинку є плитки з інших модів: {}. Ваш мод не працюватиме без них":
+        "The house has tiles of other mods: {0}. Your mod will not work without them",
     "На новому місці вже є будівля (кімнати: {})": "There is already a building at the new place (rooms: {0})",
     "Предмета {} у Workshop немає": "Item {0} is not in the Workshop",
     "Немає SteamCMD: {}": "No SteamCMD: {0}",

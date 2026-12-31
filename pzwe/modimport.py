@@ -452,6 +452,44 @@ def find(slug: str, key: str) -> tuple[dict, dict]:
     raise ValueError(f"У моді «{slug}» немає будівлі {key}")
 
 
+def homes(slug: str, sheets) -> tuple[dict[str, str], list[str]]:
+    """The mods on this computer that bring tiles the game does not have: ({sheet: mod id}, sheets nobody here has).
+    The mod the building comes from and those it requires go first: another mod may have a sheet of the same name."""
+    from . import owntiles
+    have, found, lost = owntiles.sheet_homes(), {}, []
+    first = owntiles.needed_by((catalog(slug).get("id") or "").lstrip("\\"))
+    for s in sorted(sheets):
+        mods = have.get(s, ())
+        if mods:
+            found[s] = next((m for m in first if m in mods), mods[0])
+        else:
+            lost.append(s)
+    return found, lost
+
+
+def whose_tiles(slug: str) -> dict:
+    """The catalog, where a building of tiles that are not the game's says which mods have them ("tiles_from") and which sheets
+    nobody here has ("no_tiles"): it cannot be placed because of these."""
+    c = catalog(slug)
+    found, lost = homes(slug, {s for b in c["buildings"] for s in b["missing_tilesets"]})
+    return {**c, "buildings": [{**b, "tiles_from": sorted({found[s] for s in b["missing_tilesets"] if s in found}),
+                                "no_tiles": [s for s in b["missing_tilesets"] if s in lost]} if b["missing_tilesets"] else b for b in c["buildings"]]}
+
+
+def brings(slug: str) -> set[str]:
+    """The sheets of tiles in the files of an opened mod itself, whether the game can see it or not."""
+    from . import tileprops
+    root = Path(catalog(slug)["root"])
+    # a mod folder, a version of it (42, common), a Workshop item (mods/<name>), a version of a mod in it
+    return {s for d in ("media", "*/media", "*/*/media", "*/*/*/media") for f in root.glob(d + "/*.tiles") for s in tileprops.sheets(f)}
+
+
+def foreign(ext: dict) -> set[str]:
+    """The sheets of a building and its yard (extract) that are neither the game's nor replaced by its own."""
+    return {_tileset(t) for (_, tiles) in ext["squares"].values() for t in tiles
+            if _tileset(t) not in _tilesets() and b42_tile(t) is None}
+
+
 def extract(slug: str, key: str, margin: int = 6) -> dict:
     """One building of an opened mod with its yard (`margin` squares around), in world coordinates:
     rooms [(name, level, rects, objects)] and squares {(X, Y, z): (room index in rooms or -1, tiles)}."""

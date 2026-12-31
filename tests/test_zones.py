@@ -1,4 +1,5 @@
 """Game zones (pzwe/zones.py): polygons, parking places, 8x8 terrain, the project with undo, the generated Lua."""
+import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from pzwe.config import GAME_DIR, RUNS_DIR, ZOMBOID_ROOT  # noqa: E402
 
 HAVE_GAME = (GAME_DIR / "media" / "binmap").is_dir()
 LUAC = ZOMBOID_ROOT / "tools" / "lua51" / "luac.exe"
-M = "WETestZones"
+M = f"WETestZones{os.getpid()}"
 
 
 def area(rects):
@@ -88,7 +89,7 @@ class Geometry(unittest.TestCase):
     def test_lua_compiles(self):
         p = {"game_zones": [zones.make("ParkingStall", "police", rect=[100, 100, 9, 5], dir="S"),
                             zones.make("ZombiesType", 'My "odd\\ name', points=[[0, 0], [8, 0], [8, 2], [2, 2], [2, 8], [0, 8]])]}
-        tmp = RUNS_DIR / "_zones-test"
+        tmp = RUNS_DIR / f"_zones-test{os.getpid()}"
         shutil.rmtree(tmp, ignore_errors=True)
         try:
             f = Path(zones.write(tmp, "T", p))

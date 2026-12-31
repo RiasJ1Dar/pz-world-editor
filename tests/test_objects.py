@@ -1,5 +1,6 @@
 """Objects of a mod (pzwe/objects.py): doors with keys, containers with loot, lights, obstacles."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from pzwe.config import GAME_DIR, ZOMBOID_ROOT  # noqa: E402
 
 LUA = next((p for p in (ZOMBOID_ROOT / "tools" / "lua51" / "lua.exe",) if p.exists()), None)
 GAME = (GAME_DIR / "media" / "tile_definitions").is_dir()
-M = "WETestObjects"
+M = f"WETestObjects{os.getpid()}"
 DOOR = (10634, 10418, 0)  # west edge, the Muldraugh police station
 
 FAKE = r"""
