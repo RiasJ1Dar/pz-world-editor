@@ -21,6 +21,15 @@ AGAIN = .35  # what a quarter was not turned by the first time is asked for once
 Q = math.pi / 2
 
 
+MANY = 6_000_000  # knots of a net by times: about two seconds of work, then a second core is worth it
+
+
+def solved(x: list, *a) -> list:
+    """_solve() as a job of workers.py."""
+    _solve(x, *a)
+    return x
+
+
 def _solve(x: list, w: int, h: int, right: list, down: list, own: list, e: list, times: int, r: float) -> None:
     """Relaxation of a net of springs: right[p], down[p] = the springs to the next knots, own[p] = one to the ground (it pulls to 0;
     what it wants is in e already), e[p] = the outer force."""
@@ -201,8 +210,14 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float)
             if k := down[p]:
                 a, b = -(sin[p] + sin[p + w]) / 2 * step * k, (cos[p] + cos[p + w]) / 2 * step * k
                 ex[p], ey[p], ex[p + w], ey[p + w] = ex[p] - a, ey[p] - b, ex[p + w] + a, ey[p + w] + b
-        for x, e in ((all_.dx, ex), (all_.dy, ey)):
-            _solve(x, w, h, right, down, none, e, times, r)
+        two = [[x, w, h, right, down, none, e, times, r] for x, e in ((all_.dx, ex), (all_.dy, ey))]  # neither needs the other
+        if n * times > MANY:
+            from . import workers
+            got = workers.run("springs", two, helpers=min(2, workers.count()))
+        else:
+            got = [solved(*q) for q in two]
+        for x, y in zip((all_.dx, all_.dy), got):
+            x[:] = y
             m = sum(x) / len(x)
             x[:] = [v - m for v in x]
         if not again:
