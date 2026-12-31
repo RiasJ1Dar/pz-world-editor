@@ -256,7 +256,7 @@ def build_part(where: str, k: str) -> int:
 
 def finish(d: Path, tell=None) -> None:
     """Make what is not ready, then the paper map of the whole."""
-    from . import atlas, district, house_copy, workers
+    from . import atlas, district, house_copy, realmap, shelf, workers
     about = _load(d / "base.json")
     say = tell or (lambda *a: None)
     reuse(d)
@@ -270,10 +270,12 @@ def finish(d: Path, tell=None) -> None:
             if not house_copy.cut_file(x, y, district.MARGIN, about["map"]).exists():
                 cuts.setdefault((x // C, y // C), []).append([x, y, district.MARGIN])
         workers.run("cut", [[about["map"], v] for v in cuts.values()], lambda a, n: say("take", a, n))
-        fresh = [[list(k), True] for k in map(tuple, about["drawn"]) if k in own and not _drawn(k)]
+        kept = shelf.names(realmap.own_shelf())
+        fresh = [[list(k), True] for k in map(tuple, about["drawn"]) if k in own and realmap.own_name(k) not in kept]
         workers.run("plan", fresh, lambda a, n: say("draw", a, n))
         full, was = len(about["parts"]), len(about["parts"]) - len(todo)
         workers.run("part", [[str(d), k] for k in todo], lambda a, n: say("parts", was + a, full))
+        shelf.tidy(realmap.own_shelf())
     if todo or not (d / LESS).exists():
         _simple(d, about)
     if not (d / atlas.FILES[0]).exists():
@@ -299,9 +301,10 @@ LESS = "simpler.json"
 
 def _simple(d: Path, about: dict) -> None:
     """Keep which of its buildings are drawn simpler than they are: the plans of the parts taken from an earlier map may be gone."""
-    from . import realmap
+    from . import realmap, shelf
+    kept = shelf.names(realmap.own_shelf())
     before = {tuple(k) for f in d.parent.glob("*/" + LESS) for k in _load(f)}
-    _save(d / LESS, [k for k in about["drawn"] if realmap.less(tuple(k)) or tuple(k) in before and not _drawn(tuple(k))])
+    _save(d / LESS, [k for k in map(tuple, about["drawn"]) if realmap.less(k, kept) or k in before and realmap.own_name(k) not in kept])
 
 
 def simpler(d: Path) -> list[str]:
@@ -310,11 +313,6 @@ def simpler(d: Path) -> list[str]:
     about = _load(d / "base.json")
     known = {tuple(k) for k in _load(d / LESS)} if (d / LESS).exists() else set()
     return realmap.simpler([(tuple(k), n) for k, n in zip(about["drawn"], about.get("uses", ()))], known)
-
-
-def _drawn(key) -> bool:
-    from . import realmap
-    return realmap.own_file(key, True).exists()
 
 
 # ---------------------------------------------------------------- the base under the project

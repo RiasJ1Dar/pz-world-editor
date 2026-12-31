@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import random
 import re
 import shutil
@@ -24,7 +23,7 @@ from collections import Counter
 from operator import sub
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, churches, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, zones
+from . import __version__, basecell, bend, bigmap, churches, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, shelf, services, sheets, zones
 from . import trees as crowns, village
 from .dice import Dice, Used
 
@@ -2017,61 +2016,48 @@ def _drawn(kind: str, a: int, b: int, fl: int, area, seed: int, basements: int =
     raise last
 
 
-def own_file(key: tuple, furniture: bool):
-    """Where a drawn building is kept on this computer."""
+def own_shelf() -> Path:
+    """Where the drawn buildings are kept on this computer (shelf.py)."""
+    return planstore.CACHE / f"own-{__version__}-{MADE}.db"
+
+
+def own_name(key: tuple, furniture: bool = True) -> str:
     name = "-".join(map(str, key if len(key) < 6 else (*key[:5], hashlib.md5(key[5].encode()).hexdigest()[:12])))
-    return planstore.CACHE / f"own-{__version__}-{MADE}-{name}{'' if furniture else '-bare'}.json"
+    return name + ("" if furniture else "-bare")
 
 
-def _keep_plan(f: Path, p: dict) -> dict:
-    """Written aside and put in place whole: another helper may read or draw the same building now."""
-    t, text = f.with_suffix(f".{os.getpid()}.tmp"), json.dumps(p, ensure_ascii=False, separators=(",", ":"))
-    try:
-        t.write_text(text, encoding="utf-8")
-    except FileNotFoundError:  # the first one: to ask for the folder every time is slow on a busy disk
-        f.parent.mkdir(parents=True, exist_ok=True)
-        t.write_text(text, encoding="utf-8")
-    try:
-        config.swap(t, f)
-    except PermissionError:  # the other one has just put the same there
-        t.unlink(missing_ok=True)
-    return p
-
-
-def less(key: tuple) -> bool:
-    """The building of this key of _own could not be drawn as it is."""
-    return own_file((*key[:4], 0, *key[5:]), True).with_suffix(".less").exists()
+def less(key: tuple, kept: dict | None = None) -> bool:
+    """The building of this key of _own could not be drawn as it is. kept: shelf.names()"""
+    return bool((shelf.names(own_shelf()) if kept is None else kept).get(own_name((*key[:4], 0, *key[5:]))))
 
 
 def simpler(uses: list, known=()) -> list[str]:
     """What to tell of the buildings that could not be drawn with all their floors or with their outline. uses: [(a key of _own, how many)];
     known: keys that are known to be such though their plans are not kept any more."""
-    n = sum(k for key, k in uses if key in known or less(key))
+    kept = shelf.names(own_shelf())
+    n = sum(k for key, k in uses if key in known or less(key, kept))
     return [f"Простіше, ніж насправді, намальовано будинків: {n}. Вони замалі або надто незвичні для своїх поверхів чи форми"] if n else []
 
 
 def own_plan(key: tuple, furniture: bool = True) -> dict:
     """The building of a key of _own: always the same, so it is kept for the next town."""
     kind, a, b, fl, turn, *shape = key
-    kept = own_file(key, furniture)
-    for wait in (.05, .2, .5, 0):
-        try:
-            return json.loads(kept.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):  # not there or damaged: draw it
-            break
-        except PermissionError:  # another helper puts it in place at this moment
-            time.sleep(wait)
+    f, name = own_shelf(), own_name(key, furniture)
+    if p := shelf.get(f, name):
+        return p
     if turn:  # the same building looking another way
-        return _keep_plan(kept, _crowned(kind, plans.clean(planparts.turned(own_plan((*key[:4], 0, *shape), furniture), turn))))
+        p = _crowned(kind, plans.clean(planparts.turned(own_plan((*key[:4], 0, *shape), furniture), turn)))
+        shelf.put(f, name, p)
+        return p
     seed = a * 7 + b * 3 + fl + (1009 * int(kind[5:]) if kind[:5] == "house" else 0)
     try:
         p = _own_bare(kind, a, b, fl, shape, seed)
     except ValueError:  # one odd building must not stop a whole town: a plain one of the same size
         p = {**plangen.design("shop" if kind.split("+")[0] == "flats" else "house" if kind[:5] == "house" else "warehouse", a, b, 1, seed=seed, furniture=False), "less": True}
-    if p.pop("less", False):
-        kept.parent.mkdir(parents=True, exist_ok=True)
-        kept.with_suffix(".less").touch()
-    return _keep_plan(kept, _crowned(kind, plangen.finish(p, seed, furniture, plangen.copied_floors(0, max(map(int, p["levels"]))))))
+    less_ = bool(p.pop("less", False))
+    p = _crowned(kind, plangen.finish(p, seed, furniture, plangen.copied_floors(0, max(map(int, p["levels"])))))
+    shelf.put(f, name, p, less_)
+    return p
 
 
 def _crowned(kind: str, p: dict) -> dict:
