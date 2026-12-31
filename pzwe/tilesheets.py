@@ -21,6 +21,7 @@ import struct
 import sys
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -130,6 +131,13 @@ def index_pack(path: Path) -> list[Page]:
     if pos != len(data):
         raise ValueError(f"{path.name}: trailing bytes")
     return pages
+
+
+@lru_cache(maxsize=4)
+def pictures(game: Path) -> frozenset[str]:
+    """The tiles the game has a picture for (empty when its texture packs are not there)."""
+    packs = [game / "media" / "texturepacks" / n for n in (*PACK_ORDER, "Clock2x.pack")]
+    return frozenset(f"{s[0]}_{s[1]}" for p in packs if p.exists() for page in index_pack(p) for s in page.sprites)
 
 
 def build(out_tiles: Path, game: Path | None = None, only: str | None = None,

@@ -29,6 +29,21 @@ function t(key, ...args) {
 const nm = o => (LANG === 'en' && o.en) || o.uk;  // {uk, en} names (supply kits, cars)
 // room names: the game's own (bedroom, kitchen…) are already English; Ukrainian ones come in rooms_uk / room_uk
 const roomUk = (map, n) => (LANG === 'en' ? null : (map || {})[n]) || n || '—';
+// rooms the game reports as name@level: "hall (−17…−1), kitchen (0)"
+function roomLevels(s) {
+  const by = new Map();
+  for (const r of s.rooms || []) {
+    const [n, z] = r.split('@'), name = roomUk(s.rooms_uk, n);
+    by.set(name, [...(by.get(name) || []), ...(z === undefined ? [] : [+z])]);
+  }
+  const sign = z => String(z).replace('-', '−');
+  return [...by].map(([n, zs]) => {
+    zs = [...new Set(zs)].sort((a, b) => a - b);
+    const runs = [];
+    for (const z of zs) { const r = runs[runs.length - 1]; if (r && r[1] === z - 1) r[1] = z; else runs.push([z, z]); }
+    return zs.length ? `${n} (${runs.map(([a, b]) => a === b ? sign(a) : sign(a) + '…' + sign(b)).join(', ')})` : n;
+  }).join(', ');
+}
 function translatePage(root = document) {
   root.querySelectorAll('[data-i18n]').forEach(e => { if (TEXTS[e.dataset.i18n] !== undefined) e.innerHTML = t(e.dataset.i18n); });
   root.querySelectorAll('[data-i18n-aria-label]').forEach(e => { if (TEXTS[e.dataset.i18nAriaLabel] !== undefined) e.setAttribute('aria-label', t(e.dataset.i18nAriaLabel)); });
@@ -2754,16 +2769,15 @@ function testFollow(id, mod, gone = 0, tour = false) {
       const v = s.result || {};
       if (s.kind) {
         const txt = {cleared: s.ok ? t('test.clearOk', 2 * s.radius + 1, 2 * s.radius + 1) : t('test.clearBad', s.trees),
-          demolished: s.ok ? t('test.demOk') : t('test.demBad', esc(s.rooms.join(', '))),
-          moved: s.ok ? t('test.moveOk', esc(s.rooms.join(', '))) : t('test.moveBad'),
+          demolished: s.ok ? t('test.demOk') : t('test.demBad', esc(roomLevels(s))),
+          moved: s.ok ? t('test.moveOk', esc(roomLevels(s))) : t('test.moveBad'),
           drawn: s.kind === 'drawn' ? [t(s.right >= .9 * s.squares && s.squares ? 'test.drawnOk' : 'test.drawnBad', s.right, s.squares), ...s.extras.lines.map(esc)].join('\n') : '',
           extras: s.extras ? (s.extras.lines || []).map(esc).join('\n') : ''}[s.kind];
         say(txt, s.ok ? 'ok' : 'bad');
         if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);
         return;
       }
-      say((s.bunker_found ? t('test.ok', esc(s.rooms.join(', '))) : t('test.bad')) +
-        t('test.floors', esc(v.floor_squares_by_level || '?')) +
+      say((s.bunker_found ? t('test.ok', esc(roomLevels(s))) : t('test.bad') + t('test.floors', esc(v.floor_squares_by_level || '?'))) +
         (s.extras && s.extras.lines.length ? '\n' + s.extras.lines.map(esc).join('\n') : ''),
         s.bunker_found && (!s.extras || s.extras.ok) ? 'ok' : 'bad');
       if (s.screenshot) $('#projMsg').insertAdjacentHTML('beforeend', `<img data-zoom style="width:100%;margin-top:8px" src="file?path=${encodeURIComponent(s.screenshot)}">`);

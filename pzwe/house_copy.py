@@ -325,6 +325,7 @@ def _apply_source(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, m
     dropped: dict[str, int] = {}
     squares = 0
     lo, hi = ext["levels"]
+    b41 = ext["building"]["format"] == "b41"
     for z in range(lo, hi + 1):
         for X in range(rx, rx + rw):
             for Y in range(ry, ry + rh):
@@ -333,7 +334,7 @@ def _apply_source(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, m
                 if e:
                     tiles = []
                     for t in e[1]:  # B41 tiles the game no longer has: old jumbo trees -> tree markers, others out
-                        nt = modimport.b42_tile(t)
+                        nt = modimport.b42_tile(t, old=b41)
                         if nt:
                             tiles.append(nt)
                         else:

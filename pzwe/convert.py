@@ -20,9 +20,10 @@ from __future__ import annotations
 
 import re
 import shutil
+import struct
 from pathlib import Path
 
-from . import lotbin, lotsrc, modimport, newmap, tileprops
+from . import lotbin, lotsrc, modimport, newmap, tileprops, tilesheets
 from .config import check_readable, check_writable
 from .placement import MODS_DIR
 
@@ -65,7 +66,8 @@ def _density(old: dict, tx: int, ty: int) -> str:
     return "zombieDensity = 1024\n{\n" + "\n".join(rows) + "\n}\n"
 
 
-def convert_cell(old: dict, tx: int, ty: int, own_sets: set[str] | None = None) -> tuple[lotsrc.Header, lotsrc.Pack, dict]:
+def convert_cell(old: dict, tx: int, ty: int, own_sets: set[str] | None = None,
+                 own_pictures: frozenset[str] | set[str] = frozenset(), renames: bool = False) -> tuple[lotsrc.Header, lotsrc.Pack, dict]:
     """One B42 cell from the B41 cells around it (old: {(cx, cy): B41Cell}). own_sets: tilesets the mod brings
     itself (kept as they are); other tiles B42 lacks are renamed (modimport.b42_tile) or left out."""
     own_sets = own_sets or set()
@@ -117,7 +119,8 @@ def convert_cell(old: dict, tx: int, ty: int, own_sets: set[str] | None = None) 
                     new = []
                     for t in ts:
                         if t not in renamed:
-                            renamed[t] = t if modimport._tileset(t) in own_sets else modimport.b42_tile(t)
+                            keep = t in own_pictures or modimport._tileset(t) in own_sets
+                            renamed[t] = t if keep else modimport.b42_tile(t, True, renames)
                         if renamed[t]:
                             new.append(renamed[t])
                         else:
@@ -160,9 +163,16 @@ def _mod_tiles(mod_root: Path) -> tuple[list[Path], list[tuple[Path, str]], dict
     return packs, defs, info
 
 
+def _fixed2x(sdir: Path) -> bool:
+    """The map's own word that its tiles have their present names already."""
+    f = sdir / "map.info"
+    return f.exists() and any(l.strip().lower() == "fixed2x=true" for l in
+                              f.read_text(encoding="utf-8", errors="replace").splitlines())
+
+
 def _map_files(sdir: Path, ddir: Path) -> None:
-    """The files of a map folder besides the lots: spawn points to B42 positions, map.info with fixed2x,
-    the rest (objects.lua, worldmap.xml, pictures, anything else) as they are."""
+    """The files of a map folder besides the lots: spawn points to B42 positions, map.info with the
+    fixed2x line it had (without one the game changes old tile names itself, as B41 did), the rest (objects.lua, worldmap.xml, pictures, anything else) as they are."""
     ddir.mkdir(parents=True, exist_ok=True)
     for f in sdir.iterdir():
         if f.is_dir():
@@ -172,11 +182,21 @@ def _map_files(sdir: Path, ddir: Path) -> None:
         elif f.name == "spawnpoints.lua":
             (ddir / f.name).write_text(_spawnpoints(f.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
         elif f.name == "map.info":
-            lines = [l for l in f.read_text(encoding="utf-8", errors="replace").splitlines()
-                     if l.strip() and not l.lower().startswith("fixed2x")]
-            (ddir / f.name).write_text("\n".join(lines + ["fixed2x=true"]) + "\n", encoding="utf-8")
+            lines = [l for l in f.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+            (ddir / f.name).write_text("\n".join(lines) + "\n", encoding="utf-8")
         else:
             shutil.copy2(f, ddir / f.name)
+
+
+def _pictures(packs: list[Path]) -> set[str]:
+    """The tiles the mod draws itself, also under the game's own names."""
+    out: set[str] = set()
+    for f in packs:
+        try:
+            out.update(f"{s[0]}_{s[1]}" for page in tilesheets.index_pack(f) for s in page.sprites)
+        except (ValueError, IndexError, struct.error, OSError):
+            continue  # not a texture pack the editor can read: the game will say so itself
+    return out
 
 
 def _tiledef_sets(files: list[Path]) -> set[str]:
@@ -263,6 +283,7 @@ def _convert(root: Path, c: dict, b41: list, out: Path, mod_id: str, name: str |
     report = {"mod": str(out), "mod_id": mod_id, "maps": [], "warnings": []}
     packs, defs, info = _mod_tiles(root)
     own_sets = _tiledef_sets([f for f, _ in defs])
+    own_pictures = _pictures(packs)
     for f, _ in defs:  # what the mod's own tiles do: the navigation data needs it
         try:
             tileprops.register_file(f)
@@ -280,6 +301,7 @@ def _convert(root: Path, c: dict, b41: list, out: Path, mod_id: str, name: str |
         have = {tuple(x) for x in m["cells"]}
         targets = sorted({t for cc in have for t in _b42_cells_of(*cc)})
         cache: dict[tuple[int, int], modimport.B41Cell] = {}
+        renames = not _fixed2x(sdir)
         stats = {"cells_b41": len(have), "cells_b42": 0, "squares": 0, "rooms": 0, "buildings": 0, "tiles_renamed": 0,
                  "tiles_left_out": {}}
         for (tx, ty) in targets:
@@ -290,7 +312,7 @@ def _convert(root: Path, c: dict, b41: list, out: Path, mod_id: str, name: str |
             for k in need:
                 if k not in cache:
                     cache[k] = modimport.B41Cell(sdir, *k)
-            hdr, pack, st = convert_cell({k: cache[k] for k in need}, tx, ty, own_sets)
+            hdr, pack, st = convert_cell({k: cache[k] for k in need}, tx, ty, own_sets, own_pictures, renames)
             if not st["squares"]:
                 continue
             lotbin.save(ddir, tx, ty, hdr, pack)

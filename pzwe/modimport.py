@@ -19,6 +19,7 @@ import re
 import shutil
 import struct
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 from . import lotsrc, placement
@@ -207,14 +208,49 @@ def _tileset(tile: str) -> str:
     return tile.rsplit("_", 1)[0]
 
 
+# Tiles without a picture that are right as they are: marks the game grows plants on (the tree marks of
+# vegetation_trees_01 are known by their "tree" property)...
+_PLANT_MARKS = {"vegetation_foliage_01": range(17), "vegetation_groundcover_01": range(16, 24)}
+# ...and old names the game changes itself, but only on a map whose map.info does not say fixed2x=true.
+_GAME_RENAMES = {"vegetation_groundcover_01": (*range(6), 44, 45, 46),
+                 "floors_exterior_natural_01": (0, 1, 2), "location_restaurant_pie_01": (22, 23),
+                 "location_pizzawhirled_01": (32, 34), "location_shop_fossoil_01": (46,),
+                 "location_shop_greenes_01": (15, 21, 22, 23)}
+_GROUND = {"Grass": "blends_natural_01_16", "Dirt": "blends_natural_01_64", "Sand": "blends_natural_01_0"}
+
+
+@lru_cache(maxsize=None)
+def _drawn(t: str, renames: bool) -> str | None:
+    """A tile B42 still lists but has no picture for (the game would draw its "missing tile" sign): the same kind
+    of ground, or the nearest floor of the same set and material; None for anything that is not a floor."""
+    from . import tileprops, tilesheets
+    pics = tilesheets.pictures(GAME_DIR)
+    ts, n = t.rsplit("_", 1)
+    if not pics or t in pics or not n.isdigit() or int(n) in _PLANT_MARKS.get(ts, ()) \
+            or renames and int(n) in _GAME_RENAMES.get(ts, ()) or "tree" in tileprops.props(t):
+        return t
+    if ts == "vegetation_trees_01":  # the game grows a tree on any of these; the marks it still uses are 8..11
+        return f"{ts}_{8 + int(n) % 4}"
+    inside = ts.startswith("floors_interior_")
+    if not inside and not tileprops.is_floor(t):
+        return None
+    made_of = tileprops.props(t).get("FootstepMaterial")
+    if not inside and made_of in _GROUND:  # plain ground, not the furrows of a field that share its material
+        return _GROUND[made_of]
+    near = [q for q in pics if _tileset(q) == ts and tileprops.is_floor(q)
+            and (inside or tileprops.props(q).get("FootstepMaterial") == made_of)]
+    return min(near, key=lambda q: (abs(int(q.rsplit("_", 1)[1]) - int(n)), q)) if near else None
+
+
 # B41 tiles that B42 no longer has, and what stands in for them. Old jumbo trees become B42 tree markers
 # (vegetation_trees_01_8..11: the game picks the kind of tree when the chunk loads).
-def b42_tile(t: str) -> str | None:
+def b42_tile(t: str, old: bool = False, renames: bool = False) -> str | None:
     """The B42 name for tile t, or None when the game has nothing like it (the mod's own tiles are kept by the
-    caller if the mod's tiles go along)."""
+    caller if the mod's tiles go along). old=True: a tile of a B41 map, which B42 may know by name only;
+    renames=True: the map goes on without fixed2x=true, so the game changes old names itself."""
     ts = _tileset(t)
     if ts in _tilesets():
-        return t
+        return _drawn(t, renames) if old else t
     if ts.startswith("jumbo_tree_"):
         try:
             return f"vegetation_trees_01_{8 + int(t.rsplit('_', 1)[1]) % 4}"

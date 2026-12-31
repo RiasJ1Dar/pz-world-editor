@@ -281,6 +281,42 @@ class B41Mods(unittest.TestCase):
         self.assertEqual(tot["squares"], squares)            # every square lands in exactly one B42 cell
         self.assertGreaterEqual(tot["rooms"], old_rooms)      # rooms across a border become two
 
+    def test_tiles_without_a_picture(self):
+        """B42 still lists some B41 tiles but has no picture for them: the game would draw a "missing tile" sign."""
+        from pzwe import modimport, tileprops, tilesheets
+        pics = tilesheets.pictures(modimport.GAME_DIR)
+        for n, made_of in ((12, "Gravel"), (18, "Dirt"), (24, "Sand"), (48, "Gravel")):
+            t = f"floors_exterior_natural_01_{n}"
+            new = modimport.b42_tile(t, old=True)
+            self.assertNotIn(t, pics)
+            self.assertIn(new, pics)
+            self.assertTrue(tileprops.is_floor(new))
+            self.assertEqual(tileprops.props(new).get("FootstepMaterial"), made_of)
+        self.assertIsNone(modimport.b42_tile("location_business_office_generic_01_4", old=True))
+        self.assertIsNone(modimport.b42_tile("vegetation_groundcover_01_8", old=True))
+        self.assertEqual(modimport.b42_tile("vegetation_trees_01_1", old=True), "vegetation_trees_01_9")
+        for same in ("vegetation_groundcover_01_18", "vegetation_trees_01_8"):
+            self.assertEqual(modimport.b42_tile(same, old=True), same)  # the game grows plants on these
+        # old names the game changes itself, but not on a map with fixed2x=true
+        self.assertEqual(modimport.b42_tile("floors_exterior_natural_01_0", old=True), "blends_natural_01_16")
+        self.assertIsNone(modimport.b42_tile("vegetation_groundcover_01_44", old=True))
+        for old in ("floors_exterior_natural_01_0", "vegetation_groundcover_01_44"):
+            self.assertEqual(modimport.b42_tile(old, old=True, renames=True), old)
+        self.assertEqual(modimport.b42_tile("floors_exterior_natural_01_12"), "floors_exterior_natural_01_12")
+
+    def test_map_info_keeps_fixed2x(self):
+        from pathlib import Path
+        import tempfile
+        from pzwe import convert
+        with tempfile.TemporaryDirectory() as tmp:
+            for line, fixed in (("fixed2x=true", True), ("", False)):
+                a, b = Path(tmp, "a" + str(fixed)), Path(tmp, "b" + str(fixed))
+                a.mkdir()
+                (a / "map.info").write_text(f"title=Old\n{line}\n", encoding="utf-8")
+                convert._map_files(a, b)
+                self.assertEqual(convert._fixed2x(a), fixed)
+                self.assertEqual(convert._fixed2x(b), fixed)
+
     def test_spawnpoints(self):
         from pzwe import convert
         t = convert._spawnpoints("{ worldX = 22, worldY = 28, posX = 41, posY = 16, posZ = 0 }")
