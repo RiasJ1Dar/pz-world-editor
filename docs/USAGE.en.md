@@ -208,6 +208,13 @@ Keep photos of a real house or street beside you while drawing: the “Photos”
 
 **Furniture and tiles of mods.** When a mod has tiles of its own (furniture, floors, walls), the windows for furniture and floors have a list of sources: the game or that mod. A thing is put whole, on the map or in a drawn house, even when it takes several squares. Your mod gets the `require=` line by itself, so the player needs that mod too. If it was only downloaded by the editor and there is no Steam subscription, the editor reminds you. The Workshop library finds such mods: switch it to furniture and tiles.
 
+**Buildings that wait for tiles.** Maps of other people are often made of tiles from yet other mods. When these are missing, the page of the mod says how many buildings wait and where the tiles are:
+
+- **An old (B41) mod on this computer has them.** The B42 game does not see such a mod. «Підготувати плитки» makes a new mod `mods\<name>_Tiles` out of it, with the tiles only: no old Lua, items or maps.
+- **The Workshop has the mod.** The program reads the required items on the page of the map and shows their names and sizes. «Завантажити й підготувати плитки» downloads what is ticked (needs SteamCMD).
+
+Then the buildings can be placed. «Install to game» puts the mod with the tiles next to yours: enable both. A server and every player need it too. The tiles belong to their authors: do not publish that mod in the Workshop.
+
 ## Steam Workshop library
 
 «З модів» → «Бібліотека Steam Workshop…» (needs SteamCMD).

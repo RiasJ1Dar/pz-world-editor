@@ -6,13 +6,15 @@ blocks around that is floor of rooms (all floors above the ground together: 1.0 
 so 1.5 is 1 in one block and 2 in the next one. `zombies` of the map (90 = as in the game) makes all of them bigger or smaller."""
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import zlib
 from functools import lru_cache
 from pathlib import Path
 
-from . import basecell, lotbin
+from . import __version__, basecell, lotbin
 
 SIDE, BLOCK, R = 32, 8, 2
 USUAL, MOST = 90, 10  # the setting that means «as in the game»; the biggest number of the game's map
@@ -85,20 +87,62 @@ def of(p: dict, folder: Path, cx: int, cy: int) -> bytes:
     return numbers(folder, cx, cy, m.get("zombies", USUAL), m.get("base", "blank") != "blank")
 
 
+DONE = "crowd.json"  # beside the bases of a big map: which cells have their numbers
+
+
+def _done(p: dict) -> Path | None:
+    """Only a big map keeps it: to read the headers of a thousand cells takes a minute on a slow disk."""
+    from . import bigmap, placement
+    return placement.MODS_DIR / p["mod_id"] / bigmap.DIR / DONE if p.get("mod_id") and (p.get("new_map") or {}).get("city") else None
+
+
+def forget(folder: Path) -> None:
+    """Headers of this map folder were put back from a copy, with their old time: look at all of them again."""
+    from . import bigmap
+    for d in folder.parents:
+        (d / bigmap.DIR / DONE).unlink(missing_ok=True)
+
+
+def _asked(p: dict) -> dict:
+    """What the person asked for: {cell: its areas and paint}."""
+    out: dict = {}
+    for a in p.get("density", {}).get("areas", []):
+        for c in a["cells"]:
+            out.setdefault(tuple(c), []).append([a["rects"], a["value"]])
+    for k, v in p.get("density", {}).get("paint", {}).items():
+        x, y = map(int, k.split(","))
+        out.setdefault((x // SIDE, y // SIDE), []).append([k, v])
+    return out
+
+
 def write(p: dict, out: Path) -> int:
-    """Put the numbers into the headers of the finished cells of the new map; what the person painted stays on top."""
+    """Put the numbers into the headers of the finished cells of the new map; what the person painted stays on top.
+    A cell that has them, with the same neighbours, is not read again."""
     from . import cellrules, newmap
-    n, own, world = 0, newmap.own_cells(p), basecell.world(p)
-    for f in sorted(out.glob("*.lotheader")):
-        cx, cy = map(int, f.stem.split("_"))
+    n, own, world, note = 0, newmap.own_cells(p), basecell.world(p), _done(p)
+    try:
+        was = json.loads(note.read_text(encoding="utf-8")) if note else {}
+    except (OSError, ValueError):
+        was = {}
+    files = {tuple(map(int, f.stem.split("_"))): f for f in out.glob("*.lotheader")}
+    rules, asked = [__version__, p["new_map"].get("zombies", USUAL), p["new_map"].get("base", "blank")], _asked(p)
+    stamp, now = {c: (s.st_mtime_ns, s.st_size) for c, f in files.items() for s in [f.stat()]} if note else {}, {}
+    for (cx, cy), f in sorted(files.items()):
         if (cx, cy) not in own and basecell.in_game(world, cx, cy):
             continue
+        if note:
+            near = [stamp.get((cx + i, cy + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+            key = now[f.stem] = hashlib.sha1(json.dumps([rules, near, (cx, cy) in own, asked.get((cx, cy))]).encode()).hexdigest()
+            if was.get(f.stem) == key:
+                continue
         s, raw = f.stat(), f.read_bytes()
         end = cellrules.painted(p, cx, cy, of(p, out, cx, cy) if (cx, cy) in own else bytes(lotbin.CHUNKS))  # or an empty cell round it
         if raw[-lotbin.CHUNKS:] != end:
             f.write_bytes(raw[:-lotbin.CHUNKS] + end)
             os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns))  # bigmap.copy_cells knows its files by the time
             n += 1
+    if note and now != was and note.parent.is_dir():
+        note.write_text(json.dumps(now), encoding="utf-8")
     return n
 
 

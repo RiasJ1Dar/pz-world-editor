@@ -225,6 +225,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "За один раз можна додати до {} закладів": "At most {0} places can be added at once",
     "Немає такого закладу: {}": "There is no such place: {0}",
     "Напишіть адресу закладу": "Type the address of the place",
+    "Цього разу немає частини даних, з якими це місце будувалося раніше: {}. Висота й призначення деяких будинків можуть змінитися":
+        "Some of the data this place was made with before is missing this time: {0}. The height and the use of some houses may change",
     "Простіше, ніж насправді, намальовано будинків: {}. Вони замалі або надто незвичні для своїх поверхів чи форми": "Buildings drawn simpler than they are: {0}. They are too small or too odd for their storeys or shape",
     "Перевірку в грі зупинено": "The check in the game was stopped",
     "У цій теці немає гри Project Zomboid (файлу projectzomboid.jar): {}": "This folder does not hold Project Zomboid (the file projectzomboid.jar): {0}",
@@ -773,6 +775,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Немає предмета {}": "There is no object {0}",
     "Предмети: {}.": "Objects: {0}.",
     "Підпишіться у Steam Workshop на мод «{}» (номер {}): без нього ваш мод не запуститься.": "Subscribe to the mod “{0}” in the Steam Workshop (number {1}): yours does not start without it.",
+    "Увімкніть також «{} (tiles for B42)»: програма поклала його в гру разом із вашим модом. Плитки в ньому чужі: у Workshop його не викладайте.": "Turn on “{0} (tiles for B42)” too: the program has put it into the game together with your mod. The tiles in it belong to their authors: do not publish it in the Workshop.",
+    "У моді «{}» немає малюнків плиток або їхніх властивостей.": "The mod “{0}” has no pictures of tiles or no properties of them.",
     "Мод «{}» скачала програма, а гра його ще не бачить. Підпишіться на нього у Steam Workshop: номер {}.": "The program has downloaded the mod “{0}”, but the game does not see it yet. Subscribe to it in the Steam Workshop: number {1}.",
     "Увімкніть також мод «{}»: без нього ваш мод не запуститься.": "Enable the mod “{0}” too: yours does not start without it.",
     "{} на {}: не перевірено, далеко від гравця.": "{0} at {1}: not checked, far from the player.",

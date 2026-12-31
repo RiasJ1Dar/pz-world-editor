@@ -83,12 +83,15 @@ def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY", only: set |
     n = 0
     for name, (cx, cy) in names.items():
         game = basecell.folder(world, cx, cy)
-        if not game or not (game / "maps" / name).exists() or ((d / name).exists() and not _ours(d / name)):
+        if not game or not (game / "maps" / name).exists():
+            continue
+        same = (d / name).exists() and (d / name).stat().st_mtime_ns == (game / "maps" / name).stat().st_mtime_ns
+        if not same and (d / name).exists() and not _ours(d / name):
             continue
         if game.parent.name == bigmap.DIR and not any((cx + i, cy + j) in painted for i in (0, 1) for j in (0, 1)) \
                 and not any(x < cx * C + C and x + w > cx * C and y < cy * C + C and y + h > cy * C for x, y, w, h in rects):
             a, b = game / "maps" / name, d / name  # nobody changed anything here
-            if not b.exists() or b.stat().st_mtime_ns != a.stat().st_mtime_ns:
+            if not same:
                 d.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(a, b)
             n += 1

@@ -207,6 +207,16 @@ def directory(rows: list) -> bytes:
     return out + b"".join(number(q[1]) for q in rows) + b"".join(number(q[2]) for q in rows) + b"".join(number(q[3] + 1) for q in rows)
 
 
+class MadeAgain(unittest.TestCase):
+    def test_a_source_that_did_not_answer_is_named(self):
+        full = f"© OpenStreetMap contributors; {satellite.CREDIT}; {sheets.CREDIT_WORKS}"
+        self.assertEqual(realmap._fewer(full, full), [])
+        self.assertEqual(realmap._fewer("© OpenStreetMap contributors", full), [])  # more than before is no news
+        said, = realmap._fewer(full, f"© OpenStreetMap contributors; {satellite.CREDIT}")
+        self.assertIn(sheets.CREDIT_WORKS.split(" (")[0], said)
+        self.assertNotIn("OpenStreetMap", said)
+
+
 class Places(unittest.TestCase):
     box = [25.0, 49.0, 25.015, 49.01]
 

@@ -1,4 +1,5 @@
 """Zombies of a new map: as many as the game has among as many houses (crowd.py), and the old maps in the new numbers."""
+import os
 import sys
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pzwe import basecell, convert, crowd, lotbin  # noqa: E402
+from pzwe import basecell, bigmap, convert, crowd, lotbin, newmap, placement  # noqa: E402
 from pzwe.lotsrc import Room  # noqa: E402
 
 
@@ -71,6 +72,50 @@ class Crowd(unittest.TestCase):
         ours = sum(sum(crowd.numbers(d, *c)) for c in cells)
         game = sum(sum((d / f"{x}_{y}.lotheader").read_bytes()[-1024:]) for x, y in cells)
         self.assertTrue(.5 < ours / game < 1.5, (ours, game))
+
+    def test_only_what_has_changed_is_read_again(self):
+        """A big map has a thousand cells; one house more is no reason to read all of them."""
+        mods = self.d / "mods"
+        out = mods / "WETestCrowd" / "42/media/maps/WETestCrowd"
+        out.mkdir(parents=True)
+        (mods / "WETestCrowd" / bigmap.DIR).mkdir()
+        cells = {(x, y) for x in range(5) for y in range(5)}
+        for c in cells:
+            cell(out, *c, [(0, (0, 0, 200, 200))])
+        p = {"mod_id": "WETestCrowd", "new_map": {"city": "a", "zombies": 90, "base": "blank"}}
+        read: list = []
+        real = crowd.numbers
+        end = lambda x, y: (out / f"{x}_{y}.lotheader").read_bytes()[-lotbin.CHUNKS:]  # noqa: E731
+
+        def go(q=p):
+            read.clear()
+            return crowd.write(q, out)
+        with mock.patch.object(placement, "MODS_DIR", mods), mock.patch.object(newmap, "own_cells", lambda q: cells), mock.patch.object(basecell, "world", lambda q: None), \
+                mock.patch.object(crowd, "numbers", lambda f, x, y, *a: read.append((x, y)) or real(f, x, y, *a)):
+            self.assertEqual(go(), 25)
+            full = end(4, 4)
+            go()
+            self.assertEqual(read, [])
+            cell(out, 0, 0)  # the houses of a corner are gone: it and its neighbours
+            go()
+            self.assertEqual(sorted(read), [(0, 0), (0, 1), (1, 0), (1, 1)])
+            self.assertEqual(end(1, 1), real(out, 1, 1))
+            go({**p, "density": {"paint": {"70,70": 9}}})
+            self.assertEqual(read, [(2, 2)])
+            self.assertEqual(end(2, 2)[6 * 32 + 6], 9)
+            go()
+            self.assertEqual(read, [(2, 2)])
+            go({**p, "new_map": {**p["new_map"], "zombies": 0}})
+            self.assertEqual((len(read), any(end(4, 4))), (25, False))
+            go()
+            self.assertEqual(end(4, 4), full)
+            f = out / "3_3.lotheader"  # put back from a copy with its old time: the time does not tell of it
+            s, raw = f.stat(), f.read_bytes()
+            f.write_bytes(raw[:-lotbin.CHUNKS] + bytes(lotbin.CHUNKS))
+            os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns))
+            crowd.forget(out)
+            go()
+            self.assertEqual((len(read), f.read_bytes()), (25, raw))
 
 
 class Old(unittest.TestCase):

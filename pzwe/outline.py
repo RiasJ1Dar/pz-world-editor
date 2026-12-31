@@ -80,13 +80,28 @@ def _box(ring: list) -> tuple[float, float, float, float]:
 
 
 def _open(cells: set, n: int = THIN) -> set:
-    """Without the parts no n x n square fits in."""
-    keep: set = set()
+    """Without the parts no n x n square fits in. (A row of squares is one number, a bit a square: towns have thousands of these.)"""
+    if not cells:
+        return set()
+    x0, rows = min(x for x, _ in cells), {}
     for x, y in cells:
-        q = {(x + i, y + j) for i in range(n) for j in range(n)}
-        if q <= cells:
-            keep |= q
-    return keep
+        rows[y] = rows.get(y, 0) | 1 << (x - x0)
+    fits: dict[int, int] = {}  # where the corner of such a square may be
+    for y, r in rows.items():
+        for j in range(1, n):
+            r &= rows.get(y + j, 0)
+        for _ in range(1, n):
+            r &= r >> 1
+        # the shifts one after another have left the corners from which n squares go on
+        if r:
+            fits[y] = r
+    keep: dict[int, int] = {}
+    for y, r in fits.items():
+        for _ in range(1, n):
+            r |= r << 1
+        for j in range(n):
+            keep[y + j] = keep.get(y + j, 0) | r
+    return {(x, y) for x, y in cells if keep.get(y, 0) >> (x - x0) & 1}
 
 
 def _largest(cells: set) -> set:
@@ -125,6 +140,38 @@ def inside(p, ring: list) -> bool:
         if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]:
             odd = not odd
     return odd
+
+
+def rows(ring: list, west: int) -> dict[int, int]:
+    """squares() as {y: a bit for each square from west on}: quick to count and to compare. Nothing may lie west of west."""
+    _, y0, _, y1 = _box(ring)
+    out = {}
+    for y in range(math.floor(y0), math.ceil(y1)):
+        cut = sorted(ax + (y + .5 - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in zip(ring, ring[1:]) if (ay > y + .5) != (by > y + .5))
+        r = 0
+        for a, b in zip(cut[::2], cut[1::2]):
+            i, k = (next(x for x in range(math.floor(v) - 1, math.floor(v) + 3) if x + .5 >= v) for v in (a, b))
+            r |= (1 << (k - west)) - (1 << (i - west))
+        if r:
+            out[y] = r
+    return out
+
+
+def middle(q: dict[int, int], west: int) -> tuple[int, float, float]:
+    """How many squares there are in these rows, and the mean of their x and y."""
+    n = xs = ys = 0
+    for y, r in q.items():
+        k = r.bit_count()
+        n, ys, x = n + k, ys + y * k, west
+        while r:
+            i = (r & -r).bit_length() - 1
+            r >>= i
+            x += i
+            i = (~r & r + 1).bit_length() - 1
+            xs += i * x + i * (i - 1) // 2
+            r >>= i
+            x += i
+    return n, xs / (n or 1), ys / (n or 1)
 
 
 def squares(ring: list) -> set:
@@ -284,9 +331,11 @@ def turn(cells, w: int, h: int, quarters: int) -> frozenset:
 
 def text(cells, h: int) -> str:
     """A short name of a shape: for each run of equal rows its height and its spans."""
-    rows = []
+    rows, at = [], {}
+    for x, y in cells:
+        at.setdefault(y, []).append(x)
     for y in range(h):
-        xs = sorted(x for x, j in cells if j == y)
+        xs = sorted(at.get(y, ()))
         spans, i = [], 0
         while i < len(xs):
             k = i

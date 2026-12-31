@@ -250,8 +250,57 @@ def strip(pts: list, width: int, curve: bool = False, narrow: int = 0) -> set[tu
     which the road comes to little by little."""
     if narrow and narrow != width:
         return _wedge(_smooth(pts) if curve and len(pts) > 2 else pts, width, narrow)
-    lo, hi = width // 2, (width - 1) // 2
     out: set = set()
+    for q in _pieces(pts, width, curve):
+        if q is None:
+            _bad(len(out) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
+        elif len(q) == 4:
+            x0, x1, y0, y1 = q
+            out |= {(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
+        else:
+            j, a, b = q
+            out.update(zip(range(a, b + 1), repeat(j)))
+    return out
+
+
+def runs(pts: list, width: int, curve: bool = False, narrow: int = 0) -> list[tuple[int, int, int]]:
+    """The same squares as rows [(y, from x, to x)]: for a town with thousands of streets."""
+    rows: dict[int, int] = {}  # y: a bit for each square from x0 on
+    if narrow and narrow != width:
+        some = strip(pts, width, curve, narrow)
+        x0 = min(x for x, _ in some)
+        for x, y in some:
+            rows[y] = rows.get(y, 0) | 1 << (x - x0)
+    else:
+        x0 = math.floor(min(p[0] for p in pts)) - width - 4
+        if curve:  # a smooth line may go out of its points
+            x0 -= math.ceil(max(p[0] for p in pts) - min(p[0] for p in pts))
+        for q in _pieces(pts, width, curve):
+            if q is None:
+                _bad(sum(r.bit_count() for r in rows.values()) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
+            elif len(q) == 4:
+                r = ((1 << (q[1] - q[0] + 1)) - 1) << (q[0] - x0)
+                for j in range(q[2], q[3] + 1):
+                    rows[j] = rows.get(j, 0) | r
+            elif q[2] >= q[1]:
+                rows[q[0]] = rows.get(q[0], 0) | ((1 << (q[2] - q[1] + 1)) - 1) << (q[1] - x0)
+    out = []
+    for y, r in rows.items():
+        x = x0
+        while r:
+            k = (r & -r).bit_length() - 1
+            r >>= k
+            x += k
+            k = (~r & r + 1).bit_length() - 1  # so many squares without a gap
+            out.append((y, x, x + k - 1))
+            r >>= k
+            x += k
+    return out
+
+
+def _pieces(pts: list, width: int, curve: bool):
+    """What the squares of a line are put together from: boxes (x0, x1, y0, y1) and rows (y, from x, to x); None: a stretch is ready."""
+    lo, hi = width // 2, (width - 1) // 2
     if curve and len(pts) > 2:
         path = _smooth(pts)
     else:
@@ -269,7 +318,7 @@ def strip(pts: list, width: int, curve: bool = False, narrow: int = 0) -> set[tu
             else:
                 x0, x1, y0, y1 = x0 - lo, x1 + hi, y0 - first, y1 + (last and hi)
             _bad((x1 - x0 + 1) * (y1 - y0 + 1) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
-            out |= {(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
+            yield x0, x1, y0, y1
     r, mid = width / 2, 0.5 if width % 2 else 0.0
     for a, b in zip(path, path[1:]):
         if path is pts and (a[0] == b[0] or a[1] == b[1]):
@@ -281,9 +330,8 @@ def strip(pts: list, width: int, curve: bool = False, narrow: int = 0) -> set[tu
                 d = r * r + 1e-9 - (j + .5 - y) ** 2
                 if d >= 0:
                     d = math.sqrt(d)
-                    out.update(zip(range(math.ceil(x - d - .5), math.floor(x + d - .5) + 1), repeat(j)))
-        _bad(len(out) > SQUARES_MAX, "Завелика лінія: зробіть її коротшою або вужчою")
-    return out
+                    yield j, math.ceil(x - d - .5), math.floor(x + d - .5)
+        yield None
 
 
 def _wedge(path: list, wide: float, last: float) -> set[tuple[int, int]]:

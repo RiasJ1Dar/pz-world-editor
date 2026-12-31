@@ -251,8 +251,9 @@ def update(folder: Path, p: dict, map_folder: str = "Muldraugh, KY") -> int:
     if base and not any(p.get(k) for k in ("demolished", "moved", "ground", "lines")) and todo <= own:
         for name in FILES:
             for n in (name, f"{name}.bin"):
-                if (base / n).exists():
-                    shutil.copy2(base / n, folder / n)
+                a, b = base / n, folder / n
+                if a.exists() and not (b.exists() and (b.stat().st_mtime_ns, b.stat().st_size) == (a.stat().st_mtime_ns, a.stat().st_size)):
+                    shutil.copy2(a, b)
         return len(todo)
     for cx, cy in sorted(todo):
         fs, wood = newmap.features(p, cx, cy) if (cx, cy) in own else (read_cell(game / "worldmap.xml.bin", cx, cy), None)

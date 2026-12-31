@@ -40,7 +40,7 @@
 - **Густина зомбі, назви кімнат, свої плитки, карта в грі** (`M`).
 - **3D-моделі** гри й модів як декорації, перешкоди, контейнери, двері чи речі, і **розрахунок світла** вночі.
 - **Фото-підказки**: знімки справжнього будинку поруч, поки ви малюєте; вони лишаються на вашому комп'ютері.
-- **172 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
+- **173 MCP-інструменти**: читання й правка файлів WorldEd (`.pzw`), BuildingEd (`.tbx`), TileZed (`.tmx`), скомпільованих лотів, малюнки карти й будівель та все, що вміє вікно.
 
 | Вхід у підвал: вигляд зверху | Вхід у підвал: ізометрія |
 |---|---|
@@ -204,7 +204,7 @@ Another program can embed the editor (`--embedded` with a token, the page behind
 - **Zombie density, room names, own tiles, the in-game map** (`M`).
 - **3D models** of the game and of mods as scenery, obstacles, containers, doors or items, and **light at night**.
 - **Reference photos** beside you while you draw; they stay on your computer.
-- **172 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
+- **173 MCP tools**, including WorldEd `.pzw`, BuildingEd `.tbx`, TileZed `.tmx` and compiled lots.
 
 ### Install (for players)
 

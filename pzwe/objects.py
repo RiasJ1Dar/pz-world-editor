@@ -159,9 +159,9 @@ def _mod_id(root: Path) -> str | None:
 
 
 def _mod_roots() -> list[Path]:
-    from . import config
+    from . import config, oldtiles
     return [*(GAME_DIR.parent.parent / "workshop" / "content" / "108600").glob("*/mods/*"),
-            *(config.PLAYER_PROFILE / "mods").glob("*"), *_downloaded().glob("*/mods/*")]
+            *(config.PLAYER_PROFILE / "mods").glob("*"), *_downloaded().glob("*/mods/*"), *oldtiles.made()]
 
 
 def _downloaded() -> Path:
@@ -177,9 +177,9 @@ def only_here(mod: str) -> str:
 
 def forget_mods() -> None:
     """New mods have come to this computer."""
-    from . import owntiles
+    from . import oldtiles, owntiles
     loot.cache_clear()
-    for f in (owntiles.tile_mods, owntiles.sheet_homes, owntiles.mod_tiles, owntiles._mod_sprites):
+    for f in (oldtiles.old_mods, owntiles.tile_mods, owntiles.sheet_homes, owntiles.mod_tiles, owntiles._mod_sprites):
         f.cache_clear()
 
 

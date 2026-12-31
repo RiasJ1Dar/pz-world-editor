@@ -19,7 +19,9 @@ import shutil
 import struct
 import time
 import zlib
+from array import array
 from collections import Counter
+from operator import sub
 from pathlib import Path
 
 from . import __version__, basecell, bend, bigmap, churches, config, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, zones
@@ -980,7 +982,8 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     wet_, flat = bytes(3 if v == water else 0 for v in range(256)), im.tobytes()
     for y in range(n):
         taken[y][:] = flat[y * n:(y + 1) * n].translate(wet_)
-    _roads_on(lines, taken, n, x0, y0, [o < 2 for o, _ in streets])
+    rows: dict = {}
+    _roads_on(lines, taken, n, x0, y0, [o < 2 for o, _ in streets], rows)
     for ring in lots:
         lines += _stalls(ring, taken, n, x0, y0)
 
@@ -1024,7 +1027,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     if out["houses"]:
         for y in range(n):
             taken[y][:] = flat[y * n:(y + 1) * n].translate(wet_)
-        _roads_on(lines[:len(streets)], taken, n, x0, y0, [o < 2 for o, _ in streets])
+        _roads_on(lines[:len(streets)], taken, n, x0, y0, [o < 2 for o, _ in streets], rows)
         _review(out, taken, x0, y0)
     return out
 
@@ -1146,8 +1149,10 @@ def _graves(out: dict, dead: list, taken: list, n: int, x0: int, y0: int, luck) 
     return count
 
 
-def _roads_on(lines: list, taken: list, n: int, x0: int, y0: int, small: list) -> None:
-    """Mark the squares of the streets that lie on the ground, a street at a time: all at once would not go into the memory."""
+def _roads_on(lines: list, taken: list, n: int, x0: int, y0: int, small: list, rows: dict | None = None) -> None:
+    """Mark the squares of the streets that lie on the ground, a street at a time: all at once would not go into the memory.
+    rows: {number of a street: its rows, three numbers each}, kept for the second time the same streets are laid."""
+    rows = {} if rows is None else rows
     for i, r in enumerate(lines):
         if not i % 50:
             jobs.tell("streets", i, len(lines))
@@ -1155,16 +1160,22 @@ def _roads_on(lines: list, taken: list, n: int, x0: int, y0: int, small: list) -
             continue
         if r["kind"] == "parking":
             (a, b), (c, d) = r["points"]
-            some = ((x, y) for x in range(a, c + 1) for y in range(b, d + 1))
+            some = [v for y in range(b, d + 1) for v in (y, a, c)]
         else:
-            some = roads.strip(r["points"], r["width"] + 2 * r.get("walk", 0), r.get("curve", False), r.get("narrow", 0) and r["narrow"] + 2 * r.get("walk", 0))
-        for x, y in some:
-            if x0 <= x < x0 + n and y0 <= y < y0 + n:
-                was = taken[y - y0][x - x0]
-                if r["kind"] == "rail":  # nothing may stand on it, and it is no street to go out to; a crossing stays a street
-                    taken[y - y0][x - x0] = was if was in (1, 4) else 5
-                else:
-                    taken[y - y0][x - x0] = 4 if small[i] and was != 1 else 1
+            some = rows.get(i)
+            if some is None:
+                some = rows[i] = array("i", [v for q in roads.runs(r["points"], r["width"] + 2 * r.get("walk", 0), r.get("curve", False),
+                                                                   r.get("narrow", 0) and r["narrow"] + 2 * r.get("walk", 0)) for v in q])
+        # nothing may stand on a railway, and it is no street to go out to; a crossing stays a street
+        now = TO_RAIL if r["kind"] == "rail" else TO_SMALL if small[i] else TO_STREET
+        for y, a, b in zip(some[::3], some[1::3], some[2::3]):
+            a, b = max(a - x0, 0), min(b - x0 + 1, n)
+            if a < b and y0 <= y < y0 + n:
+                row = taken[y - y0]
+                row[a:b] = row[a:b].translate(now)
+
+
+TO_RAIL, TO_SMALL, TO_STREET = (bytes(f(v) for v in range(256)) for f in (lambda v: v if v in (1, 4) else 5, lambda v: 1 if v == 1 else 4, lambda v: 1))  # what a square becomes
 
 
 def _along(pts: list) -> list[tuple[int, int]]:
@@ -1708,20 +1719,27 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
     left, done = set(own), 0
     flats = kind == "flats"
     long, deep = ((26, 20, 16, 12), (14, 12, 10)) if flats else ((50, 36, 26, 18, 12), (24, 18, 13, 9, 6) if fl < 4 else (24, 18, 13, 9))
+    clear = {v: {x for x in range(1, c - a - v - 1, 2) if (x + a - 3) // C == (x + a + v + 2) // C} for v in (*long, *deep)}  # not on the edge of a map cell
     for _ in range(14):
         full = _sums([[1 if v else 0 for v in taken[y][a:c]] for y in range(b, d)])
         mine = _sums([[1 if (x, y) in left else 0 for x in range(a, c)] for y in range(b, d)])
         best = None
         for w, h in ((u, v) if flat else (v, u) for u in long for v in deep if v <= u for flat in ((True, False) if u != v else (True,))):
+            if not clear[w]:
+                continue
             for y in range(1, d - b - h - 1, 2):
                 if (y + b - 3) // C != (y + b + h + 2) // C:
                     continue
-                m0, m1, f0, f1 = mine[y], mine[y + h], full[y - 1], full[y + h + 1]
-                for x in range(1, c - a - w - 1, 2):
-                    got = m1[x + w] - m1[x] - m0[x + w] + m0[x]
+                col = list(map(sub, mine[y + h], mine[y]))
+                gots = list(map(sub, col[1 + w:c - a - 1:2], col[1:c - a - w - 1:2]))
+                most = max(gots, default=0)
+                much = most - .6 * (w * h - most)
+                if not much > .25 * w * h or best is not None and not much > best[0]:
+                    continue  # the best of this row is not good enough
+                f0, f1 = full[y - 1], full[y + h + 1]
+                for x, got in zip(range(1, c - a - w - 1, 2), gots):
                     much = got - .6 * (w * h - got)
-                    if much > .25 * w * h and (best is None or much > best[0]) and f1[x + w + 1] - f1[x - 1] - f0[x + w + 1] + f0[x - 1] == 0 \
-                            and (x + a - 3) // C == (x + a + w + 2) // C:
+                    if much > .25 * w * h and (best is None or much > best[0]) and f1[x + w + 1] - f1[x - 1] - f0[x + w + 1] + f0[x - 1] == 0 and x in clear[w]:
                         best = much, x + a, y + b, w, h
         if not best:
             break
@@ -2449,45 +2467,55 @@ def _truth(m: dict, real: dict, stand: list, x0: int, y0: int) -> dict:
         sets[id(one)] = one
         group |= dict.fromkeys(one["ids"], one)
     rows, known, same, n = [], 0, 0, 0
-    middle = lambda q: (sum(p[0] for p in q) / len(q), sum(p[1] for p in q) / len(q))  # noqa: E731
     for g in sets.values():
         rings = [f.whole(real[v]["rings"][0]) for v in g["ids"]]
-        own = set().union(*(outline.squares(r) for r in rings))
-        has = set()
+        _, turn, ring = outline._turn(rings[0])
+        west = math.floor(min(*(p[0] for r in (*rings, ring) for p in r), *(h["bbox"][0] - x0 for h in g["houses"]))) - 2
+        own: dict[int, int] = {}  # {y: a bit for each square from west on}
+        for r in rings:
+            for y, v in outline.rows(r, west).items():
+                own[y] = own.get(y, 0) | v
+        has: dict[int, int] = {}
         for h in g["houses"]:
             x, y, w, k = h["bbox"]
             if len(h.get("own", ())) > 5:
-                _, a, b, _, turn, shape = h["own"]
-                cells = outline.turn(outline.cells(shape), a, b, turn)
+                _, a, b, _, quarters, shape = h["own"]
+                for i, j in outline.turn(outline.cells(shape), a, b, quarters):
+                    has[y - y0 + j] = has.get(y - y0 + j, 0) | 1 << (x - x0 + i - west)
             else:
-                cells = ((i, j) for i in range(w) for j in range(k))
-            has |= {(x - x0 + i, y - y0 + j) for i, j in cells}
-        if not own or not has:
+                for j in range(y - y0, y - y0 + k):
+                    has[j] = has.get(j, 0) | ((1 << w) - 1) << (x - x0 - west)
+        big, *a = outline.middle(own, west)
+        many, *b = outline.middle(has, west)
+        if not big or not many:
             continue
-        a, b = middle(own), middle(has)
         far = math.dist(a, b)
         if len(rings) > 1:
-            like = min(len(own), len(has)) / max(len(own), len(has))
+            like = min(big, many) / max(big, many)
         else:
             v = real[next(iter(g["ids"]))]
-            _, turn, ring = outline._turn(rings[0])
             mid = tuple(sum(q) / 2 for q in zip(outline._box(rings[0])[:2], outline._box(rings[0])[2:]))
-            straight = outline.squares(ring)
+            straight = outline.rows(ring, west)
             for q in v.get("holes") or []:
                 hole = f.whole(q)
-                own -= outline.squares(hole)
-                straight -= outline.squares(outline._turned(hole, turn, mid))
+                for s, r in ((own, hole), (straight, outline._turned(hole, turn, mid))):
+                    first = min(west, math.floor(outline._box(r)[0]) - 2)
+                    for y, gone in outline.rows(r, first).items():
+                        s[y] = s.get(y, 0) & ~(gone >> (west - first))
             like = 0.0
-            for q in filter(None, (straight, own)):
-                c = middle(q)
+            for q in (straight, own):
+                big_, *c = outline.middle(q, west)
+                if not big_:
+                    continue
                 dx, dy = round(b[0] - c[0]), round(b[1] - c[1])
-                both = sum((x + dx, y + dy) in has for x, y in q)
-                like = max(like, both / (len(q) + len(has) - both))
+                both = sum(((r << dx if dx >= 0 else r >> -dx) & has.get(y + dy, 0)).bit_count() for y, r in q.items())
+                like = max(like, both / (big_ + many - both))
+            big = sum(r.bit_count() for r in own.values())
             if re.fullmatch(r"\d{1,2}", v["tags"].get("building:levels", "")) and int(v["tags"]["building:levels"]):
                 known += 1
                 same += max(h["floors"] for h in g["houses"]) == int(v["tags"]["building:levels"])
         n += 1
-        rows.append((len(own), far, like, round(b[0]) + x0, round(b[1]) + y0))
+        rows.append((big, far, like, round(b[0]) + x0, round(b[1]) + y0))
     if not n:
         return {}
     bad = sorted((r for r in rows if r[0] >= 60 and (r[1] > 8 or r[2] < .5)), key=lambda r: -math.sqrt(r[0]) * (min(1, r[1] / 20) + 1 - r[2]))[:12]
@@ -2567,6 +2595,13 @@ def _picture(m: dict, q: dict):
     return im
 
 
+def _fewer(before: str, now: str) -> list[str]:
+    """What to tell when a town is made again without some of the data it had: the floors of many houses come from them. Both are credits."""
+    lost = [q.split(" (")[0].strip() for q in before.split("; ") if q not in now.split("; ")]
+    return ["Цього разу немає частини даних, з якими це місце будувалося раніше: " + "; ".join(lost)
+            + ". Висота й призначення деяких будинків можуть змінитися"] if lost else []
+
+
 def again(p: dict, agree: bool = False) -> dict:
     """The big map of the project made anew at the same place, with what the data and the program know today. What a person has added
     (buildings, lines, zones, starting points) stays; the road to the game's world is laid anew by the caller."""
@@ -2583,7 +2618,9 @@ def again(p: dict, agree: bool = False) -> dict:
     d = data(m, agree)
     if not d["items"]:
         raise ValueError("Тут немає даних OpenStreetMap: виберіть інше місце")
+    before = m["real"].get("credit", "")
     q = _all_of(m, _town_only(d, m) if town else d, agree)
+    q["notes"] += _fewer(before, m["real"]["credit"])
     m["real"].pop("town", None)
     link.drop(p)
     out = _big(p, m, q, town)

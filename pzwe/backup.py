@@ -156,6 +156,8 @@ def restore_backup(path, stamp: str) -> dict:
     for t in targets:
         check_writable(t)
         shutil.copy2(src_dir / t.name, t)
+    from . import crowd
+    crowd.forget(folder)
     return {"restored": [str(t) for t in targets], "from": stamp, "previous_saved_as": undo["stamp"]}
 
 

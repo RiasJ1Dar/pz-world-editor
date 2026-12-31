@@ -226,7 +226,7 @@ POST = {
     "own_tile_fit": E.own_tile_fit, "own_tile_add": E.own_tile_add, "own_tile_edit": E.own_tile_edit,
     "own_tile_remove": E.own_tile_remove,
     "bunker_furnish": E.bunker_furnish, "test": E.test_start, "tour": E.tour_start, "test_stop": E.test_stop, "closeup": E.closeup, "view": E.view,
-    "mods_available": E.mods_available, "mod_open": E.mod_open, "mod_buildings": E.mod_buildings,
+    "mods_available": E.mods_available, "mod_open": E.mod_open, "mod_tiles_needed": E.mod_tiles_needed, "mod_tiles_ready": E.mod_tiles_ready, "mod_buildings": E.mod_buildings,
     "mod_building_preview": E.mod_building_preview, "mod_convert": E.mod_convert,
     "workshop_list": E.workshop_list, "workshop_download": E.workshop_download, "workshop_status": E.workshop_status, "workshop_info": E.workshop_info,
     "mod_convert_start": E.mod_convert_start, "mod_convert_status": E.mod_convert_status,

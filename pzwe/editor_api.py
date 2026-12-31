@@ -463,6 +463,18 @@ def mod_buildings(slug: str) -> dict:
     return modimport.whose_tiles(slug)
 
 
+def mod_tiles_needed(slug: str) -> dict:
+    """Which mods have the tiles that buildings of an opened mod wait for: here (mods for B41) or in the Workshop."""
+    from . import oldtiles
+    return oldtiles.needed(slug)
+
+
+def mod_tiles_ready(slug: str) -> dict:
+    """Make the tiles of old mods on this computer fit for B42, as many as the buildings of an opened mod need."""
+    from . import oldtiles
+    return oldtiles.ready(slug)
+
+
 def workshop_list(limit: int | None = 50, refresh: bool = False, kind: str = "maps") -> dict:
     """The most subscribed Workshop maps (limit None: all) with their state here (new / have / update / steam).
     kind "tiles": mods with furniture and tiles."""
@@ -1698,7 +1710,7 @@ def install_to_game(mod_id: str) -> dict:
         steps.append(f"Під час створення світу виберіть світ «{name}»: це окрема карта.")
     elif maps:
         steps.append(f"Під час створення світу виберіть карту «{maps[0]}» над «Muldraugh, KY» (перенесені й знесені будинки).")
-    from . import cellrules, decor, extras, ground, objects, roads, spawns, zones
+    from . import cellrules, decor, extras, ground, objects, oldtiles, roads, spawns, zones
     proj = project_open(mod_id)
     if extras.has_any(proj):
         steps.append("Що ще є в моді: " + "; ".join(extras.summary(proj)) + ".")
@@ -1712,7 +1724,11 @@ def install_to_game(mod_id: str) -> dict:
     if objects.has_any(proj):
         steps.append("Предмети: " + "; ".join(objects.summary(proj)) + ".")
     for m in objects.requires(proj):
-        if n := objects.only_here(m):
+        if root := oldtiles.is_made(m):
+            done.append(_copy_into_game(root, m))
+            title = json.loads((root / oldtiles.MARK).read_text(encoding="utf-8"))["name"]
+            steps.append(f"Увімкніть також «{title} (tiles for B42)»: програма поклала його в гру разом із вашим модом. Плитки в ньому чужі: у Workshop його не викладайте.")
+        elif n := objects.only_here(m):
             steps.append(f"Підпишіться у Steam Workshop на мод «{m}» (номер {n}): без нього ваш мод не запуститься.")
         else:
             steps.append(f"Увімкніть також мод «{m}»: без нього ваш мод не запуститься.")
@@ -2791,6 +2807,14 @@ def register(mcp) -> None:
         are copied, the mod's own tiles (.pack/.tiles) go along. Old jumbo trees become B42 tree markers; other
         tiles B42 lacks are left out and counted (tiles_left_out). Navigation is rebuilt by the editor."""
         return mod_convert(path, mod_id, name, overwrite)
+
+    @mcp.tool(name="editor_mod_tiles")
+    def _mod_tiles(slug: str, make: bool = False) -> dict:
+        """Tiles that buildings of an opened mod (editor_mod_open) wait for, those with "no_tiles". make=False: where they are:
+        "here" = B41 mods on this computer that have them (the B42 game does not see such mods), "download" = Workshop items the page
+        of the map names as required (ask the user, then editor_workshop_download). make=True: out of the mods in "here" make B42 mods
+        with their tiles alone, <work>\\mods\\<id>_Tiles; then the buildings can be placed. The tiles are other authors': do not publish them."""
+        return mod_tiles_ready(slug) if make else mod_tiles_needed(slug)
 
     @mcp.tool(name="editor_area_clear_check")
     def _area_clear_check(x: int, y: int, w: int, h: int, what: str = "all", mod_id: str | None = None) -> dict:

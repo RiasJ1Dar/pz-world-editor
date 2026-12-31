@@ -996,11 +996,12 @@ function renderModBuildings() {
   const all = c.buildings.filter(b => S.modVanilla || !b.vanilla);
   const list = all.filter(b => !q || (((S.types[b.type] || {}).label || '') + ' ' + b.type + ' ' + Object.keys(b.rooms).join(' ')
     + ' ' + b.floors + t('common.floorsShort')).toLowerCase().includes(q)).slice(0, 400);
-  $('#catList').innerHTML = t('mods.modPage', esc(c.name), c.maps.map(m => esc(m.name) + ' ' + (FMT[m.format] || m.format)).join(', '), c.counts.buildings, c.counts.new, c.problems.length ? ' · ' + esc(c.problems.join('; ')) : '', c.maps.some(m => m.format === 'b41') ? t('mods.convertRow') : '', S.modVanilla ? 'checked' : '', list.map((b, i) => t('mods.building', i, modBuildingTitle(b), b.floors, b.basement ? t('info.plusBasement') : '', b.vanilla ? t('mods.inGame') : '', b.n_rooms, esc(Object.keys(b.rooms).slice(0, 6).join(', ')), esc(b.map), b.bbox[0], b.bbox[1], (b.no_tiles || []).length ? t('mods.missingTiles', esc(b.no_tiles.slice(0, 4).join(', '))) : (b.tiles_from || []).length ? t('mods.tilesFrom', esc(b.tiles_from.join(', '))) : '', (b.no_tiles || []).length ? t('mods.needTiles') : '')).join('')
+  $('#catList').innerHTML = t('mods.modPage', esc(c.name), c.maps.map(m => esc(m.name) + ' ' + (FMT[m.format] || m.format)).join(', '), c.counts.buildings, c.counts.new, c.problems.length ? ' · ' + esc(c.problems.join('; ')) : '', (c.maps.some(m => m.format === 'b41') ? t('mods.convertRow') : '') + '<div id="modTiles" aria-live="polite"></div>', S.modVanilla ? 'checked' : '', list.map((b, i) => t('mods.building', i, modBuildingTitle(b), b.floors, b.basement ? t('info.plusBasement') : '', b.vanilla ? t('mods.inGame') : '', b.n_rooms, esc(Object.keys(b.rooms).slice(0, 6).join(', ')), esc(b.map), b.bbox[0], b.bbox[1], (b.no_tiles || []).length ? t('mods.missingTiles', esc(b.no_tiles.slice(0, 4).join(', '))) : (b.tiles_from || []).length ? t('mods.tilesFrom', esc(b.tiles_from.join(', '))) : '', (b.no_tiles || []).length ? t('mods.needTiles') : '')).join('')
       || t('mods.noNew'));
   $('#modBack').onclick = () => { S.modCat = null; renderMods(); };
   $('#modRe').onclick = () => openMod(c.source, true);
   if ($('#modConv')) $('#modConv').onclick = () => convertMod(c.source, false);
+  drawModTiles(c);
   $('#modVan').onchange = e => { S.modVanilla = e.target.checked; renderModBuildings(); };
   $$('#catList .item[data-b]').forEach(el => el.querySelectorAll('button').forEach(btn => btn.onclick = async ev => {
     ev.stopPropagation(); const b = list[+el.dataset.b];
@@ -1009,6 +1010,49 @@ function renderModBuildings() {
     }
     if (btn.dataset.act === 'put') startMovingSource(b, c);
   }));
+}
+// ---- buildings of tiles nobody here has: where the tiles are and a button that gets them
+function drawModTiles(c) {
+  const box = $('#modTiles'); if (!box) return;
+  const said = c.tilesSaid ? `<p class="msg ${c.tilesSaid.bad ? 'bad' : 'ok'}">${esc(c.tilesSaid.text)}</p>` : '';
+  if (!c.buildings.some(b => (b.no_tiles || []).length)) { box.innerHTML = said; return; }
+  if (c.tilesBusy) { box.innerHTML = `<p class="muted"><span class="spin"></span>${esc(c.tilesBusy)}</p>`; return; }
+  const r = c.tilesNeed;
+  if (!r) {
+    box.innerHTML = said + `<p class="muted"><span class="spin"></span>${esc(t('tiles.looking'))}</p>`;
+    if (!c.tilesAsked) {
+      c.tilesAsked = true;
+      api('mod_tiles_needed', {slug: c.slug}).then(x => { c.tilesNeed = x; }, e => { c.tilesNeed = {error: e.message}; })
+        .then(() => { if (S.modCat === c) drawModTiles(c); });
+    }
+    return;
+  }
+  if (r.error) { box.innerHTML = said + `<p class="msg bad">${esc(r.error)}</p>`; return; }
+  const some = r.here.length || r.download.length;
+  box.innerHTML = `<div class="my6">${said}<p>${esc(t('tiles.wait', r.buildings))}</p>`
+    + (r.here.length ? `<p class="muted">${esc(t('tiles.here', r.here.map(m => m.name).join(', ')))}</p>` : '')
+    + (r.download.length ? `<p class="muted">${esc(t('tiles.steam'))}</p>` + r.download.map(d => `<label class="inline"><input type="checkbox" data-dl="${esc(d.id)}" checked> ${esc(d.title)} · ${mb(d.size)}${d.b42 ? '' : ' · ' + esc(t('tiles.old'))}</label>`).join('') : '')
+    + (r.offline || !some ? `<p class="muted">${esc(t(r.offline ? 'tiles.offline' : 'tiles.none'))}</p>` : '')
+    + `<div class="row">${some ? `<button id="tilesGet">${esc(t(r.download.length ? 'tiles.get' : 'tiles.make'))}</button>` : ''}${r.page ? `<a href="${esc(r.page)}" target="_blank" rel="noopener noreferrer">${esc(t('tiles.page'))}</a>` : ''}</div></div>`;
+  if (some) $('#tilesGet').onclick = () => getModTiles(c, $$('#modTiles [data-dl]').filter(x => x.checked).map(x => x.dataset.dl));
+}
+async function getModTiles(c, ids) {
+  const busy = text => { c.tilesBusy = text; if (S.modCat === c) drawModTiles(c); };
+  try {
+    let failed = 0;
+    if (ids.length) {
+      busy(t('tiles.loading'));
+      let j = await api('workshop_download', {ids});
+      while (j.state === 'running') { await new Promise(ok => setTimeout(ok, 2500)); j = await api('workshop_status', {}); }
+      failed = j.failed.length;
+    }
+    busy(t('tiles.making'));
+    const r = await api('mod_tiles_ready', {slug: c.slug});
+    if (S.modCat !== c) return;
+    await openMod(c.source, false);
+    S.modCat.tilesSaid = {bad: !r.buildings, text: t(r.buildings ? 'tiles.done' : 'tiles.nothing', r.buildings, r.left) + (failed ? ' ' + t('tiles.failed', failed) : '')};
+    drawModTiles(S.modCat);
+  } catch (e) { c.tilesSaid = {bad: true, text: e.message}; busy(''); }
 }
 async function convertMod(path, overwrite) {
   const msg = $('#convMsg');
