@@ -1959,10 +1959,9 @@ def test_status(id: str) -> dict:  # noqa: A002
     s = _tests.get(id, {"state": "unknown"})
     if not s.get("rooms"):
         return s
-    from . import houses
+    from . import cellrules
     names = {r.partition("@")[0] for r in s["rooms"]}
-    uk = {n: houses.ROOMS_UK.get(n) or n for n in names}
-    return {**s, "rooms_uk": {n: v[0] if isinstance(v, (tuple, list)) else v for n, v in uk.items()}}
+    return {**s, "rooms_uk": {r["id"]: r["uk"] for r in cellrules.room_names() if r["id"] in names}}
 
 
 def game_start(x: int, y: int, z: int = 0, mod_id: str | None = None, hour: int = 12) -> dict:

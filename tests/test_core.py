@@ -304,6 +304,16 @@ class B41Mods(unittest.TestCase):
             self.assertEqual(modimport.b42_tile(old, old=True, renames=True), old)
         self.assertEqual(modimport.b42_tile("floors_exterior_natural_01_12"), "floors_exterior_natural_01_12")
 
+    def test_result_names_rooms(self):
+        from pzwe import editor_api
+        editor_api._tests["t-rooms"] = {"state": "done", "rooms": ["elevator@-13", "hall@-1"]}
+        try:
+            uk = editor_api.test_status("t-rooms")["rooms_uk"]
+        finally:
+            del editor_api._tests["t-rooms"]
+        self.assertEqual(uk["elevator"], "ліфт")
+        self.assertIn("hall", uk)
+
     def test_map_info_keeps_fixed2x(self):
         from pathlib import Path
         import tempfile
