@@ -2025,9 +2025,12 @@ def own_file(key: tuple, furniture: bool):
 
 def _keep_plan(f: Path, p: dict) -> dict:
     """Written aside and put in place whole: another helper may read or draw the same building now."""
-    f.parent.mkdir(parents=True, exist_ok=True)
-    t = f.with_suffix(f".{os.getpid()}.tmp")
-    t.write_text(json.dumps(p, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    t, text = f.with_suffix(f".{os.getpid()}.tmp"), json.dumps(p, ensure_ascii=False, separators=(",", ":"))
+    try:
+        t.write_text(text, encoding="utf-8")
+    except FileNotFoundError:  # the first one: to ask for the folder every time is slow on a busy disk
+        f.parent.mkdir(parents=True, exist_ok=True)
+        t.write_text(text, encoding="utf-8")
     try:
         config.swap(t, f)
     except PermissionError:  # the other one has just put the same there

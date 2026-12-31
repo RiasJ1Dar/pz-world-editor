@@ -50,6 +50,7 @@ def chance(x: int, y: int, salt: int = 0) -> int:
     return ((v ^ (v >> 13)) & 0xFFFFFF) % 10000
 
 
+@lru_cache(maxsize=None)
 def ground_of(tile: str) -> tuple[str, int] | None:
     """The ground a floor tile is the middle of."""
     s, _, n = tile.rpartition("_")
@@ -64,6 +65,7 @@ def _asphalt(tile: str) -> bool:
     return bool(k) and k[0] == S and k[1] in (0, 32, 64, 80, 96)
 
 
+@lru_cache(maxsize=None)
 def _is_edge(tile: str) -> bool:
     return tile.startswith(("blends_natural_", "blends_street_")) and ground_of(tile) is None
 
@@ -273,6 +275,8 @@ def _border(cx: int, cy: int, side: str, map_folder: str) -> tuple:
 def edges(mine: tuple[str, int], beside: dict[str, tuple[str, int] | None], x: int, y: int) -> list[str]:
     """The edge tiles on a square of ground `mine` with the grounds n, w, e, s of it, the weakest first."""
     out = []
+    if all(k is None or k == mine for k in beside.values()):
+        return out
     for k in sorted({k for k in beside.values() if k and RANK[k] < RANK[mine]}, key=RANK.get, reverse=True):
         d = {c for c, v in beside.items() if v == k}
         done = set()
@@ -349,25 +353,28 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
         game = _border(*c, theirs, map_folder)
         sides[side] = [(_kind(p, v) if v else game[i], bool(v)) for i, v in enumerate(painted)]
 
-    def ground(x: int, y: int):
-        if x < 0 or y < 0 or x >= C or y >= C:
-            return sides["w" if x < 0 else "e" if x >= C else "n" if y < 0 else "s"][y if x < 0 or x >= C else x][0]
-        ch, pos = at(x, y)
-        v = ch.get(pos)
-        return ground_of(v[1][0]) if v and v[1] and (x, y) not in house else None
+    wide = C + 2  # the ground of every square, with a row of the neighbour cells round it: the edges do not change it
+    lies: list = [None] * (wide * wide)
+    for x in range(C):
+        for y in range(C):
+            ch, pos = at(x, y)
+            if (v := ch.get(pos)) and v[1] and (x, y) not in house:
+                lies[(y + 1) * wide + x + 1] = ground_of(v[1][0])
+    for i in range(C):
+        lies[i + 1], lies[(C + 1) * wide + i + 1] = sides["n"][i][0], sides["s"][i][0]
+        lies[(i + 1) * wide], lies[(i + 1) * wide + C + 1] = sides["w"][i][0], sides["e"][i][0]
 
     near = done | {(x + i, y + j) for x, y in done for i, j in ((0, 1), (0, -1), (1, 0), (-1, 0)) if 0 <= x + i < C and 0 <= y + j < C}
     for i in range(C):
         near |= {q for side, q in (("n", (i, 0)), ("s", (i, C - 1)), ("w", (0, i)), ("e", (C - 1, i))) if sides[side][i][1]}
     for x, y in near:
-        g = ground(x, y)
-        if not g:
+        o = (y + 1) * wide + x + 1
+        if not (g := lies[o]):
             continue
         ch, pos = at(x, y)
         room, ts = ch[pos]
         rest = [t for t in ts[1:] if not _is_edge(t)]
-        lay = edges(g, {"n": ground(x, y - 1), "w": ground(x - 1, y), "e": ground(x + 1, y), "s": ground(x, y + 1)},
-                    cx * C + x, cy * C + y)
+        lay = edges(g, {"n": lies[o - wide], "w": lies[o - 1], "e": lies[o + 1], "s": lies[o + wide]}, cx * C + x, cy * C + y)
         ch[pos] = (room, ts[:1] + lay + rest)
     return {"squares": len(done), "water": wet, "edges": len(near)}
 
