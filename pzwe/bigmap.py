@@ -377,7 +377,8 @@ def estimate(size: int, buildings: int | None = None, alone: bool = False, cells
     houses = buildings if buildings is not None else round(many / 16 * 330)
     memory = 350e6 + size * size * 2.6 + houses * 14_000  # the plan of the whole city lies in the memory of one process
     disk = int(many * 600_000 + 150e6)
-    room = shutil.disk_usage(placement.MODS_DIR).free
+    mods = placement.MODS_DIR
+    room = shutil.disk_usage(next(d for d in (mods, *mods.parents) if d.is_dir())).free  # the folder may not be there yet
     speed = max(.2, now["speed"])
     seconds = (houses * .012 + min(houses * .24, 4000) * 1.0 / now["helpers"] + many * 1.3 / now["helpers"] + houses * .05 / now["helpers"]) / speed + 40
     why = []

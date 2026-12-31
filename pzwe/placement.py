@@ -351,6 +351,8 @@ def write_project_file(f: Path, text: str) -> None:
 
 def list_projects(mods_dir: Path = MODS_DIR) -> list[dict]:
     out = []
+    if not mods_dir.is_dir():  # a new work folder, or the folder was deleted: the first mod makes it again
+        return out
     for d in sorted(p for p in mods_dir.iterdir() if p.is_dir()):
         if d.is_symlink() or _is_junction(d):
             continue

@@ -2,12 +2,13 @@
 import json
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pzwe import editor_api as E, history, house_copy, placement  # noqa: E402
+from pzwe import bigmap, editor_api as E, history, house_copy, placement  # noqa: E402
 from pzwe.backup import MOD_BACKUPS  # noqa: E402
 from pzwe.config import GAME_DIR  # noqa: E402
 
@@ -89,6 +90,16 @@ class BigMaps(unittest.TestCase):
         with mock.patch.object(history, "_load", return_value=h), mock.patch.object(history, "_save"):
             self.assertEqual(history.forget_bases("x", "e", ready=lambda name: name not in "de"), {"b", "c", "d", "e"})
             self.assertEqual(len(h["undo"]), 3)
+
+
+class NoModsYet(unittest.TestCase):
+    def test_a_work_folder_without_mods(self):
+        with tempfile.TemporaryDirectory() as d:
+            none = Path(d) / "work" / "mods"
+            self.assertEqual(placement.list_projects(none), [])
+            with mock.patch.object(placement, "MODS_DIR", none):
+                self.assertTrue(bigmap.estimate(2560))
+            self.assertFalse(none.exists())  # looking makes nothing
 
 
 class ProjectFile(unittest.TestCase):
