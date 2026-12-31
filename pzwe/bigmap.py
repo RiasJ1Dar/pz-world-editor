@@ -301,7 +301,7 @@ def _simple(d: Path, about: dict) -> None:
     """Keep which of its buildings are drawn simpler than they are: the plans of the parts taken from an earlier map may be gone."""
     from . import realmap
     before = {tuple(k) for f in d.parent.glob("*/" + LESS) for k in _load(f)}
-    _save(d / LESS, [k for k in about["drawn"] if tuple(k) in before or realmap.less(tuple(k))])
+    _save(d / LESS, [k for k in about["drawn"] if realmap.less(tuple(k)) or tuple(k) in before and not _drawn(tuple(k))])
 
 
 def simpler(d: Path) -> list[str]:

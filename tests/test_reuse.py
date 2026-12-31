@@ -61,6 +61,9 @@ class Reuse(unittest.TestCase):
             self.assertEqual(ran["plan"], [[["house1", 8, 8, 1, 0], True]])
             self.assertEqual([v[1] for v in ran["cut"]], [[[300, 300, district.MARGIN]]])
             self.assertIn("2", bigmap.simpler(d)[0])  # the simpler houses of the part taken from the earlier map are still told of
+            with mock.patch.object(bigmap, "_drawn", lambda k: True):  # drawn anew and whole now: what the earlier map says of it is old
+                bigmap._simple(d, about)
+            self.assertEqual(json.loads((d / bigmap.LESS).read_text(encoding="utf-8")), [])
 
     def test_an_unfinished_map_gives_nothing(self):
         a = self.base("a", {"0-0": "same"}, True)
