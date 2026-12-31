@@ -652,6 +652,9 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
         "The house is made of tiles that neither the game nor the mods on this computer have: {0}. Install the mod with them (for B42)",
     "Біля будинку не буде частини речей і, можливо, стін: немає модів із плитками {}":
         "Some things and maybe walls next to the house will be missing: no mod here has the tiles {0}",
+    "Частина речей буде невидимою, бо в самому моді немає їхніх малюнків: {}": "Some things will be invisible: the mod itself has no pictures of them: {}",
+    "Частина речей буде невидимою, бо в самому моді немає їхніх малюнків: {} та ще {}":
+        "Some things will be invisible: the mod itself has no pictures of them: {} and {} more",
     "У будинку є плитки з інших модів: {}. Ваш мод не працюватиме без них":
         "The house has tiles of other mods: {0}. Your mod will not work without them",
     "На новому місці вже є будівля (кімнати: {})": "There is already a building at the new place (rooms: {0})",

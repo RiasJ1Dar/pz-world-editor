@@ -490,6 +490,13 @@ def foreign(ext: dict) -> set[str]:
             if _tileset(t) not in _tilesets() and b42_tile(t) is None}
 
 
+def blank(ext: dict, found: dict[str, str]) -> list[str]:
+    """The tiles of a building (extract) that the mods they come from (homes) have no picture of: the game shows nothing there."""
+    from . import owntiles
+    has = {m: owntiles.pictured(m) for m in set(found.values())}
+    return sorted({t for _, tiles in ext["squares"].values() for t in tiles if (m := found.get(_tileset(t))) and has[m] and t not in has[m]})
+
+
 def extract(slug: str, key: str, margin: int = 6) -> dict:
     """One building of an opened mod with its yard (`margin` squares around), in world coordinates:
     rooms [(name, level, rects, objects)] and squares {(X, Y, z): (room index in rooms or -1, tiles)}."""

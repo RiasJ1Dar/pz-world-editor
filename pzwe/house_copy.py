@@ -96,7 +96,8 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
         bx, by, bw, bh = b["bbox"]
         if source.get("import"):
             from . import modimport
-            around = modimport.foreign(modimport.extract(source["import"], source["key"], margin))
+            whole = modimport.extract(source["import"], source["key"], margin)
+            around = modimport.foreign(whole)
             found, nobody = modimport.homes(source["import"], around | set(b["missing_tilesets"]))
             lost = [s for s in nobody if s in b["missing_tilesets"]]
             if nobody and not lost:  # outside the rooms: the yard, but also the outer side of the east and south walls
@@ -110,6 +111,9 @@ def plan(src_x: int, src_y: int, dst_x: int, dst_y: int, margin: int = 2, clear:
             elif found:
                 warnings.append(f"У будинку є плитки з інших модів: {', '.join(sorted(set(found.values())))}. Ваш мод не "
                                 "працюватиме без них")
+                if none := modimport.blank(whole, found):
+                    warnings.append(f"Частина речей буде невидимою, бо в самому моді немає їхніх малюнків: {', '.join(none[:6])}"
+                                    + (f" та ще {len(none) - 6}" if len(none) > 6 else ""))
         if bw > C - 6 or bh > C - 6:
             problems.append(f"Завелика будівля (понад {C - 6} клітинок)")
         if b.get("deep"):
