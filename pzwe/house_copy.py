@@ -19,7 +19,7 @@ import marshal
 import os
 from functools import lru_cache
 
-from . import atlas, basecell, bigmap, biome, cellrules, crowd, decor, district, gamebasements, ground, jobs, link, lotbin, lotsrc, newmap, placement, replaced, roads, tileprops
+from . import atlas, basecell, bigmap, biome, cellrules, crowd, decor, district, doubles, gamebasements, ground, jobs, link, lotbin, lotsrc, newmap, placement, replaced, roads, tileprops
 from .backup import backup_files, new_stamp
 from .config import GAME_MAPS, check_writable, swap
 from .placement import MODS_DIR
@@ -805,6 +805,7 @@ def _side_files(mod_id: str, out: Path, p: dict, map_folder: str) -> str | None:
     biome.update(out, p, map_folder)
     gamebasements.update(mod_id, out, p, map_folder)
     replaced.write(mod_id, out, p, map_folder)
+    doubles.write(mod_id, out, p, map_folder)
     return lua
 
 

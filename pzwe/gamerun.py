@@ -108,6 +108,7 @@ NOISE = [r"AngelCodeFont failed to load page", r"Sanitizing container name", r"L
          r"Recipe Piano missing UiConfigScript", r"Basements\.mergeRoomsOntoMetaCell", r"BuildingRoomsEditor\.checkBuildingAndRoomIDs",
          # ^ both come from the game's own basement at 10707,9484 (Muldraugh) in every new world, with or without mods
          r"missing tile vegetation_groundcover_01_",
+         r"duplicate RoomDef\.metaID for room",  # any mod with a cell of the game; what it does harm to is mended by doubles.py
          r"invalid room metaID #\d+ in cell 25,33 while reading map_meta.bin"]  # any continued save (18.12.2026)
 
 
