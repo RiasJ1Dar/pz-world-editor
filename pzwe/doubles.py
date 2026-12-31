@@ -27,6 +27,8 @@ def _houses(folder: Path, cx: int, cy: int) -> set[tuple]:
 
 def cells(out: Path, p: dict, map_folder: str = basecell.MAP) -> list[tuple[int, int]]:
     """The mod's cells where the game would take a house from the mod and from its own map."""
+    if (p.get("new_map") or {}).get("alone"):
+        return []  # a world of its own has no houses of the game; its folder can be thousands of files
     have = {tuple(int(v) for v in f.stem.split("_")) for f in Path(out).glob("*.lotheader")}
     own, world, game = lotbin.old_cells_of(have), basecell.world(p, map_folder), basecell.game_dir(map_folder)
     return [c for c in sorted(have) if basecell.in_game(world, *c)

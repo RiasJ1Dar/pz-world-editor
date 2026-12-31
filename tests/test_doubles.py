@@ -6,10 +6,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pzwe import basecell, doubles, lotbin  # noqa: E402
+from pzwe import basecell, doubles, editor_api as E, history, house_copy, lotbin, placement  # noqa: E402
+from pzwe.backup import MOD_BACKUPS  # noqa: E402
 
 GAME = basecell.game_dir(basecell.MAP)
 CELL = (31, 48)  # a few houses near Rosewood
+M = "WETestDoubles"
 
 
 @unittest.skipUnless((GAME / "31_48.lotheader").exists(), "the game is not here")
@@ -51,6 +53,25 @@ class Doubles(unittest.TestCase):
     def test_a_world_of_its_own(self):
         p = {"new_map": {"cells": [34, 34, 2, 2], "alone": True}}
         self.assertEqual(doubles.cells(self.out, p), [])
+
+    def test_a_mod_of_an_older_version(self):
+        """Its cells are there, the file is not: saving the mod is enough, nothing is drawn again."""
+        for d in (placement.MODS_DIR / M, history.HISTORY_DIR / M, MOD_BACKUPS / M):
+            self.assertFalse(d.exists())
+            self.addCleanup(shutil.rmtree, d, True)
+        E.project_new(M)
+        E.extra_add(M, "spawn", 10500, 9510)
+        self.out = house_copy.map_dir(M)
+        self.out.mkdir(parents=True, exist_ok=True)
+        self._take(*CELL)
+        lua = placement.MODS_DIR / M / "42" / "media" / "lua" / "shared" / M / doubles.FILE
+        old = (self.out / "31_48.lotheader").read_bytes()
+        E.project_build(M)
+        self.assertIn("{31, 48}", lua.read_text(encoding="utf-8"))
+        self.assertEqual((self.out / "31_48.lotheader").read_bytes(), old)
+        (self.out / "31_48.lotheader").unlink()
+        E.project_build(M)
+        self.assertFalse(lua.exists())
 
 
 if __name__ == "__main__":

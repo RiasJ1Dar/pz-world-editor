@@ -624,6 +624,9 @@ def project_build(mod_id: str, host: bool = False) -> dict:
     if p.get("new_map") and (out := house_copy.map_dir(mod_id)).is_dir():
         from . import crowd
         crowd.write(p, out)  # a map made before 0.8 has the same crowd everywhere, in the fields too
+    if (out := house_copy.map_dir(mod_id)).is_dir():
+        from . import doubles
+        doubles.write(mod_id, out, p)  # cells drawn before 0.9.1 have no such file, and nothing draws them again here
     if host:
         from . import worlds
         worlds.stamp(Path(r["mod"]), mod_id)
