@@ -1,6 +1,7 @@
 """What goes wrong must leave things as they were and be said in words: the converter, the folder of the game, the check in the game."""
 import ast
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,64 @@ class Convert(unittest.TestCase):
                 convert.convert_map_mod("x")
         self.assertEqual((self.out / "a.txt").read_text(), "old")
         self.assertEqual([f.name for f in self.mods.iterdir()], ["x_B42"])
+
+    def _again(self):
+        """Convert once more: b.txt is new, sub/c.txt is changed, sub/gone.txt and a.txt are no more."""
+        def good(root, c, b41, out, *a):
+            (out / "sub").mkdir(parents=True)
+            (out / "b.txt").write_text("new")
+            (out / "sub" / "c.txt").write_text("new")
+            return {"ok": True}
+        with mock.patch.object(convert, "_convert", side_effect=good) as did:
+            try:
+                return convert.convert_map_mod("x", overwrite=True)
+            finally:
+                self.converted = did.called
+
+    def _tree(self):
+        return {f.relative_to(self.mods).as_posix(): f.read_text() for f in self.mods.rglob("*") if f.is_file()}
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows keeps a folder that is in use")
+    def test_a_folder_in_use_is_no_obstacle(self):
+        (self.out / "sub").mkdir()
+        (self.out / "sub" / "c.txt").write_text("old")
+        (self.out / "sub" / "gone.txt").write_text("old")
+        (self.out / "only" / "deep").mkdir(parents=True)
+        (self.out / "only" / "deep" / "d.txt").write_text("old")
+        for held in ("sub", "only/deep"):  # the current folder of another program
+            p = subprocess.Popen([sys.executable, "-I", "-c", "print(1, flush=True); input()"], cwd=self.out / held,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            p.stdout.readline()
+            try:
+                self._again()
+            finally:
+                p.communicate(b"\n")
+            self.assertEqual(self._tree(), {"x_B42/b.txt": "new", "x_B42/sub/c.txt": "new"})
+            self.assertEqual([f.name for f in self.mods.iterdir()], ["x_B42"])
+            (self.out / "only" / "deep").mkdir(parents=True, exist_ok=True)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows keeps a file that is open")
+    def test_an_open_file_is_named_before_the_work(self):
+        (self.out / "sub").mkdir()
+        (self.out / "sub" / "c.txt").write_text("old")
+        with open(self.out / "sub" / "c.txt"), self.assertRaisesRegex(PermissionError, r"sub.c\.txt"):
+            self._again()
+        self.assertFalse(self.converted)
+        self.assertEqual(self._tree(), {"x_B42/a.txt": "old", "x_B42/sub/c.txt": "old"})
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows keeps a file that is open")
+    def test_a_file_opened_during_the_work_puts_all_back(self):
+        (self.out / "sub").mkdir()
+        (self.out / "sub" / "c.txt").write_text("old")
+        new, old = self.mods / "n", self.mods / "o"
+        (new / "sub").mkdir(parents=True)
+        (new / "a.txt").write_text("new")
+        (new / "sub" / "c.txt").write_text("new")
+        before = self._tree()
+        with open(self.out / "sub" / "c.txt"), self.assertRaises(OSError):
+            convert._swap(new, self.out, old)
+        self.assertEqual(self._tree(), before)
+        self.assertFalse(old.exists())
 
     def test_success_takes_the_old_one_away(self):
         def good(root, c, b41, out, *a):

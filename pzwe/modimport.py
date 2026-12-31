@@ -216,6 +216,10 @@ _GAME_RENAMES = {"vegetation_groundcover_01": (*range(6), 44, 45, 46),
                  "floors_exterior_natural_01": (0, 1, 2), "location_restaurant_pie_01": (22, 23),
                  "location_pizzawhirled_01": (32, 34), "location_shop_fossoil_01": (46,),
                  "location_shop_greenes_01": (15, 21, 22, 23)}
+# Pieces B42 draws under another number of the same set: the middles and corners of the long red office desks (their
+# old pictures are empty, which cut each desk in two) and the box office windows, which are walls as well.
+_MOVED = {"location_business_office_generic_01": {2: 73, 3: 171, 4: 76, 9: 81, 11: 84, 12: 84},
+          "location_entertainment_theatre_01": {26: 24, 27: 25}}
 _GROUND = {"Grass": "blends_natural_01_16", "Dirt": "blends_natural_01_64", "Sand": "blends_natural_01_0"}
 
 
@@ -226,6 +230,8 @@ def _drawn(t: str, renames: bool) -> str | None:
     from . import tileprops, tilesheets
     pics = tilesheets.pictures(GAME_DIR)
     ts, n = t.rsplit("_", 1)
+    if n.isdigit() and int(n) in _MOVED.get(ts, ()) and f"{ts}_{_MOVED[ts][int(n)]}" in pics:
+        return f"{ts}_{_MOVED[ts][int(n)]}"
     if not pics or t in pics or not n.isdigit() or int(n) in _PLANT_MARKS.get(ts, ()) \
             or renames and int(n) in _GAME_RENAMES.get(ts, ()) or "tree" in tileprops.props(t):
         return t

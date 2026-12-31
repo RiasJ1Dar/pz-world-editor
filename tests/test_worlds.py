@@ -202,6 +202,7 @@ class Worlds(unittest.TestCase):
         (own / "map.info").write_text("title=M\n", encoding="utf-8")
         self.assertEqual(newmap.show_maps(self.src), ["M"])
         there = self.src / "common/media/maps/M"
+        self.assertEqual(newmap.NOTE, "worlded.txt")  # the server configurator knows our maps by it (docs/INTEGRATION.md)
         self.assertEqual([f.name for f in there.iterdir()], [newmap.NOTE])  # no map.info: the game would name the map twice
         (own / "map.info").unlink()
         self.assertEqual(newmap.show_maps(self.src), [])

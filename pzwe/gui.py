@@ -46,9 +46,9 @@ def _windows(pid: int):
 
 
 def _alive(pid: int) -> bool:
-    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    return str(pid) in out
+    return str(pid).encode() in out  # bytes: the words around it are in the language of Windows
 
 
 def _wait(fn, timeout: float, what: str, step: float = 0.5, pid: int | None = None):

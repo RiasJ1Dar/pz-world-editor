@@ -292,7 +292,7 @@ class B41Mods(unittest.TestCase):
             self.assertIn(new, pics)
             self.assertTrue(tileprops.is_floor(new))
             self.assertEqual(tileprops.props(new).get("FootstepMaterial"), made_of)
-        self.assertIsNone(modimport.b42_tile("location_business_office_generic_01_4", old=True))
+        self.assertIsNone(modimport.b42_tile("industry_bunker_01_32", old=True))
         self.assertIsNone(modimport.b42_tile("vegetation_groundcover_01_8", old=True))
         self.assertEqual(modimport.b42_tile("vegetation_trees_01_1", old=True), "vegetation_trees_01_9")
         for same in ("vegetation_groundcover_01_18", "vegetation_trees_01_8"):
@@ -303,6 +303,18 @@ class B41Mods(unittest.TestCase):
         for old in ("floors_exterior_natural_01_0", "vegetation_groundcover_01_44"):
             self.assertEqual(modimport.b42_tile(old, old=True, renames=True), old)
         self.assertEqual(modimport.b42_tile("floors_exterior_natural_01_12"), "floors_exterior_natural_01_12")
+
+    def test_long_desks_keep_their_middles(self):
+        from pzwe import modimport, tilesheets
+        from pzwe.config import GAME_DIR
+        pics = tilesheets.pictures(GAME_DIR)
+        if not pics:
+            self.skipTest("no game")
+        for ts, m in modimport._MOVED.items():
+            for old, now in m.items():
+                self.assertIn(f"{ts}_{now}", pics)
+                self.assertEqual(modimport.b42_tile(f"{ts}_{old}", old=True), f"{ts}_{now}")
+                self.assertEqual(modimport.b42_tile(f"{ts}_{old}"), f"{ts}_{old}")  # a B42 map means what it says
 
     def test_result_names_rooms(self):
         from pzwe import editor_api

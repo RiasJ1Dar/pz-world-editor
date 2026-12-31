@@ -847,6 +847,8 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Не вистачає місця на диску гри: потрібно {} МБ, вільно {} МБ": "Not enough room on the disk of the game: {0} MB needed, {1} MB free",
     "Мод ще не збережено: {}. Натисніть «Зберегти мод» і повторіть": "The mod is not saved yet: {0}. Press \"Save mod\" and try again",
     "Гра зараз тримає файли цього мода. Закрийте Project Zomboid і повторіть": "The game is holding the files of this mod. Close Project Zomboid and try again",
+    "Мод {} не замінено: інша програма тримає відкритим його файл {}. Закрийте гру або програму, де він відкритий, і спробуйте ще раз":
+        "The mod {0} is not replaced: another program holds its file {1} open. Close the game or the program that has it open and try again",
     "Мод у грі не змінено: не вдалося зробити копію старої версії ({})": "The mod in the game is not changed: the old version could not be copied ({0})",
     "Мод не вдалося скопіювати в гру ({}). Попередню версію повернуто": "The mod could not be copied into the game ({0}). The version before is back in its place",
     "Програма ще зайнята попереднім завданням: дочекайтеся кінця або зупиніть його": "The program is still busy with the last job: wait for its end or stop it",

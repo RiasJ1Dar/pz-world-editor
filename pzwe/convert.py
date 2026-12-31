@@ -239,6 +239,60 @@ def job() -> dict:
     return dict(_job)
 
 
+def _in_use(d: Path) -> Path | None:
+    """A file under d that another program holds open. Windows refuses to rename such a file, or any folder above
+    it, even to its own name, which moves nothing. A folder that is only watched or somebody's current one has no
+    such file: _swap goes round it."""
+    try:
+        d.rename(d)
+        return None
+    except OSError:
+        if not d.is_dir():
+            return d
+    return next((f for q in d.iterdir() if (f := _in_use(q))), None)
+
+
+def _busy(out: Path, f: Path) -> PermissionError:
+    return PermissionError(f"Мод {out.name} не замінено: інша програма тримає відкритим його файл {f.relative_to(out)}. "
+                           "Закрийте гру або програму, де він відкритий, і спробуйте ще раз")
+
+
+def _swap(new: Path, out: Path, old: Path) -> None:
+    """Put new in the place of out, and out aside as old. A folder that cannot be moved stays, and what is in it is
+    swapped instead. When that fails too, everything goes back where it was."""
+    done: list[tuple[Path, Path]] = []
+    made: list[Path] = []
+
+    def move(a: Path, b: Path) -> None:
+        a.rename(b)
+        done.append((a, b))
+
+    def put(n: Path, o: Path, gone: Path) -> None:
+        if o.exists():
+            try:
+                move(o, gone)
+            except OSError:
+                if not o.is_dir() or n.exists() and not n.is_dir():
+                    raise
+                gone.mkdir()
+                made.append(gone)
+                names = {q.name for q in o.iterdir()} | ({q.name for q in n.iterdir()} if n.exists() else set())
+                for name in sorted(names):
+                    put(n / name, o / name, gone / name)
+                return
+        if n.exists():
+            move(n, o)
+
+    try:
+        put(new, out, old)
+    except OSError:
+        for a, b in reversed(done):
+            b.rename(a)
+        for d in reversed(made):
+            d.rmdir()
+        raise
+
+
 def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = None, overwrite: bool = False) -> dict:
     """Convert the B41 map mod at `path` (a folder, or a .zip opened with modimport) into a B42 mod
     mods\\<mod_id> (default: the old id + "_B42"). Every B41 map folder of the mod is converted."""
@@ -255,23 +309,25 @@ def convert_map_mod(path: str, mod_id: str | None = None, name: str | None = Non
         old.rename(out)  # the program was closed between the two renames
     if out.exists() and not overwrite:
         raise FileExistsError(f"Мод {out} уже є (overwrite=True, щоб замінити)")
+    if out.exists() and (held := _in_use(out)):  # said before the minutes of work, not after them
+        raise _busy(out, held)
     if new.exists():
         shutil.rmtree(new)
     try:
         report = _convert(root, c, b41, new, mod_id, name)
-        if out.exists():
-            if old.exists():
-                shutil.rmtree(old)
-            out.rename(old)
+        if old.exists():
+            shutil.rmtree(old)
         try:
-            new.rename(out)
-        except OSError:
-            if old.exists():
-                old.rename(out)
-            raise
+            _swap(new, out, old)
+        except OSError as e:
+            held = out.exists() and _in_use(out)
+            if not held:
+                raise
+            raise _busy(out, held) from e
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
+    shutil.rmtree(new, ignore_errors=True)  # the empty folders left when the old ones could not be moved
     if old.exists():
         shutil.rmtree(old, ignore_errors=True)
     return {**report, "mod": str(out)}
