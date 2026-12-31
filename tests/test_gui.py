@@ -23,5 +23,14 @@ class Alive(unittest.TestCase):
             self.assertFalse(gui._alive(4322))
 
 
+class CellsWithErrors(unittest.TestCase):
+    def test_the_list_of_errors_is_a_result(self):
+        self.assertIn(gui.ERRORS_TITLE, gui.RESULT_TITLES)  # or the program would wait for another window till the timeout
+        self.assertNotIn(gui.ERRORS_TITLE, gui.OK_TITLES)
+        d = mock.Mock()
+        d.descendants = lambda control_type: [mock.Mock(window_text=lambda t=t: t) for t in ("Cell 0,3: no tileset", "")]
+        self.assertEqual(gui._dialog_list(d), ["Cell 0,3: no tileset"])
+
+
 if __name__ == "__main__":
     unittest.main()

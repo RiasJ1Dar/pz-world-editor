@@ -181,10 +181,10 @@ def _put(src, dst):
 
 
 def add(profile: Path, mods: list[Path]) -> list[str]:
-    """Put mods into a test profile (those it has already stay as they are); their ids."""
+    """Put mods into a test profile, those it has already anew: they may have been saved again since; their ids."""
     for m in mods:
-        if not (profile / "mods" / m.name).exists():
-            shutil.copytree(m, profile / "mods" / m.name, copy_function=_put, ignore=_unused(m))
+        shutil.rmtree(profile / "mods" / m.name, ignore_errors=True)
+        shutil.copytree(m, profile / "mods" / m.name, copy_function=_put, ignore=_unused(m), dirs_exist_ok=True)
     return [mod_id(m) for m in mods]
 
 

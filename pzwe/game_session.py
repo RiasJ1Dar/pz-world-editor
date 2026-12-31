@@ -237,6 +237,33 @@ def _storage(profile: Path) -> list[Path]:
     return [profile / "mod_storage" / "pzmodprobe", profile / "Lua"]
 
 
+def _with_needed(found: list[Path], mod_id) -> list[Path]:
+    """The mods and those they require, the needed ones first. The game leaves out a mod whose require= it cannot find, with
+    its map and all, and says nothing."""
+    from . import objects, owntiles
+    given, out, lost = {mod_id(m): m for m in found}, [], []
+
+    def need(m: Path, way: tuple = ()) -> None:
+        if m in out or m in way:
+            return
+        for r in ",".join(owntiles._info(m).get("require", [])).split(","):
+            r = r.strip().lstrip("\\")
+            if not r:
+                continue
+            d = given.get(r) or objects.mods_here().get(r)
+            if d:
+                need(Path(d), (*way, m))
+            else:
+                lost.append(f"{r} ({m.name})")
+        out.append(m)
+    for m in found:
+        need(m)
+    if lost:
+        raise ValueError(f"Гра не ввімкне мод: на комп'ютері немає потрібних йому модів: {', '.join(dict.fromkeys(lost))}. "
+                         "Встановіть їх і повторіть")
+    return out
+
+
 def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: int = 420, lang: str = "EN",
           wait: bool = True, zombies: int = 6) -> dict:
     """Launch the game once with these mod folders. wait=True: return when the world is running (or on
@@ -247,7 +274,7 @@ def start(mods: list[str], x: int, y: int, z: int = 0, hour: int = 12, timeout: 
     bare = [Path(m).name for m in mods if not pz.find_mods([m])]
     if bare:  # the game would start without them and say nothing
         raise ValueError(f"Мод ще не збережено: {', '.join(bare)}. Натисніть «Зберегти мод» і повторіть")
-    found = pz.find_mods(mods)
+    found = _with_needed(pz.find_mods(mods), pz.mod_id)
     profile = (RUNS_DIR / f"worlded-session-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
     probe = RUNS_DIR / f"_session_{x}_{y}_{z}.lua"
     from . import newmap
@@ -401,7 +428,7 @@ def cmd(sid: str, command: str, timeout: float = 30) -> dict:
         for d in _storage(s["profile"]):
             f = d / "worlded_out.txt"
             if f.exists():
-                parts = f.read_text(encoding="utf-8", errors="replace").strip().split("\t", 2)
+                parts = f.read_text(encoding="utf-8", errors="replace").strip("\r\n").split("\t", 2)  # the answer may be empty
                 if len(parts) == 3 and parts[0] == str(n):
                     return {"ok": parts[1] == "ok", "answer": parts[2]}
         if not _alive(s):

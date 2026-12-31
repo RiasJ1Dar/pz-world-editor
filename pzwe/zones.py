@@ -546,7 +546,7 @@ def _pieces(rects) -> list[tuple]:
     return [(a, b, min(RECT_SIDE, x + w - a), min(RECT_SIDE, y + h - b)) for x, y, w, h in rects for a in range(x, x + w, RECT_SIDE) for b in range(y, y + h, RECT_SIDE)]
 
 
-def lua(p: dict) -> str:
+def lua(p: dict, mod_id: str = "") -> str:
     rows = []
     for q in _all(p):
         if q["type"] in (PATH, EAT, SLEEP):
@@ -556,7 +556,7 @@ def lua(p: dict) -> str:
             rows.append(f'    {{ name = {_lstr(q["name"])}, type = "{q["type"]}", x = {x}, y = {y}, z = {q.get("z", 0)}, '
                         f"w = {w}, h = {h}{car} }},")
     walks = [f'    {{ action = "{a}", animal = {_lstr(t)}, points = {{ {", ".join(str(v) for q in pts for v in q)} }} }},' for pts, a, t in animal_lines(p)]
-    text = LUA_TEMPLATE.replace("%ZONES%", "\n".join(rows))
+    text = LUA_TEMPLATE.replace("%ZONES%", "\n".join(rows)).replace("%KEPT%", _lstr(f"WorldEdZones.{mod_id}"))
     return text + PATHS_TEMPLATE.replace("%PATHS%", "\n".join(walks)) if walks else text
 
 
@@ -588,18 +588,31 @@ local function known(q)
     for i = 0, (all and all:size() or 0) - 1 do
         local v = all:get(i)
         if v:getType() == q.type and v:getName() == q.name and v:getX() == q.x and v:getY() == q.y
-            and v:getWidth() == q.w and v:getHeight() == q.h then return true end
+            and v:getWidth() == q.w and v:getHeight() == q.h then return v end
     end
-    return false
+    return nil
 end
 
+-- The world remembers the zones it has from this mod. One that is no longer in the list above leaves the world too.
 Events.OnLoadedMapZones.Add(function()
     if isClient() then return end
+    local kept, now, gone = ModData.getOrCreate(%KEPT%), {}, {}
     for _, q in ipairs(ZONES) do
-        if q.type ~= "ParkingStall" and not known(q) then
-            getWorld():registerZone(q.name, q.type, q.x, q.y, q.z, q.w, q.h)
+        if q.type ~= "ParkingStall" then
+            now[table.concat({ q.type, q.x, q.y, q.z, q.w, q.h, q.name }, "|")] =
+                { name = q.name, type = q.type, x = q.x, y = q.y, z = q.z, w = q.w, h = q.h }
+            if not known(q) then getWorld():registerZone(q.name, q.type, q.x, q.y, q.z, q.w, q.h) end
         end
     end
+    for k in pairs(kept) do
+        if not now[k] then gone[#gone + 1] = k end
+    end
+    for _, k in ipairs(gone) do
+        local v = known(kept[k])
+        if v then getWorld():getMetaGrid():removeZone(v) end
+        kept[k] = nil
+    end
+    for k, q in pairs(now) do kept[k] = q end
 end)
 '''
 
@@ -645,12 +658,15 @@ end)
 '''
 
 
+def file_of(root: Path, mod_id: str) -> Path:
+    return Path(root) / "42" / "media" / "lua" / "server" / mod_id / LUA_NAME
+
+
 def write(root: Path, mod_id: str, p: dict) -> str | None:
-    """Write (or remove when the project has none) the zones Lua of a mod folder."""
-    f = Path(root) / "42" / "media" / "lua" / "server" / mod_id / LUA_NAME
-    if not has_any(p):
-        f.unlink(missing_ok=True)
-        return None
+    """Write the zones Lua of a mod folder (none for a project that never had zones)."""
+    f = file_of(root, mod_id)
+    if not has_any(p) and not f.exists():
+        return None  # once written it stays, empty: worlds played with the old zones take them out by it
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(lua(p), encoding="utf-8", newline="\n")
+    f.write_text(lua(p, mod_id), encoding="utf-8", newline="\n")
     return str(f)

@@ -649,7 +649,10 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "На новому місці вже є будівля (кімнати: {})": "There is already a building at the new place (rooms: {0})",
     "Предмета {} у Workshop немає": "Item {0} is not in the Workshop",
     "Немає SteamCMD: {}": "No SteamCMD: {0}",
-    "Старий мод вимагав: {}. Ці моди теж мають бути під B42": "The old mod required: {0}. These mods must be for B42 too",
+    "Старий мод вимагав: {}. Ці моди теж мають бути під B42: без них гра не ввімкне мапу":
+        "The old mod required: {0}. These mods must be for B42 too: without them the game does not turn the map on",
+    "Гра не ввімкне мод: на комп'ютері немає потрібних йому модів: {}. Встановіть їх і повторіть":
+        "The game will not turn the mod on: mods it needs are not on this computer: {0}. Install them and try again",
     "Мод {} уже є (overwrite=True, щоб замінити)": "The mod {0} already exists (overwrite=True to replace it)",
     "Карта «{}» є в моді двічі: узято перший варіант": "The map “{0}” is in the mod twice: the first one is used",
     "Для {} у mod.info немає номера tiledef: допишіть його вручну": "mod.info has no tiledef number for {0}: add it by hand",

@@ -454,7 +454,8 @@ def save_project(p: dict, mods_dir: Path = MODS_DIR) -> dict:
     newmap.write(house_copy.map_dir(mod_id) if mods_dir == MODS_DIR else root / "42" / "media" / "maps" / mod_id, p)
     if not p.get("placements") and (p.get("moved") or p.get("demolished") or p.get("cleared") or p.get("new_map") or cellrules.has_any(p) or extras.has_any(p)
                                    or ground.has_any(p) or decor.has_any(p) or roads.has_any(p)
-                                   or zones.has_any(p) or spawns.has_any(p) or objects.has_any(p)
+                                   or zones.has_any(p) or zones.file_of(root, mod_id).exists()
+                                   or spawns.has_any(p) or objects.has_any(p)
                                    or owntiles.has_any(p)):
         # only map edits, extras (stashes, cars, safe zones, start point), game zones and/or spawn points
         info = root / "42" / "mod.info"

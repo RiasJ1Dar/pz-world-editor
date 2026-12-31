@@ -413,7 +413,7 @@ def _convert(root: Path, c: dict, b41: list, out: Path, mod_id: str, name: str |
             report["warnings"].append(f"Для {f.name} у mod.info немає номера tiledef: допишіть його вручну")
     req = info.get("require")
     if req:
-        report["warnings"].append(f"Старий мод вимагав: {req}. Ці моди теж мають бути під B42")
+        report["warnings"].append(f"Старий мод вимагав: {req}. Ці моди теж мають бути під B42: без них гра не ввімкне мапу")
     lines = [f"name={name or (info.get('name') or mod_id) + ' (B42)'}", f"id={mod_id}",
              f"description=Converted from the B41 map mod {info.get('id') or c['name']} by World Editor",
              "versionMin=42.0.0"]

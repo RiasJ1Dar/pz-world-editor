@@ -97,8 +97,15 @@ class Geometry(unittest.TestCase):
             s = f.read_text(encoding="utf-8")
             self.assertIn('x = 100, y = 100, z = 0, w = 9, h = 5, dir = "S", face = true', s)
             self.assertEqual(s.count('type = "ZombiesType"'), 2)
-            self.assertIsNone(zones.write(tmp, "T", {}))
-            self.assertFalse(f.exists())
+            self.assertIn('ModData.getOrCreate("WorldEdZones.T")', s)
+            # the last zone is taken out: the file stays, or worlds played with the zones would keep them for ever
+            self.assertEqual(zones.write(tmp, "T", {}), str(f))
+            s = f.read_text(encoding="utf-8")
+            self.assertNotIn("ZombiesType", s)
+            self.assertIn("removeZone", s)
+            r = subprocess.run([str(LUAC), "-p", str(f)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIsNone(zones.write(tmp, "Never", {}))  # never had any: no file
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -182,6 +189,8 @@ class Project(unittest.TestCase):
         self.assertNotIn("game_zones", E.zone_remove(M, 0))
         with self.assertRaises(ValueError):
             E.zone_remove(M, 0)
+        E.project_build(M)  # nothing is left in the project, and the mod still tells the played worlds so
+        self.assertNotIn("Army", f.read_text(encoding="utf-8"))
 
     def test_game_check_button(self):
         """«Перевірити в грі» with zones only (the game itself is replaced by its answer)."""

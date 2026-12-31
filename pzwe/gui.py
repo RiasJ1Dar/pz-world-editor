@@ -25,7 +25,8 @@ from .config import EDITOR_LOGS, WORLDED_EXE, check_writable
 
 MAIN_TITLE = re.compile(r".* - PZWorldEd")
 OK_TITLES = ("Generate Lot Files", "Mod Export Complete")
-RESULT_TITLES = OK_TITLES + ("Lot Generation Failed!", "Lot Generation Error", "Missing TMX References",
+ERRORS_TITLE = "Generate Lots Errors"  # some cells were made and some were not: a list, one line for each that was not
+RESULT_TITLES = OK_TITLES + (ERRORS_TITLE, "Lot Generation Failed!", "Lot Generation Error", "Missing TMX References",
                              "Mod Export Failed!", "Invalid Hole Fill Tile", "Missing References Removed")
 
 
@@ -171,6 +172,10 @@ def _dialog_text(d) -> str:
     return "\n".join(parts)
 
 
+def _dialog_list(d) -> list[str]:
+    return [t for c in d.descendants(control_type="ListItem") if (t := c.window_text())]
+
+
 def _press(d, names, main_handle=None) -> bool:
     for b in d.descendants(control_type="Button"):
         if b.window_text() in names:
@@ -232,6 +237,10 @@ def generate_lots(pzw_path: str, export_dir: str, timeout: int = 1800, keep_open
         text = _dialog_text(box)
         steps.append(f"result {time.time() - t0:.0f}s")
         result.update({"ok": title in OK_TITLES, "message_title": title, "message": text})
+        if title == ERRORS_TITLE:
+            result["errors"] = _dialog_list(box)[:50]
+            result["hint"] = ("the cells named in errors were not written, the others were; a missing tileset means that the "
+                              "building or cell uses tiles that WorldEd does not find in the game: change or remove it")
         if title == "Missing TMX References":
             result["hint"] = "the project points to .tmx files that do not exist; fix the cells (world_cell) first"
             _press(box, ("Cancel",), main.handle)
