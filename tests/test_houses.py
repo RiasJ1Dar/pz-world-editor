@@ -284,6 +284,12 @@ class Second(unittest.TestCase):
                          ["walls_exterior_house_01_16", "floors_interior_tilesandwood_01_42"])
         self.assertEqual(house_copy._solid(["walls_exterior_house_01_24"], True, False), ["walls_exterior_house_01_24"])  # the other wall keeps its window
 
+    def test_a_balcony_against_the_rooms_next_door_has_a_wall(self):
+        from pzwe import house_copy
+        floor, north, west, window = "floors_exterior_tilesandstone_01_3", "walls_exterior_house_01_17", "walls_exterior_house_01_16", "walls_exterior_house_01_24"
+        self.assertEqual(house_copy._walled([floor, north], [window]), [floor, north, west])
+        self.assertEqual(house_copy._walled([floor, west], [west]), [floor, west])
+
     def test_a_fence_along_a_slanting_street_is_whole(self):
         n = 256
         taken = [bytearray(n) for _ in range(n)]

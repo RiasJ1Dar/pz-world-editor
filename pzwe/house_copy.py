@@ -247,6 +247,18 @@ def _solid(tiles: list[str], north: bool, west: bool) -> list[str]:
     return out
 
 
+def _walled(tiles: list[str], his: list[str], solid: bool = True) -> list[str]:
+    """A square of one house with the outer wall of the house beside it, where it has none of its own on that side: a balcony or a flat roof
+    against the rooms next door would be a hole in them. solid: without its windows and doors."""
+    has = [tileprops.props(t) for t in tiles]
+    if any(k in p for p in has for k in CORNERS[:2]):
+        return tiles
+    for side in "NW":
+        if not any(k in p for p in has for k in EDGES[side]):
+            tiles = tiles + [t for t in (_solid(his, side == "N", side == "W") if solid else his) if any(k in tileprops.props(t) for k in EDGES[side])]
+    return tiles
+
+
 def _shared(tiles: list[str], north: bool, west: bool) -> list[str]:
     """What of a square of a neighbour's room belongs to the house beside it too: the wall between them, not the floor and furniture."""
     if not north and not west:
@@ -447,6 +459,13 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
     dhdr.min_level, dhdr.max_level = mn, mx
     known = set(dhdr.tiles)
     shafts = {k[:2] for k in plans.View(pl).shafts() if k[2] == 0}
+
+    def add(tiles: list[str]) -> None:
+        for t in tiles:
+            if t not in known:
+                dhdr.tiles.append(t)
+                known.add(t)
+
     grass = _ground_tile(dpack, x0 + ox, y0 + oy, x0 + ox + w, y0 + oy + h)
     blind = [{(x0 + i, y0 + j) for i, j in side} for side in mv.get("blind", ((), ()))]
     squares = cut = 0
@@ -467,12 +486,22 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
             for z in range(mn, mx + 1):
                 e = _get(dpack, lx, ly, z)
                 new = b["squares"].get((*q, z))
-                if not new and not (e and z >= 0) or z and mv.get("lot") and _others(dpack, lx, ly, z, bool(new and new[0] >= 0)):
+                if not new and not (e and z >= 0):
+                    continue
+                if z and mv.get("lot") and _others(dpack, lx, ly, z, bool(new and new[0] >= 0)):
+                    if new and z > 0 and (more := _walled(e[1], new[1], e[0] >= 0)) != e[1]:
+                        add(more)
+                        _set(dpack, lx, ly, z, (e[0], more))
                     continue
                 room, tiles = (first + new[0] if new and new[0] >= 0 and home else -1), list(new[1]) if new else []
                 if new and z >= 0 and (q in blind[0] or q in blind[1]):
                     tiles = _solid(tiles, q in blind[1], q in blind[0])
+                if new and e and z >= 0 and mv.get("lot"):
+                    tiles = _walled(tiles, e[1], new[0] >= 0)
                 if z == 0 and new and new[0] < 0 and e and e[0] >= 0 and mv.get("lot"):
+                    if (more := _walled(e[1], new[1])) != e[1]:
+                        add(more)
+                        _set(dpack, lx, ly, z, (e[0], more))
                     continue  # the floor of the house next door
                 if z == 0:
                     if q in shafts:
@@ -496,10 +525,7 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
                     continue
                 squares += bool(new)
                 _set(dpack, lx, ly, z, (room, tiles) if tiles or z == 0 else None)
-                for t in tiles:
-                    if t not in known:
-                        dhdr.tiles.append(t)
-                        known.add(t)
+                add(tiles)
     return {"squares": squares, "trees_cut": cut, "rooms": len(b["rooms"])}
 
 
