@@ -1633,6 +1633,12 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                      "rich": sum(h.get("wealth") == "rich" for h in out["houses"]), "poor": sum(h.get("wealth") == "poor" for h in out["houses"])}
 
 
+def _common(a, b) -> float:
+    """The share of the ground two boxes with one middle have in common: a square more is nothing for a house and a third of a shed."""
+    both = min(a[0], b[0]) * min(a[1], b[1])
+    return both / (a[0] * a[1] + b[0] * b[1] - both)
+
+
 def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y0, rnd) -> bool:
     """A building as the map has it: a house of the game when one fits to a square, else one drawn after the outline."""
     use = serve[0] if serve else kind
@@ -1642,7 +1648,7 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
             pools[use] = [{**q, "used": Used()} for v in (district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd.of(use), want=40, suits=needs.suits(use)) if serve else
                                                      district._pool(POOLS[kind], [1, 8], rnd.of(kind), want=40)).values() for q in v]
         share = len(shape) / (box[2] * box[3]) if shape else 1
-        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and q["used"][Used.cell(*box[:2])] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
+        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and _common(q["box"][2:], box[2:]) > .76 and q["used"][Used.cell(*box[:2])] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
                 and abs(q["area"] / max(1, q["floors"]) / (q["box"][2] * q["box"][3]) - share) < .14]
         if kind == "home" and not serve and like and rnd.random() > .2:  # the houses of the game have no cellar, ours nearly always do
             like = []
