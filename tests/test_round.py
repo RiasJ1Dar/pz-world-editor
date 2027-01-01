@@ -1,5 +1,6 @@
 """A street of a real town goes round the houses it was drawn over, and only there."""
 import math
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -70,6 +71,45 @@ class Round(unittest.TestCase):
         for way in ([(0, 3), (299, 3)], [(-20, 100), (320, 100)], [(150, 100)], [(150, 100), (150, 100)]):
             got = self.go([way], [ring(140, 1, 12, 8), ring(290, 96, 12, 8), ring(-5, 96, 12, 8)])
             self.assertEqual((got[0][0], got[0][-1]), (way[0], way[-1]))
+
+
+    def test_two_streets_do_not_become_one(self):
+        box = lambda x, y, x2, y2: ring(x, y, x2 - x, y2 - y)  # noqa: E731
+        for ways, rings, half in (
+                ([[(20, 100), (280, 100)], [(20, 80), (280, 80)]], [box(140, 97, 160, 125)], 3),
+                ([[(10, 100), (290, 100)], [(10, 120), (290, 120)]], [box(140, 80, 160, 106), box(140, 114, 160, 139)], 4),
+                ([[(10, 100), (290, 100)], [(10, 118), (290, 118)]], [box(140, 95, 152, 105), box(140, 114, 152, 124)], 4)):
+            a, b = self.go(ways, rings, [half] * 2)
+            at = lambda w, x: next(p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0]) for p, q in zip(w, w[1:]) if p[0] <= x <= q[0] and p[0] < q[0])  # noqa: E731
+            self.assertGreaterEqual(min(abs(at(a, x) - at(b, x)) for x in range(20, 280)), 2 * half)
+
+    def test_an_end_stays(self):
+        way = [(20, 100), (280, 100)]
+        got = self.go([way], [ring(240, 98, 15, 18)], [6])[0]
+        self.assertEqual((got[0], got[-1]), (way[0], way[-1]))
+
+    def test_a_wide_street_keeps_its_edge_out_of_the_water(self):
+        got = self.go([[(20, 100), (280, 100)]], [ring(130, 102, 40, 28)], [6], wet=lambda x, y: y < 90)[0]
+        self.assertGreaterEqual(min(y for _, y in got) - 6, 89)
+
+    def test_no_loops_whatever_stands_there(self):
+        rnd, moved = random.Random(5), 0
+
+        def cross(a, b, c, d):
+            side = lambda p, q, r: (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])  # noqa: E731
+            return side(a, b, c) * side(a, b, d) < -1e-6 and side(c, d, a) * side(c, d, b) < -1e-6
+        for _ in range(250):
+            turn, half = math.radians(rnd.randint(20, 130)) * rnd.choice((-1, 1)), rnd.choice((3, 4, 6, 8))
+            way = [(60, 150), (150, 150), (150 + 90 * math.cos(turn), 150 + 90 * math.sin(turn))]
+            rings = [ring(rnd.randint(100, 190), rnd.randint(110, 180), rnd.randint(4, 20), rnd.randint(4, 20)) for _ in range(rnd.randint(1, 4))]
+            got = self.go([way], rings, [half])[0]
+            moved += got != way
+            self.assertTrue(all(math.isfinite(v) for p in got for v in p))
+            self.assertFalse([1 for i in range(len(got) - 1) for j in range(i + 2, len(got) - 1) if cross(*got[i:i + 2], *got[j:j + 2])], (way, rings, half))
+            for p in got:  # nowhere far from where it was
+                self.assertLess(min(math.dist(p, (a[0] + (b[0] - a[0]) * k / 90, a[1] + (b[1] - a[1]) * k / 90)) for a, b in zip(way, way[1:]) for k in range(91)),
+                                realmap.ROUND + 1)
+        self.assertGreater(moved, 60)
 
 
 if __name__ == "__main__":
