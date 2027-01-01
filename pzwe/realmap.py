@@ -1602,20 +1602,38 @@ GUESS = "worlded:floors"  # floors of a block nobody has counted, from the block
 YARD = "worlded:yard"  # the building goes all round a yard
 RING = "worlded:ring"  # the outline of a block of flats or a big hall as the map has it
 WORK = "worlded:works"  # seen by the satellites: "yes" a building where nobody lives, "no" one with homes
+STALLS = "worlded:stalls"  # it stands on the ground of a market: people trade in it, whatever it is called
 BOOTHS = "worlded:booths"  # a trading row: the booths of the market it is made of, [(which building of the data, its outline)], and what they sell
 TRUE = "worlded:true"  # the outlines as the map has them: the ground a building leaves to its neighbours
 AT_HOME = 2.6  # squares: a building that loses a strip to a street or a neighbour gets smaller, its middle goes no further than this
 LONG = 40  # squares: a plain building longer than this and really slanting, whose ends leave its place when it is turned straight, is built in steps
 SLANT = 12  # degrees
 AGAIN = 2  # times the houses that are aside are placed anew
+TRADE = {"yes", "retail", "commercial", "kiosk", "shop", "supermarket", "garage", "garages", "shed", "hut", "container"}
 MARKET = {"retail", "kiosk", "shop", "supermarket", "commercial"}  # a tiny one of these wall to wall with others is a booth of a market
+GOODS = 6  # kinds of shops in one row of a market at the most
 SCRAP = 2  # squares: the least side of a house
 TOWER = 32  # squares: the longest side of a block of flats with one stairwell or two
 
 
+def _traders(homes: list, belts: list, scale: float) -> list:
+    """The low buildings on the ground of a market, which the map calls garages or only buildings, as shops with the tag STALLS."""
+    grounds = [(rings, outline._box([p for g in rings for p in g])) for rings, _, q in belts if q.get("amenity") == "marketplace" and 200 < _area(rings) * scale * scale < 300000]
+    out = []
+    for ring, t in homes:
+        if grounds and t["building"] in TRADE and not any(t.get(k) for k in ("healthcare", "office", "craft", "leisure", "tourism", "man_made", "religion", "historic")) \
+                and t.get("amenity", "marketplace") == "marketplace" and not re.fullmatch(r"[3-9]|\d\d+", t.get("building:levels", "")) and needs.of(t) not in needs.HEAVY:
+            mid = outline._centre(ring)
+            if any(b[0] <= mid[0] <= b[2] and b[1] <= mid[1] <= b[3] and any(_inside(mid, g) for g in rings) for rings, b in grounds):
+                t = {**t, "building": "retail", STALLS: "yes"}
+        out.append((ring, t))
+    return out
+
+
 def _market(homes: list, scale: float) -> list:
     """The booths of a market that stand wall to wall as trading rows a person can walk through (outline.market)."""
-    some = [i for i, (r, t) in enumerate(homes) if t["building"] in MARKET and _area([r]) * scale * scale <= outline.STALL and len(r) > 3]
+    some = [i for i, (r, t) in enumerate(homes) if len(r) > 3 and t["building"] in MARKET
+            and _area([r]) * scale * scale <= (75 if STALLS in t and t.get("building:levels", "1") == "1" else outline.STALL)]
     rows, gone = [], set()
     for ring, which in outline.market([homes[i][0] for i in some]):
         which = [some[i] for i in which]
@@ -1751,6 +1769,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         plain = sum(said) < .5 * len(said)
     else:  # where the blocks are marked as blocks, the rest are none
         plain = village or len(blocks) >= 5
+    homes = _traders(homes, belts, scale)
     use_at = _beside(homes, use_at) + _grounds(homes, belts, use_at)
     done: set = set()
     at: dict = {}  # what lies near: a city has thousands of both
@@ -1783,7 +1802,8 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         w, h = c - a, d - b
         t = {**t, TRUE: [ring]}
         shape, (booths, sold) = None, t.pop(BOOTHS, ((), ()))
-        serve = sorted(dict.fromkeys([*serve, *sold]), key=lambda q: q not in needs.MAIN)[:3] if booths else serve
+        trade = bool(booths) or STALLS in t
+        serve = sorted(dict.fromkeys([*serve, *sold]), key=lambda q: q not in needs.MAIN)[:GOODS] if trade else serve
         if exact:
             mx, my, w, h, shape = outline.fit(straight[nth], .2 if YARD in t else .4)
             a, b = mx - w / 2, my - h / 2
@@ -1814,13 +1834,20 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             kind = "flats"
         if kind == "flats" and not fl and (GUESS in t or area * scale * scale > 260):
             fl = int(t.get(GUESS, usual))
+        if trade:
+            kind, fl = "shop", fl or 1
         own = kind in OWN and fl > 2 and min(w, h) > 6.5 and max(w, h) > 9
         longest = 70 if kind == "flats" or not exact and own else plangen.BIG if exact and kind != "home" else 26 if exact else {"home": 17, "flats": 30, "shed": 12}.get(kind, 45)
         k = max(1, round(max(w, h) / longest)) if max(w, h) > 1.4 * longest else 1  # a terrace: several houses in a row
         luck.at(a, b)
         rich = wealth(t, kind, fl, luck) if m["real"].get("wealth", True) else ""
-        if kind == "shop" and not serve:
-            serve = list(dict.fromkeys(needs.usual(luck) for _ in range(min(3, int(max(w, h)) // plangen.STALL or 1) if booths else 1))) if PIECE not in t and (t.get("shop") or t["building"] in BUILDING["shop"]) and m["real"].get("supply", True) else []
+        if trade and m["real"].get("supply", True):  # a market sells everything by turns
+            many = max(1, min(GOODS, int(max(w, h)) // (plangen.STALL if min(w, h) < 5.5 else 10)))
+            for _ in range(40):
+                if len(serve) < many and (more := needs.usual(luck)) not in serve:
+                    serve.append(more)
+        elif kind == "shop" and not serve:
+            serve = [needs.usual(luck)] if PIECE not in t and (t.get("shop") or t["building"] in BUILDING["shop"]) and m["real"].get("supply", True) else []
         if kind == "flats" and fl > 2:
             serve = [q for q in serve if q not in needs.HEAVY]
             homely += round(w * h * fl * scale * scale / 90)
@@ -2636,7 +2663,7 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
                     break
                 much, x, y, w, h = better
             x, y = x + a, y + b
-            if _own(out, plans_, "+".join([what, *(serve if not done else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False):
+            if _own(out, plans_, "+".join([what, *(serve if not done or _shops(serve) else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False):
                 done += 1
             left -= {(u, v) for u in range(x - 1, x + w + 1) for v in range(y - 1, y + h + 1)}
     for x, y in paths:
@@ -2713,7 +2740,7 @@ def _carve(out: dict, plans_: dict, name: str, fl: int, box: tuple, shape: froze
             break
         left -= {(u, v) for u in range(i - 2, i + a + 2) for v in range(j - 2, j + b + 2)}
         spot = (x + i, y + j, a, b - 1) if kind == "flats" and a >= b else (x + i, y + j, a - 1, b) if kind == "flats" else (x + i, y + j, a, b)  # room for the balconies
-        if _own(out, plans_, "+".join([kind, *(serve if not done else [])]), fl, spot, taken, n, x0, y0, None, rnd, False):
+        if _own(out, plans_, "+".join([kind, *(serve if not done or _shops(serve) else [])]), fl, spot, taken, n, x0, y0, None, rnd, False):
             done += a * b
     return done > 0
 
@@ -2878,6 +2905,11 @@ def _tries(losses: tuple, reach: int = 7) -> list[tuple[int, int, int]]:
     return [q[1:] for q in sorted((math.hypot(i, j) + v / 2, nth, i, j) for nth, v in enumerate(losses) for i, j in ASIDE if i * i + j * j <= reach * reach)]
 
 
+def _shops(serve: list) -> bool:
+    """Several shops: each part of their building has them. A post office or a school is only in one."""
+    return len(serve) > 1 and set(serve) <= set(needs.USUAL)
+
+
 def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n: int, x0: int, y0: int,
          shape: frozenset | None = None, rnd: random.Random | None = None, halves: bool = True, reach: float = 7) -> bool:
     """A building drawn to the size of the real one, its front to the nearest street. Here only its size and place; make() draws it.
@@ -2895,6 +2927,9 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
     if shape and kind.split("+")[0] == "flats":  # a block of flats round a corner: _carve makes one for each side of it
         return False
     free = rnd is not None and kind.split("+")[0] not in ("flats", "boxes")  # its front may be any side
+    what, *sells = kind.split("+")
+    if free and _in_a_row(OWN.get(what, what), len(sells), round(max(w, h)), round(min(w, h)), fl):
+        free = False  # each shop of a row has its door on the long side, even when the end is nearer to the street
     far = {s: _far(box, s, taken, n) for s in ("snew" if free else "sn" if wide else "ew")}
     side = min(far, key=lambda s: (far[s] is None, far[s] or 0))
     wide = side in "sn"
