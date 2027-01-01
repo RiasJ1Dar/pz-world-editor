@@ -2012,6 +2012,18 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             return
         _settle(out, got, taken, x0, y0)
 
+    def boxed(h: dict, box: tuple) -> None:
+        """Such a house as this one, but in just this box."""
+        rnd.at(*box[:2])
+        kind, paths = "flats" if h["own"][0].split("+")[0] in ("flats", OWN["flats"]) else h["type"], _paths_under(box, None, taken, n)
+        for x, y in paths:
+            taken[y][x] = 0
+        if kind == "flats" and h["own"][0].startswith("flats") and h["floors"] > 1:  # its balconies take a row
+            box = (*box[:2], box[2], box[3] - 1) if box[2] >= box[3] else (*box[:2], box[2] - 1, box[3])
+        _own(out, plans_, "+".join([kind, *filter(None, h.get("need", "").split("+"))]), h["floors"], box, taken, n, x0, y0, None, rnd, False, 0)
+        for x, y in paths:
+            taken[y][x] = taken[y][x] or 4
+
     def small(i: int) -> None:
         """A smaller house as near as there is room for it. Only one that serves nothing may become a shed, and one that is drawn
         twice on the map stands already."""
@@ -2038,7 +2050,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         given.append([q[k:] for q, k in zip(lists, was)])
     if exact:
         settled = True
-        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]))
+        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, boxed, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]))
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
     _draw_soon(plans_)
@@ -2066,7 +2078,7 @@ OUT = .9  # what a square of a house outside the building costs, when one inside
 FIRST = 2  # how often those that are still bad are placed before their neighbours
 
 
-def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clear: list, taken: list, n: int, x0: int, y0: int,
+def _again(out: dict, plans_: dict, given: list, spots: list, place, small, boxed, clear: list, taken: list, n: int, x0: int, y0: int,
            main: frozenset = frozenset()) -> None:
     """main: the buildings that serve something (a shop, a school), which must not be lost for others.
     Houses are placed one by one, so an early one may take the ground where the next belongs. Once all of them stand, the neighbours
@@ -2327,6 +2339,80 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clea
         else:
             for j, q in old.items():
                 give(j, q)
+    # what is still unlike its building takes the free ground that is its own: a wall goes out to the street, or in from it
+    for i in range(len(given)):
+        if not spots[i] or not given[i][0] or not all(h.get("own") for h in given[i][0]) or (before := worth(i)) >= LIKE - .02:
+            continue
+        was = lift(i)
+        boxes = [(h["bbox"][0] - x0, h["bbox"][1] - y0, *h["bbox"][2:]) for h in was[0]]
+        flats = [h["own"][0].startswith("flats") for h in was[0]]
+        (x, y, w, h), shape = spots[i]
+        new = max((_grown(boxes, (x + u, y + v, w, h), shape, taken, n, flats) for u, v in ((0, 0), (-2, 0), (2, 0), (0, -2), (0, 2))),
+                  key=lambda q: _like([{"bbox": (b[0] + x0, b[1] + y0, *b[2:])} for b in q], *spots[i], x0, y0))
+        if new != boxes:
+            anew(i, lambda i: [boxed(h, box) for h, box in zip(was[0], new)])
+            if worth(i) > before + .03 and len(given[i][0]) == len(boxes):
+                continue
+            lift(i)
+        give(i, was)
+
+
+OUTER = [(*((-k, 0, k, 0), (0, 0, k, 0), (0, -k, 0, k), (0, 0, 0, k))[i], ) for k in (1, 2, 4) for i in range(4)]
+WALLS = [*OUTER, (1, 0, -1, 0), (0, 0, -1, 0), (0, 1, 0, -1), (0, 0, 0, -1), (1, 0, 0, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, -1, 0, 0)]
+
+
+def _grown(boxes: list, box: tuple, shape: frozenset | None, taken: list, n: int, flats: list) -> list:
+    """These straight boxes with their walls moved, one wall at a time, so that together they cover the ground of a building better:
+    never over what is taken. flats: which of them are blocks of flats, that cannot be as deep as one likes."""
+    x, y, w, h = (round(q) for q in box)
+    a, b = max(2, min(x, *(q[0] for q in boxes)) - 3), max(2, min(y, *(q[1] for q in boxes)) - 3)
+    c, d = min(n - 2, max(x + w, *(q[0] + q[2] for q in boxes)) + 3), min(n - 2, max(y + h, *(q[1] + q[3] for q in boxes)) + 3)
+    if c - a < 8 or d - b < 8:
+        return boxes
+    own = {(x + i, y + j) for i, j in shape} if shape else None
+    big = len(shape) if shape else w * h
+    full = _sums([[v not in (0, 4) for v in taken[j][a:c]] for j in range(b, d)])
+    mine = _sums([[(i, j) in own if own else x <= i < x + w and y <= j < y + h for i in range(a, c)] for j in range(b, d)])
+
+    def on(what: list, x: int, y: int, w: int, h: int) -> int:
+        x, y = x - a, y - b
+        return what[y + h][x + w] - what[y + h][x] - what[y][x + w] + what[y][x]
+
+    def can(k: int, q: tuple, among: list) -> bool:
+        x, y, w, h = q
+        if x <= a or y <= b or x + w >= c or y + h >= d or min(w, h) < SCRAP or max(w, h) > plangen.BIG or on(full, x - 1, y - 1, w + 2, h + 2):
+            return False
+        if flats[k] and not (max(w, h) >= plangen.BLOCK_W[0] and plangen.BLOCK_H[0] < min(w, h) < plangen.BLOCK_H[1]):
+            return False
+        return all(i == k or x > o[0] + o[2] or o[0] > x + w or y > o[1] + o[3] or o[1] > y + h for i, o in enumerate(among))
+
+    def climb(now: list) -> tuple:
+        both, many = [on(mine, *q) for q in now], [q[2] * q[3] for q in now]
+        worth = sum(both) / (big + sum(many) - sum(both))
+        while True:
+            best = None
+            for k, q in enumerate(now):
+                for step in WALLS:
+                    new = tuple(u + v for u, v in zip(q, step))
+                    if new[2] < 1 or new[3] < 1 or not can(k, new, now):
+                        continue
+                    its, more = on(mine, *new), new[2] * new[3] - many[k]
+                    if more > 0 and its - both[k] < .5 * more:  # mostly ground of others: bigger, but not truer
+                        continue
+                    common = sum(both) - both[k] + its
+                    much = common / (big + sum(many) - many[k] + new[2] * new[3] - common)
+                    if much > (best[0] if best else worth) + 1e-9:
+                        best = much, k, new
+            if not best:
+                return worth, now
+            worth, k, new = best
+            now = [*now[:k], new, *now[k + 1:]]
+            both[k], many[k] = on(mine, *new), new[2] * new[3]
+    starts = [boxes] if all(can(k, q, boxes) for k, q in enumerate(boxes)) else []
+    if len(boxes) == 1:  # one house may as well begin somewhere else on its ground
+        u, v = (11, 9) if flats[0] and w >= h else (9, 11) if flats[0] else (5, 5)
+        starts += [[q] for i in range(5) for j in range(5) if can(0, q := (x + (w - u) * i // 4, y + (h - v) * j // 4, u, v), [])]
+    return max(map(climb, starts), key=lambda q: q[0])[1] if starts else boxes
 
 
 SHOVE = 3  # squares a house may step back for its neighbour
@@ -2523,6 +2609,8 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
     if kind == "shed" and tag == "garages":
         kind = "boxes"
     name = "+".join([kind if kind in OWN else "shop", *serve])
+    if kind == "flats" and min(box[2:]) < 7:  # a wing too narrow for flats: rooms of another house as high, not a block twice as wide
+        name = "+".join(["home" if fl < 4 else "office", *serve])
     ways = [(box, shape)]
     if name.startswith("flats"):  # an outline too thin or too jagged for rooms: a plain block of the same length
         x, y, w, h = box
@@ -2671,7 +2759,7 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
                     break
                 much, x, y, w, h = better
             x, y = x + a, y + b
-            if _own(out, plans_, "+".join([what, *(serve if not done or _shops(serve) else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False):
+            if _own(out, plans_, "+".join([what, *(serve if not done or _shops(serve) else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False, 1.5):
                 done += 1
             left -= {(u, v) for u in range(x - 1, x + w + 1) for v in range(y - 1, y + h + 1)}
     for x, y in paths:
@@ -2743,12 +2831,12 @@ def _carve(out: dict, plans_: dict, name: str, fl: int, box: tuple, shape: froze
         fits = [(i, j, min(a, plangen.BIG), min(b, plangen.BIG)) for i, j, a, b in roofs.wings(left) if min(a, b) >= lo and (kind != "flats" or max(a, b) >= plangen.BLOCK_W[0])]
         if not fits:
             break
-        i, j, a, b = max(fits, key=lambda q: min(q[2:]) * max(q[2:]) if kind != "flats" else min(20, min(q[2:])) * max(q[2:]))
+        i, j, a, b = max(fits, key=lambda q: min(q[2:]) * max(q[2:]) ** (1.5 if max(w, h) > 6 * min(w, h) else 1) if kind != "flats" else min(20, min(q[2:])) * max(q[2:]))
         if done and a * b < max(20, .06 * all_):
             break
         left -= {(u, v) for u in range(i - 2, i + a + 2) for v in range(j - 2, j + b + 2)}
         spot = (x + i, y + j, a, b - 1) if kind == "flats" and a >= b else (x + i, y + j, a - 1, b) if kind == "flats" else (x + i, y + j, a, b)  # room for the balconies
-        if _own(out, plans_, "+".join([kind, *(serve if not done or _shops(serve) else [])]), fl, spot, taken, n, x0, y0, None, rnd, False):
+        if _own(out, plans_, "+".join([kind, *(serve if not done or _shops(serve) else [])]), fl, spot, taken, n, x0, y0, None, rnd, False, 1.5):  # where it was found free, in line with the others
             done += a * b
     return done > 0
 

@@ -240,6 +240,22 @@ class Second(unittest.TestCase):
             far = math.dist((100, 100), b)
             self.assertLess(max(abs((b[0] - 100) * (100 - y) - (100 - x) * (b[1] - 100)) / far for x, y in line), 4.6)
 
+    def test_a_house_takes_the_free_ground_that_is_its_own(self):
+        n = 128
+        taken = [bytearray(n) for _ in range(n)]
+        for y in range(n):
+            taken[y][70:] = b"\1" * (n - 70)  # a street over the east end of its ground
+        (x, y, w, h), = realmap._grown([(44, 44, 6, 6)], (40, 40, 40, 20), None, taken, n, [False])
+        self.assertEqual((x, y, w, h), (40, 40, 29, 20))  # up to the street with a square between
+        for k in range(36, 64):
+            taken[k][50] = 2  # a neighbour's wall goes through: the bigger half, and never through the wall
+        (x, y, w, h), = realmap._grown([(44, 44, 5, 5)], (40, 40, 40, 20), None, taken, n, [False])
+        self.assertEqual((x, y, w, h), (52, 40, 17, 20))
+        two = realmap._grown([(40, 40, 6, 6), (54, 40, 6, 6)], (40, 40, 40, 20), None, taken, n, [False, False])
+        self.assertEqual(two, [(40, 40, 9, 20), (52, 40, 17, 20)])
+        (_, _, w, h), = realmap._grown([(54, 42, 12, 10)], (52, 40, 30, 5), None, taken, n, [True])
+        self.assertGreater(min(w, h), 8)  # a block of flats does not get thinner than its rooms
+
     def test_a_fence_along_a_slanting_street_is_whole(self):
         n = 256
         taken = [bytearray(n) for _ in range(n)]
