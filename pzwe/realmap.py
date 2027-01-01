@@ -2635,7 +2635,13 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
             mine = _sums([[1 if (x, y) in left else 0 for x in range(a, c)] for y in range(b, d)])
             best = None
             for w, h in ((u, v) if flat else (v, u) for u in long for v in deep if v <= u for flat in ((True, False) if u != v else (True,))):
+                if best is not None and w * h <= best[0] or min(w * h, len(left)) * (1 + OUT) - OUT * w * h <= .25 * w * h:
+                    continue  # not even a full one is good enough
                 for y in range(1, d - b - h - 1, 2):
+                    most = min(w * h, mine[y + h][-1] - mine[y][-1])  # no more than lies in these rows
+                    much = most - OUT * (w * h - most)
+                    if not much > .25 * w * h or best is not None and not much > best[0]:
+                        continue
                     col = list(map(sub, mine[y + h], mine[y]))
                     gots = list(map(sub, col[1 + w:c - a - 1:2], col[1:c - a - w - 1:2]))
                     most = max(gots, default=0)
