@@ -902,6 +902,8 @@ def compose(p: dict, dcx: int, dcy: int, map_folder: str = "Muldraugh, KY", whol
     gone, areas = [d for d in p.get("demolished", []) if d["cell"] == here], [a for a in p.get("cleared", []) if here in a["cells"]]
     world = basecell.world(whole, map_folder)
     dhdr, dpack = lotbin.load(basecell.folder(world, dcx, dcy), dcx, dcy)
+    if whole.get("new_map"):  # a town of many cells, each saved over this one
+        lotbin.note_flags(basecell.folder(world, dcx, dcy), dcx, dcy, dhdr, dpack)
     if (whole.get("new_map") or {}).get("city") and (dcx, dcy) in newmap.own_cells(whole):
         dhdr.density_text = lotsrc.density_text(bytes(1024))  # crowd.write counts the zombies at the end
     did = {"dem": _demolish(dhdr, dpack, dcx, dcy, gone, map_folder) if gone else {"squares": 0}, "cut": _clear(dpack, dcx, dcy, areas) if areas else {"removed": 0},

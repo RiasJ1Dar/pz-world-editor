@@ -359,9 +359,20 @@ def complete(have: set[tuple[int, int]], wanted: set[tuple[int, int]] = frozense
     return out
 
 
-@lru_cache(maxsize=16)
-def _flags_of(directory: str, cx: int, cy: int, _stamp: int) -> list[bytes]:
-    return nav_flags(*load(directory, cx, cy))
+_flags: dict[tuple, list[bytes]] = {}  # those of the cells read last, as they are on the disk
+
+
+def note_flags(directory, cx: int, cy: int, h: Header, p: Pack) -> None:
+    """For who has just read a cell and is going to change it and save(base=) it: the cell need not be read once more for its flags."""
+    key = str(directory), cx, cy, (Path(directory) / names(cx, cy)["pack"]).stat().st_mtime_ns
+    if key not in _flags:
+        _flags[key] = nav_flags(h, p)
+        while len(_flags) > 16:
+            del _flags[next(iter(_flags))]
+
+
+def _flags_of(directory: str, cx: int, cy: int, stamp: int) -> list[bytes]:
+    return _flags.get((directory, cx, cy, stamp)) or nav_flags(*load(directory, cx, cy))
 
 
 def save(directory, cx: int, cy: int, h: Header, p: Pack, base=None) -> dict:
