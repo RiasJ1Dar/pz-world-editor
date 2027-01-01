@@ -70,6 +70,22 @@ class Messages(unittest.TestCase):
         self.assertIn("Підготувати", str(e.exception))
         self.assertIn("Prepare", i18n_en.tr(str(e.exception)))
 
+    def test_no_tiles_is_said_before_the_work(self):
+        import tempfile
+        from unittest import mock
+
+        from pzwe import editor_api, jobs, placement, render
+        with tempfile.TemporaryDirectory() as empty, mock.patch.object(placement, "open_project"), mock.patch.object(jobs, "start") as start:
+            for there in (None, empty):
+                with mock.patch.object(render, "shared_tiles_dir", return_value=there):
+                    for what in ("new", "continue", "again", "view"):
+                        with self.assertRaises(FileNotFoundError):
+                            editor_api.place_start(what, "x")
+                    start.assert_not_called()
+                    editor_api.place_start("preview")
+                    start.assert_called_once()
+                    start.reset_mock()
+
     def test_ids_and_unknown_text_stay(self):
         r = i18n_en.translate({"error": "Тут немає будинку", "group": "Інше", "name": "Малдро", "x_en": "keep",
                                "problems": ["Тут вода.", "щось нове"]})

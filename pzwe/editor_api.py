@@ -882,8 +882,9 @@ def place_start(what: str, mod_id: str = "", **opts) -> dict:
            "view": lambda: map_view(mod_id, **opts)}.get(what)
     if not run:
         raise ValueError(f"Немає такого завдання: {what}")
-    if what != "preview":
+    if what != "preview":  # a preview draws no houses
         placement.open_project(mod_id)
+        render.need_tiles()
     return jobs.start(what, run, mod_id=mod_id if what != "preview" else "", place=str(opts.get("place") or ""))
 
 

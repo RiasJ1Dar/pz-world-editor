@@ -31,11 +31,17 @@ _TILE_RE = re.compile(r"^(.+)_(\d+)$")
 
 # ------------------------------------------------------------------ tiles
 
+def need_tiles(root: str | None = None) -> str:
+    """The folder with the tiles of the game; says at once what to do when they are not made yet, before any long work."""
+    r = root or shared_tiles_dir()
+    if not r or not any((Path(r) / "2x").glob("*.png")):
+        raise FileNotFoundError("Немає тайлів гри: спершу підготуйте інструменти кнопкою «Підготувати» у вікні редактора")
+    return r
+
+
 class Tiles:
     def __init__(self, root: str | None = None):
-        r = root or shared_tiles_dir()
-        if not r:
-            raise FileNotFoundError("Немає тайлів гри: спершу підготуйте інструменти кнопкою «Підготувати» у вікні редактора")
+        r = need_tiles(root)
         self.root = Path(r)
         self.dir = self.root / "2x"
         try:
