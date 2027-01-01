@@ -446,6 +446,8 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
                 if not new and not (e and z >= 0) or z and mv.get("lot") and _others(dpack, lx, ly, z, bool(new and new[0] >= 0)):
                     continue
                 room, tiles = (first + new[0] if new and new[0] >= 0 and home else -1), list(new[1]) if new else []
+                if z == 0 and new and new[0] < 0 and e and e[0] >= 0 and mv.get("lot"):
+                    continue  # the floor of the house next door
                 if z == 0:
                     if q in shafts:
                         under = []

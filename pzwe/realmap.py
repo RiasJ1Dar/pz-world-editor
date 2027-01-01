@@ -1620,6 +1620,11 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             continue
         _settle(out, got, taken, x0, y0)
     note()
+    for h in out["houses"]:
+        x, y, w, d = h["bbox"]
+        for v in range(max(0, y - y0 - 1), min(n, y - y0 + d + 1)):
+            a, b = max(0, x - x0 - 1), min(n, x - x0 + w + 1)
+            taken[v][a:b] = b"\2" * (b - a)
     out["houses"] = [h for h in out["houses"] if ours(h)]
     out["count"]["needs"] = dict(sorted(out["needs"].items(), key=lambda q: -q[1]))
     out.pop("alike", None)
@@ -1992,8 +1997,8 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
         if key not in plans_:
             alike.setdefault((key[0], *key[3:5]), []).append(key)
         plans_[key] = plans_.get(key, 0) + 1
-        for v in range(j - 1, j + bh + 1):
-            taken[v][i - 1:i + bw + 1] = b"\2" * (bw + 2)
+        for v in range(j, j + bh):  # a square between two houses is enough; _houses() closes the ring round them at the end
+            taken[v][i:i + bw] = b"\2" * bw
         out["houses"].append({"own": key, "bbox": [i + x0, j + y0, bw, bh], "side": side, "type": "home" if kind == "flats" else kind, "floors": fl, "rooms": 0,
                               **({"need": "+".join(serve)} if serve else {})})
         out["lots"].append([i + x0 - 1, j + y0 - 1, bw + 2, bh + 2])
