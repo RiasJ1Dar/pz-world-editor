@@ -42,6 +42,17 @@ class Bend(unittest.TestCase):
                 a, b, c = n.move(x, y), n.move(x + 40, y), n.move(x, y + 40)
                 self.assertGreater((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), 0)
 
+    def test_two_quarters_side_by_side_do_not_press_each_other(self):
+        lines = []
+        for k in range(224):  # two dense quarters that look 70 degrees apart, with a street between them
+            i, j, a = k % 16, k // 16, .6 if k % 16 < 8 else -.6
+            x, y = 200 + i * 30 + (10 if i > 7 else 0), 200 + j * 40
+            lines.append(([(x + u * math.cos(a) - v * math.sin(a), y + u * math.sin(a) + v * math.cos(a)) for u, v in ((0, 0), (14, 0), (14, 10), (0, 10), (0, 0))], 1, True))
+        with mock.patch.object(bend, "EASES", 0):
+            was = bend.pressed(lines, bend.net(lines, 1024, .15))
+        self.assertGreater(was, .1)
+        self.assertLess(bend.pressed(lines, bend.net(lines, 1024, .15)), .5 * was)
+
     def test_the_program_chooses_how_freely_the_ground_turns(self):
         square = lambda x, y, a: [(x + u * math.cos(a) - v * math.sin(a), y + u * math.sin(a) + v * math.cos(a)) for u, v in ((-20, -8), (20, -8), (20, 8), (-20, 8), (-20, -8))]  # noqa: E731
         houses = [(square(300 + 90 * i + (1300 if k else 0), 300 + 90 * j + (1300 if k else 0), math.radians((25, -20)[k])), .5, True) for k in (0, 1) for i in range(6) for j in range(6)]

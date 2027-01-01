@@ -20,6 +20,8 @@ ROUNDS = 5
 AGAIN = .35  # what a quarter was not turned by the first time is asked for once more, up to so many radians
 ROOM, PASSES = 1.6, 4  # how many times longer the ground under houses may ask to be, so that turned quarters do not press each other
 # together; how often a coarse net is asked anew (the finest one begins with what those have found: 2 are enough)
+TIGHT, EASE, EASES = .5, .3, 2  # where a built-up mesh is pressed to less than half its width, two quarters are turned too differently: they
+# are held to their own turn so many times more loosely and the turns are found anew, at most so many times
 Q = math.pi / 2
 
 
@@ -174,6 +176,22 @@ def _gather(lines: list, step: float, w: int, h: int) -> tuple[list, list]:
     return c, s
 
 
+def _tight(net_: Net, built: list) -> set[int]:
+    """The knots round the meshes with houses that are pressed together or folded over."""
+    w, h, s, out = net_.w, net_.h, net_.step, set()
+    for j in range(h - 1):
+        for i in range(w - 1):
+            p = j * w + i
+            if not (built[p] or built[p + 1] or built[p + w] or built[p + w + 1]):
+                continue
+            ax, ay = 1 + (net_.dx[p + 1] - net_.dx[p]) / s, (net_.dy[p + 1] - net_.dy[p]) / s
+            bx, by = (net_.dx[p + w] - net_.dx[p]) / s, 1 + (net_.dy[p + w] - net_.dy[p]) / s
+            half, area = (ax * ax + ay * ay + bx * bx + by * by) / 2, ax * by - ay * bx
+            if area < 0 or half - math.sqrt(max(0.0, half * half - area * area)) < TIGHT ** 2:  # the square of its least width
+                out |= {y * w + x for y in range(max(0, j - 1), min(h, j + 3)) for x in range(max(0, i - 1), min(w, i + 3))}
+    return out
+
+
 def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float, passes: int = 2) -> tuple[Net, Net, Net] | None:
     """-> (the net, the turns as a net whose dx they are, how much longer than it is the ground wants to be: to the right and down)"""
     w = h = math.ceil(size / step) + 1
@@ -195,9 +213,13 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float,
             more.dx[p], more.dy[p] = u - x, v - y
     one_r, one_d = [float(p % w < w - 1) for p in range(n)], [float(p // w < h - 1) for p in range(n)]
     own = [v / (stiff * (96 / step) ** 2) for v in sure]
-    for _ in range(ROUNDS):  # a quarter of a turn more or less is the same: each time the nearest one
-        want = [(a + round((t - a) / Q) * Q) * o for a, t, o in zip(lean, turn, own)]
-        _solve(turn, w, h, one_r, one_d, own, want, 40, 1.6)
+
+    def find(turn: list, own: list, rounds: int) -> None:
+        for _ in range(rounds):  # a quarter of a turn more or less is the same: each time the nearest one
+            want = [(a + round((t - a) / Q) * Q) * o for a, t, o in zip(lean, turn, own)]
+            _solve(turn, w, h, one_r, one_d, own, want, 40, 1.6)
+
+    find(turn, own, ROUNDS)
     # the net whose every mesh is turned so and is stretched as little as can be, least of all where houses stand
     hold = [SOFT + min(1.0, math.hypot(a, b) / step) for a, b in zip(c1, s1)]
     right = [min(hold[p], hold[p + 1]) if one_r[p] else 0.0 for p in range(n)]
@@ -205,7 +227,9 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float,
     none, goal = [0.0] * n, turn[:]
     times = min(60 + 5 * w, TIMES) if old else 60 + 5 * w
     r = 2 / (1 + math.sin(math.pi / min(w, 60)))
-    for again in range(passes):
+    built, ease, eased, again = [v > 2 * SOFT for v in hold], [1.0] * n, 0, -1
+    while again < passes - 1:
+        again += 1
         ex, ey = [0.0] * n, [0.0] * n
         cos, sin = [math.cos(t) - 1 for t in turn], [math.sin(t) for t in turn]
         for p in range(n):
@@ -227,6 +251,13 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float,
             x[:] = y
             m = sum(x) / len(x)
             x[:] = [v - m for v in x]
+        if not again and eased < EASES and (tight := _tight(all_, built)):
+            eased, again = eased + 1, -1
+            for p in tight:
+                ease[p] *= EASE
+            find(goal, [v * e for v, e in zip(own, ease)], 2)
+            turn = goal[:]
+            continue
         if again < passes - 1:  # what came out shorter than it is asks for so much more the next time
             for p in range(n):
                 if right[p] > 2 * SOFT:
