@@ -18,6 +18,8 @@ SAMPLE, SAMPLES = 2500, 4  # squares a side of a part of a big town where it is 
 SOFT = .02  # how firmly the ground nobody has built on keeps its shape, beside 1 for a dense quarter: streets and wastes give way
 ROUNDS = 5
 AGAIN = .35  # what a quarter was not turned by the first time is asked for once more, up to so many radians
+ROOM, PASSES = 1.6, 4  # how many times longer the ground under houses may ask to be, so that turned quarters do not press each other
+# together; how often a coarse net is asked anew (the finest one begins with what those have found: 2 are enough)
 Q = math.pi / 2
 
 
@@ -148,7 +150,7 @@ def net(lines: list, size: int, stiff: float = .05) -> Net | None:
     fine = max(MESH, size / KNOTS)
     found = None
     for step in [fine * k for k in (8, 4, 2) if size / fine / k > 6] + [fine]:
-        if not (found := _level(lines, size, step, found, stiff)):
+        if not (found := _level(lines, size, step, found, stiff, PASSES if step > fine else 2)):
             return None
     _unfold(found[0])
     return found[0]
@@ -171,8 +173,8 @@ def _gather(lines: list, step: float, w: int, h: int) -> tuple[list, list]:
     return c, s
 
 
-def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float) -> tuple[Net, Net] | None:
-    """-> (the net, the turns as a net whose dx they are)"""
+def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float, passes: int = 2) -> tuple[Net, Net, Net] | None:
+    """-> (the net, the turns as a net whose dx they are, how much longer than it is the ground wants to be: to the right and down)"""
     w = h = math.ceil(size / step) + 1
     n = w * h
     c1, s1 = _gather([(p, 1) for p, _, house in lines if house], step, w, h)
@@ -182,12 +184,14 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float)
     lean = [-math.atan2(b, a) / 4 for a, b in zip(c, s)]
     if not any(sure):
         return None
-    all_, turn = Net(step, w, h, [0.0] * n, [0.0] * n), [0.0] * n
+    all_, turn, more = Net(step, w, h, [0.0] * n, [0.0] * n), [0.0] * n, Net(step, w, h, [0.0] * n, [0.0] * n)
     if old:
         for p in range(n):
             x, y = p % w * step, p // w * step
             u, v = old[0].move(x, y)
             all_.dx[p], all_.dy[p], turn[p] = u - x, v - y, old[1].move(x, y)[0] - x
+            u, v = old[2].move(x, y)
+            more.dx[p], more.dy[p] = u - x, v - y
     one_r, one_d = [float(p % w < w - 1) for p in range(n)], [float(p // w < h - 1) for p in range(n)]
     own = [v / (stiff * (96 / step) ** 2) for v in sure]
     for _ in range(ROUNDS):  # a quarter of a turn more or less is the same: each time the nearest one
@@ -200,15 +204,17 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float)
     none, goal = [0.0] * n, turn[:]
     times = min(60 + 5 * w, 160) if old else 60 + 5 * w
     r = 2 / (1 + math.sin(math.pi / min(w, 60)))
-    for again in range(2):
+    for again in range(passes):
         ex, ey = [0.0] * n, [0.0] * n
         cos, sin = [math.cos(t) - 1 for t in turn], [math.sin(t) for t in turn]
         for p in range(n):
             if k := right[p]:
-                a, b = (cos[p] + cos[p + 1]) / 2 * step * k, (sin[p] + sin[p + 1]) / 2 * step * k
+                g = more.dx[p]
+                a, b = ((cos[p] + cos[p + 1]) / 2 * (1 + g) + g) * step * k, (sin[p] + sin[p + 1]) / 2 * (1 + g) * step * k
                 ex[p], ey[p], ex[p + 1], ey[p + 1] = ex[p] - a, ey[p] - b, ex[p + 1] + a, ey[p + 1] + b
             if k := down[p]:
-                a, b = -(sin[p] + sin[p + w]) / 2 * step * k, (cos[p] + cos[p + w]) / 2 * step * k
+                g = more.dy[p]
+                a, b = -(sin[p] + sin[p + w]) / 2 * (1 + g) * step * k, ((cos[p] + cos[p + w]) / 2 * (1 + g) + g) * step * k
                 ex[p], ey[p], ex[p + w], ey[p + w] = ex[p] - a, ey[p] - b, ex[p + w] + a, ey[p + w] + b
         two = [[x, w, h, right, down, none, e, times, r] for x, e in ((all_.dx, ex), (all_.dy, ey))]  # neither needs the other
         if n * times > MANY:
@@ -220,13 +226,21 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float)
             x[:] = y
             m = sum(x) / len(x)
             x[:] = [v - m for v in x]
+        if again < passes - 1:  # what came out shorter than it is asks for so much more the next time
+            for p in range(n):
+                if right[p] > 2 * SOFT:
+                    d = math.hypot(1 + (all_.dx[p + 1] - all_.dx[p]) / step, (all_.dy[p + 1] - all_.dy[p]) / step)
+                    more.dx[p] = min(ROOM - 1, max(0.0, more.dx[p] + 1 - d))
+                if down[p] > 2 * SOFT:
+                    d = math.hypot((all_.dx[p + w] - all_.dx[p]) / step, 1 + (all_.dy[p + w] - all_.dy[p]) / step)
+                    more.dy[p] = min(ROOM - 1, max(0.0, more.dy[p] + 1 - d))
         if not again:
             for p in range(n):
                 q = p - (p % w == w - 1) - w * (p // w == h - 1)
                 a, b = 1 + (all_.dx[q + 1] - all_.dx[q]) / step, (all_.dy[q + 1] - all_.dy[q]) / step
                 c_, d = (all_.dx[q + w] - all_.dx[q]) / step, 1 + (all_.dy[q + w] - all_.dy[q]) / step
                 turn[p] += max(-AGAIN, min(AGAIN, goal[p] - math.atan2(b - c_, a + d))) * sure[p]
-    return all_, Net(step, w, h, goal, none)
+    return all_, Net(step, w, h, goal, none), more
 
 
 LEAST = .45  # a mesh may lose so much of its area, not more

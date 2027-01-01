@@ -949,6 +949,10 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
 
     # streets: straight, whole, in the order the small ones go under the big ones
     laid = straighten([w for _, w in lines_] + rails)
+    if r["houses"] and homes:
+        sides = [None if o < 2 or q["kind"] != "road" else q["width"] / 2 + q.get("walk", 0) + 1 for (o, q), _ in lines_] + [None] * len(rails)
+        fixed = [bool(q.get("bridge")) for (_, q), _ in lines_] + [True] * len(rails)
+        laid = _step_aside(laid, sides, fixed, [h[0] for h in homes], lambda x, y: 0 <= x < n and 0 <= y < n and raw[x, y] == water)
     ways = [((o, tuple(sorted(q.items()))), simple(w)) for ((o, q), _), w in zip(lines_, laid)]
     streets = []
     for (o, look), w in sorted(join([q for q in ways if len(q[1]) > 1]), key=lambda q: q[0][0]):
@@ -1152,10 +1156,117 @@ def _graves(out: dict, dead: list, taken: list, n: int, x0: int, y0: int, luck) 
     return count
 
 
+YIELDS = 4  # squares a street may go aside
+
+
+def _step_aside(ways: list, sides: list, fixed: list, rings: list, wet) -> list:
+    """The ways moved off the houses. Where the ground was pressed together or a street was straightened, it may lie on the houses of one
+    side although there is room on the other. sides: for each way, how far from its middle the houses may begin (None: it does not ask);
+    fixed: a bridge or rails stay. Places common to several ways stay common, what goes along an axis still does."""
+    key = lambda p: (round(p[0], 2), round(p[1], 2))  # noqa: E731
+    up: tuple = ({}, {})  # for x and y: a place -> the head of all that are in one straight line with it
+
+    def head(k, p):
+        while up[k].setdefault(p, p) != p:
+            up[k][p] = p = up[k][up[k][p]]
+        return p
+    parts = [[(key(a), key(b)) for a, b in zip(w, w[1:]) if key(a) != key(b)] for w in ways]
+    flat = lambda a, b: 0 if abs(a[0] - b[0]) < .02 else 1 if abs(a[1] - b[1]) < .02 else None  # noqa: E731
+    for some in parts:
+        for a, b in some:
+            if (k := flat(a, b)) is not None:
+                up[k][head(k, a)] = head(k, b)
+    at: dict = {}
+    walls = []
+    for i, ring in enumerate(rings):
+        x, y = outline._centre(ring)
+        walls.append((x, y, [(a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m) for a, b in zip(ring, ring[1:])
+                             for m in (max(1, math.ceil(math.dist(a, b) / 3)),) for j in range(m)]))
+        a, b, c, d = outline._box(ring)
+        for u in range(int(a) // 16, int(c) // 16 + 1):
+            for v in range(int(b) // 16, int(d) // 16 + 1):
+                at.setdefault((u, v), []).append(i)
+
+    def asks(a, b, half) -> dict:
+        """house -> (its side, how far the way has to go from it), to the left and to the right of a piece of a way"""
+        far, got = math.dist(a, b), {}
+        ux, uy, m, r = (b[0] - a[0]) / far, (b[1] - a[1]) / far, math.ceil(far / 8), half + YIELDS
+        near = {i for j in range(m + 1) for x, y in ((a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m),)
+                for u in range(int(x - r) // 16, int(x + r) // 16 + 1) for v in range(int(y - r) // 16, int(y + r) // 16 + 1) for i in at.get((u, v), ())}
+        for i in near:
+            x, y, edge = walls[i]
+            side = 1 if (y - a[1]) * ux - (x - a[0]) * uy > 0 else -1
+            off = min((side * ((q - a[1]) * ux - (p - a[0]) * uy) for p, q in edge if 0 <= (p - a[0]) * ux + (q - a[1]) * uy <= far), default=99)
+            if -half < off < half + YIELDS:  # one the way goes right through is no neighbour of it
+                got[i] = side, half - off
+        return got
+
+    def best(some) -> int:
+        """Squares to the side where the houses of the left (-1) and of the right (1) together are freest."""
+        return min(range(-YIELDS, YIELDS + 1), key=lambda t: (sum(max(0, need + side * t) for side, need in some) + .3 * abs(t), abs(t)))
+    lines: tuple = ({}, {})  # the head of a straight line -> what its houses ask
+    loose: dict = {}  # a place on a slanting way -> the moves its pieces want
+    for some, half in zip(parts, sides):
+        if half is None:
+            continue
+        want = [asks(a, b, half) for a, b in some]
+        for j, (a, b) in enumerate(some):
+            far, k = math.dist(a, b), flat(a, b)
+            if k is not None:
+                sign = (-1 if b[1] > a[1] else 1) if k == 0 else (1 if b[0] > a[0] else -1)  # the left hand as x or y of the map
+                line = lines[k].setdefault(head(k, a), {})
+                for i, (side, need) in want[j].items():
+                    if i not in line or need > line[i][1]:
+                        line[i] = side * sign, need
+                continue
+            all_ = dict(want[j])
+            for way in (-1, 1):  # and of the pieces before and after it: a way bends softly
+                gone, i = far / 2, j + way
+                while 0 <= i < len(some) and gone < 30:
+                    for h, q in want[i].items():
+                        if h not in all_ or q[1] > all_[h][1]:
+                            all_[h] = q
+                    gone, i = gone + math.dist(*some[i]), i + way
+            t = best(all_.values())
+            move = -(b[1] - a[1]) / far * t, (b[0] - a[0]) / far * t
+            for p in (a, b):
+                loose.setdefault(p, []).append(move)
+    moved = ({h: best(q.values()) for h, q in lines[0].items()}, {h: best(q.values()) for h, q in lines[1].items()})
+    for some, stays in zip(parts, fixed):
+        for p in (p for q in some for p in q) if stays else ():
+            loose[p] = [(0, 0)]
+            for k in (0, 1):
+                moved[k][head(k, p)] = 0
+
+    def to(p) -> tuple:
+        out_ = []
+        for k in (0, 1):
+            h, own = head(k, p), loose.get(p, ((0, 0),))
+            out_.append(p[k] + (moved[k][h] if h in moved[k] else sum(q[k] for q in own) / len(own) if len_[k].get(h, 0) < 2 else 0))
+        return tuple(out_)
+    len_: tuple = ({}, {})
+    for p in {p for some in parts for q in some for p in q}:
+        for k in (0, 1):
+            len_[k][head(k, p)] = len_[k].get(head(k, p), 0) + 1
+    for some in parts:  # not into the water
+        for a, b in some:
+            c, d = to(a), to(b)
+            if (c, d) != (a, b) and any(wet(round(x), round(y)) for x, y in _along([c, d])) and not any(wet(round(x), round(y)) for x, y in _along([a, b])):
+                for p in (a, b):
+                    loose[p] = [(0, 0)]
+                    for k in (0, 1):
+                        moved[k][head(k, p)] = 0
+    return [[to(key(p)) for p in w] for w in ways]
+
+
 def _make_room(streets: list, homes: list, x0: int, y0: int) -> None:
-    """A street nobody has measured is as wide as the houses along it leave it: a lane between old yards has 4 or 5 metres, not the usual
-    6, and its houses need not step back from it."""
-    some = [q for _, q in streets if q.pop("usual", None) and q["width"] > 4 and not q.get("bridge")]
+    """A street is as wide as the houses along it leave it: a lane between old yards has 4 or 5 metres, not the usual 6, and its houses need
+    not step back from it. One with so many lanes first loses its pavements, then up to a third of its width."""
+    some = []
+    for _, q in streets:
+        usual = q.pop("usual", None)
+        if q["kind"] == "road" and not q.get("bridge") and (q["width"] > 4 or q.get("walk")):
+            some.append((q, 4 if usual else max(4, math.ceil(.65 * q["width"]))))
     if not some or not homes:
         return
     at: dict = {}
@@ -1163,20 +1274,23 @@ def _make_room(streets: list, homes: list, x0: int, y0: int) -> None:
         a, b, c, d = outline._box(ring)
         if (c - a) * (d - b) > 1.1 * _area([ring]):
             a, b, c, d = outline._box(outline._turn(ring)[2])
-        for u in range(int(a - 5) // 16, int(c + 5) // 16 + 1):
-            for v in range(int(b - 5) // 16, int(d + 5) // 16 + 1):
+        for u in range(int(a - 14) // 16, int(c + 14) // 16 + 1):
+            for v in range(int(b - 14) // 16, int(d + 14) // 16 + 1):
                 at.setdefault((u, v), []).append((i, a, b, c, d))
-    for q in some:
-        gaps: dict = {}
+    for q, least in some:
+        gaps, half = {}, q["width"] / 2 + q.get("walk", 0) + 2
         way = _along([(x - x0, y - y0) for x, y in q["points"]])
         for x, y in way[::2]:
             for i, a, b, c, d in at.get((int(x) // 16, int(y) // 16), ()):
                 gap = math.hypot(max(a - x, 0, x - c), max(b - y, 0, y - d))
-                if gap < gaps.get(i, 5):
+                if gap < gaps.get(i, half):
                     gaps[i] = gap
-        for w in range(q["width"], 4, -1):
-            if sum(g < w / 2 + 1 for g in gaps.values()) >= max(1, len(way) / 150):
-                q["width"] = w - 1
+        crowd = max(1, len(way) / 150)
+        while (q.get("walk") or q["width"] > least) and sum(g < q["width"] / 2 + q.get("walk", 0) + 1 for g in gaps.values()) >= crowd:
+            if q.get("walk"):
+                q["walk"] -= 1
+            else:
+                q["width"] -= 1
 
 
 def _roads_on(lines: list, taken: list, n: int, x0: int, y0: int, small: list, rows: dict | None = None) -> None:
@@ -1205,6 +1319,7 @@ def _roads_on(lines: list, taken: list, n: int, x0: int, y0: int, small: list, r
                 row[a:b] = row[a:b].translate(now)
 
 
+HELD = 6  # in taken, while a building looks for its place: the ground of a neighbour that is still to come
 TO_RAIL, TO_SMALL, TO_STREET = (bytes(f(v) for v in range(256)) for f in (lambda v: v if v in (1, 4) else 5, lambda v: 1 if v == 1 else 4, lambda v: 1))  # what a square becomes
 
 
@@ -1293,6 +1408,8 @@ GUESS = "worlded:floors"  # floors of a block nobody has counted, from the block
 YARD = "worlded:yard"  # the building goes all round a yard
 RING = "worlded:ring"  # the outline of a block of flats or a big hall as the map has it
 WORK = "worlded:works"  # seen by the satellites: "yes" a building where nobody lives, "no" one with homes
+TRUE = "worlded:true"  # the outlines as the map has them: the ground a building leaves to its neighbours
+AT_HOME = 2.6  # squares: a building that loses a strip to a street or a neighbour gets smaller, its middle goes no further than this
 LONG = 40  # squares: a plain building longer than this and really slanting, whose ends leave its place when it is turned straight, is built in steps
 SLANT = 12  # degrees
 TOWER = 32  # squares: the longest side of a block of flats with one stairwell or two
@@ -1452,6 +1569,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         done |= {id(q) for q in inside}
         area = _area([ring])
         w, h = c - a, d - b
+        t = {**t, TRUE: [ring]}
         shape = None
         if exact:
             mx, my, w, h, shape = outline.fit(straight[nth], .2 if YARD in t else .4)
@@ -1543,6 +1661,24 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     want.sort(key=lambda q: (0 if q[5] or q[1] == "flats" and q[2] > 3 else 2 if q[1] == "shed" else 1, -q[0]))
     if len(want) > (top := _most(HOUSES_MAX, n)):
         out["notes"].append(f"Будинків забагато для одного разу: поставлено {top} найбільших")
+    at, grounds = {}, {}  # the buildings by place, and the ground in the middle of each
+    for i, q in enumerate(want[:top] if exact else ()):
+        x, y, w, h = q[4]
+        for u in range(int(x) // 32, int(x + w) // 32 + 1):
+            for v in range(int(y) // 32, int(y + h) // 32 + 1):
+                at.setdefault((u, v), []).append(i)
+
+    def later(i: int) -> list:
+        """The ground of the neighbours of a building that are still to come."""
+        x, y, w, h = want[i][4]
+        rows = []
+        for j in sorted({j for u in range(int(x - 6) // 32, int(x + w + 6) // 32 + 1) for v in range(int(y - 6) // 32, int(y + h + 6) // 32 + 1) for j in at.get((u, v), ()) if j > i}):
+            a, b, c, d = want[j][4]
+            if a < x + w + 6 and x < a + c + 6 and b < y + h + 6 and y < b + d + 6:
+                if j not in grounds:
+                    grounds[j] = [r for ring in want[j][7].get(TRUE, ()) for r in _ground(ring, want[j][4])]
+                rows += grounds[j]
+        return rows
     first, was, whose, need = 0, "", None, []
     own = newmap.own_cells({"new_map": m}) if m.get("shape") else None
     if own is not None:  # a house may stand over the edge of a cell, but not over the edge of the town: the cell beyond is not its
@@ -1589,7 +1725,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             box = (*box[:2], max(3, box[2]), max(3, box[3]))
         if min(box[2:]) < 2.5:
             continue
-        if exact and (_block if RING in t else _exact)(out, pools, plans_, kind, fl, box, shape, serve, *([t[RING]] if RING in t else []), tag, taken, n, x0, y0, rnd):
+        if exact and _stand(out, pools, plans_, kind, fl, box, shape, serve, t.get(RING), tag, taken, n, x0, y0, rnd, later(i)):
             continue
         if exact and kind == "flats" and tag != "garages":
             _narrow(out, plans_, fl, box, shape, serve, taken, n, x0, y0, rnd)
@@ -1630,6 +1766,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     out["houses"] = [h for h in out["houses"] if ours(h)]
     out["count"]["needs"] = dict(sorted(out["needs"].items(), key=lambda q: -q[1]))
     out.pop("alike", None)
+    out.pop("took", None)
     del out["mids"]
     out["count"] |= {"houses": len(out["houses"]), "tall": sum(h["floors"] > 2 for h in out["houses"]), "drawn": len(plans_),
                      "rich": sum(h.get("wealth") == "rich" for h in out["houses"]), "poor": sum(h.get("wealth") == "poor" for h in out["houses"])}
@@ -1641,8 +1778,120 @@ def _common(a, b) -> float:
     return both / (a[0] * a[1] + b[0] * b[1] - both)
 
 
-def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y0, rnd) -> bool:
-    """A building as the map has it: a house of the game when one fits to a square, else one drawn after the outline."""
+HOLD, LET_GO = (bytes(f(v) for v in range(256)) for f in (lambda v: v or HELD, lambda v: 0 if v == HELD else v))
+
+
+def _ground(ring: list, box: tuple) -> list[tuple[int, int, int]]:
+    """(y, from, to) of the squares of an outline that lie a square off its walls, inside its box: a neighbour may take no more than the edge."""
+    west = math.floor(min(p[0] for p in ring)) - 2
+    rows, out = outline.rows(ring, west), []
+    left, right = math.floor(box[0]) - 1, math.ceil(box[0] + box[2]) + 1
+    for y, v in rows.items():
+        if not box[1] - 1 <= y < box[1] + box[3] + 1:
+            continue
+        v &= v << 1 & v >> 1 & rows.get(y - 1, 0) & rows.get(y + 1, 0)
+        while v:
+            i = (v & -v).bit_length() - 1
+            k = (~(v >> i) & (v >> i) + 1).bit_length() - 1
+            v &= ~(((1 << k) - 1) << i)
+            if (a := max(west + i, left)) < (b := min(west + i + k, right)):
+                out.append((y, a, b))
+    return out
+
+
+def _like(houses: list, box: tuple, shape: frozenset | None, x0: int, y0: int) -> float:
+    """How good these houses are for a building: how much they have its shape and size (0 to 1), less when they stand aside."""
+    x, y, w, h = round(box[0]), round(box[1]), round(box[2]), round(box[3])
+    west, has, own = min(x, *(q["bbox"][0] - x0 for q in houses)) - 1, {}, {}
+    for q in houses:
+        X, Y, a, b = q["bbox"]
+        if len(q.get("own", ())) > 5:
+            _, u, v, _, quarters, name = q["own"]
+            for i, j in outline.turn(outline.cells(name), u, v, quarters):
+                has[Y - y0 + j] = has.get(Y - y0 + j, 0) | 1 << (X - x0 + i - west)
+        else:
+            for j in range(Y - y0, Y - y0 + b):
+                has[j] = has.get(j, 0) | ((1 << a) - 1) << (X - x0 - west)
+    for i, j in shape or ():
+        own[y + j] = own.get(y + j, 0) | 1 << (x + i - west)
+    own = own or dict.fromkeys(range(y, y + h), ((1 << w) - 1) << (x - west))
+    big, *a = outline.middle(own, west)
+    many, *b = outline.middle(has, west)
+    a = a if shape else (box[0] + box[2] / 2 - .5, box[1] + box[3] / 2 - .5)  # middle() counts from the middle of a square
+    dx, dy, far = round(b[0] - a[0]), round(b[1] - a[1]), math.dist(a, b)
+    both = sum(((r << dx if dx >= 0 else r >> -dx) & has.get(y + dy, 0)).bit_count() for y, r in own.items())
+    return both / (big + many - both) - (.02 * far if far < NEAR else .3 + .03 * min(far, 16))
+
+
+def _count(out: dict, plans_: dict, houses: list, more: int) -> None:
+    """Counts houses that are placed (1) or taken away again (-1): how often each drawing stands, and each house of the game in its part
+    of the map. What no house has any more must not stay: it would be drawn for nothing."""
+    alike = out.setdefault("alike", {})
+    for h in houses:
+        if (key := h.get("own")) is not None:
+            if key not in plans_:
+                plans_[key] = 0
+                alike.setdefault((key[0], *key[3:5]), []).append(key)
+            plans_[key] += more
+            if plans_[key] <= 0:
+                del plans_[key]
+                alike[key[0], *key[3:5]].remove(key)
+        elif id(h) in out.get("took", ()):
+            _, used, cell = out["took"][id(h)]
+            used[cell] += more
+
+
+def _stand(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n, x0, y0, rnd, others: list) -> bool:
+    """Places a building. Turned straight it covers a part of the ground of its neighbours, and those that come later would have to go
+    aside: so it first tries to leave them theirs (others), and takes it only when it is much worse off without. One with a yard or a
+    corner cut out is tried in pieces along its outline before it becomes a plain box."""
+    edge = [box[:2], (box[0] + box[2], box[1] + box[3]), *(ring or ())]
+    a, b = (max(0, int(min(p[k] for p in edge)) - 60) for k in (0, 1))
+    c, d = (min(n, int(max(p[k] for p in edge)) + 60) for k in (0, 1))
+    lists = ("houses", "lots", "yard")
+    was, before = [len(out[q]) for q in lists], [bytes(taken[y][a:c]) for y in range(b, d)]
+
+    def put(home: bool, pieces: bool) -> bool:
+        rnd.at(*box[:2])
+        args = (tag, taken, n, x0, y0, rnd, home, pieces)
+        return _block(out, pools, plans_, kind, fl, box, shape, serve, ring, *args) if ring else _exact(out, pools, plans_, kind, fl, box, shape, serve, *args)
+
+    def good() -> float:
+        return _like(out["houses"][was[0]:], box, shape, x0, y0)
+
+    def back() -> None:
+        _count(out, plans_, out["houses"][was[0]:], -1)
+        for q, i in zip(lists, was):
+            del out[q][i:]
+        for y, row in zip(range(b, d), before):
+            taken[y][a:c] = row
+    notched = bool(shape) and 1.15 * len(shape) < box[2] * box[3]
+    most, kept = -9, None
+    for home, pieces in ((True, True), (True, False), (False, True))[not notched:]:
+        for y, u, v in others if home else ():
+            taken[y][u:v] = taken[y][u:v].translate(HOLD)
+        done = put(home, pieces and notched)
+        for y, u, v in others if home else ():
+            taken[y][u:v] = taken[y][u:v].translate(LET_GO)
+        like = good() if done else -9
+        if like >= LIKE - .02:
+            return True
+        if done and like > most:
+            most, kept = like, ([bytes(taken[y][a:c]) for y in range(b, d)], [out[q][i:] for q, i in zip(lists, was)])
+        back()
+    if not kept:
+        return False
+    for q, v in zip(lists, kept[1]):
+        out[q] += v
+    _count(out, plans_, kept[1][0], 1)
+    for y, row in zip(range(b, d), kept[0]):
+        taken[y][a:c] = row
+    return True
+
+
+def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y0, rnd, home: bool = False, pieces: bool = False) -> bool:
+    """A building as the map has it: a house of the game when one fits to a square, else one drawn after the outline.
+    home: only where it stands on the map, not aside."""
     use = serve[0] if serve else kind
     small = fl < 3 or HALLS & set(serve[:1])
     if small and len(serve) < 2:
@@ -1654,7 +1903,7 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
                 and abs(q["area"] / max(1, q["floors"]) / (q["box"][2] * q["box"][3]) - share) < .14]
         if kind == "home" and not serve and like and rnd.random() > .2:  # the houses of the game have no cellar, ours nearly always do
             like = []
-        if like and (got := _best(like, fl, box, taken, n, rnd, 3)):
+        if like and (got := _best(like, fl, box, taken, n, rnd, 2)):
             _settle(out, got, taken, x0, y0, serve[0] if serve else "")
             return True
     if min(box[2:]) < 3:
@@ -1675,15 +1924,19 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
         paths = _paths_under(box, shape, taken, n)  # a path or a driveway gives way to the building, a street does not
         for x, y in paths:
             taken[y][x] = 0
-        put = _own(out, plans_, name, fl, box, taken, n, x0, y0, shape, rnd, False) or _carve(out, plans_, name, fl, box, shape, taken, n, x0, y0, rnd)
+        put = _own(out, plans_, name, fl, box, taken, n, x0, y0, shape, rnd, False, AT_HOME) \
+            or pieces and _carve(out, plans_, name, fl, box, shape, taken, n, x0, y0, rnd) \
+            or _at_home(out, plans_, name, fl, box, shape, taken, n, x0, y0, rnd) \
+            or not pieces and _carve(out, plans_, name, fl, box, shape, taken, n, x0, y0, rnd) \
+            or not home and (_at_home(out, plans_, name, fl, box, shape, taken, n, x0, y0, rnd, .2) or _own(out, plans_, name, fl, box, taken, n, x0, y0, shape, rnd, False))
         for x, y in paths:
             taken[y][x] = taken[y][x] or 4
         if put:
             return True
-    return _aside(out, plans_, name, fl, box, taken, n, x0, y0, rnd)
+    return not home and _aside(out, plans_, name, fl, box, taken, n, x0, y0, rnd)
 
 
-def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n, x0, y0, rnd) -> bool:
+def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n, x0, y0, rnd, home: bool = False, pieces: bool = False) -> bool:
     """A block of flats or a hall: turned straight when there is room for it, else as a row of houses wall by wall along its own outline,
     in steps, the way such blocks are built on a slanting street or round a yard."""
     own = outline.squares(ring)
@@ -1697,9 +1950,7 @@ def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
         new = [out[q][i:] for q, i in zip(lists, was)]
         for q, i in zip(lists, was):
             del out[q][i:]
-        for h in new[0]:
-            if h.get("own") in plans_:
-                plans_[h["own"]] -= 1
+        _count(out, plans_, new[0], -1)
         for y, row in zip(range(b, d), before):
             taken[y][a:c] = row
         return new
@@ -1715,7 +1966,7 @@ def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
             form = outline.cells(h["own"][5]) if len(h.get("own", ())) > 5 else ((i, j) for i in range(w) for j in range(k))
             got += sum((x - x0 + i, y - y0 + j) in own for i, j in form)
         return got
-    good = _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y0, rnd)
+    good = _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y0, rnd, home, pieces)
     first, stands = size(), covers()
     slant = not shape and max(box[2:]) >= LONG and stands < .62 * len(own) and outline.slant(ring) >= SLANT
     if first >= .7 * len(own) and not slant:
@@ -1726,7 +1977,7 @@ def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
         for less in (0, 2, 4):
             if (q := outline.stepped(ring, less)) and max(q[2:4]) <= plangen.BIG \
                     and sum(abs(x - q[0]) < q[2] / 2 + 2 and abs(y - q[1]) < q[3] / 2 + 2 for x, y in out["mids"]) < 2 \
-                    and _exact(out, pools, plans_, kind, fl, (q[0] - q[2] / 2, q[1] - q[3] / 2, *q[2:4]), q[4], serve, tag, taken, n, x0, y0, rnd) \
+                    and _exact(out, pools, plans_, kind, fl, (q[0] - q[2] / 2, q[1] - q[3] / 2, *q[2:4]), q[4], serve, tag, taken, n, x0, y0, rnd, home, pieces) \
                     and size() > .7 * first and covers() > 1.25 * stands:
                 return True
             back()
@@ -1735,9 +1986,7 @@ def _block(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
     back()
     for q, v in zip(lists, had):
         out[q] += v
-    for h in had[0]:
-        if "own" in h:
-            plans_[h["own"]] = plans_.get(h["own"], 0) + 1
+    _count(out, plans_, had[0], 1)
     for y, row in zip(range(b, d), rows):
         taken[y][a:c] = row
     return good
@@ -1854,6 +2103,71 @@ def _carve(out: dict, plans_: dict, name: str, fl: int, box: tuple, shape: froze
     return done > 0
 
 
+def _at_home(out, plans_, name, fl, box, shape, taken, n, x0, y0, rnd, least: float = .45) -> bool:
+    """The biggest box free of streets and neighbours whose middle is the middle of the building, AT_HOME squares more or less.
+    least: how much of the two must be the same."""
+    x, y, w, h = round(box[0]), round(box[1]), round(box[2]), round(box[3])
+    kind, edge = name.split("+")[0], 3
+    lo = 9 if kind == "flats" else 3 if kind in ("boxes", "shed") or min(w, h) < 5 or w * h < 40 else 4 if w * h < 90 else 5
+    if fl > 3:
+        lo = max(lo, 7 if fl > 5 or kind in ("flats", "home") else 5)
+    if min(x, y) < 8 or x + w > n - 8 or y + h > n - 8 or max(w, h) > plangen.BIG or min(w, h) < lo:
+        return False
+    a, b, wide, tall = x - edge, y - edge, w + 2 * edge, h + 2 * edge
+    size = len(shape) if shape else w * h
+    mx, my = (sum(q[k] for q in shape) / size + .5 + edge if shape else (w, h)[k] / 2 + edge for k in (0, 1))
+    lines = [0] * tall  # a byte for each square, so that bytes can look for the next wall
+    full = (1 << 8 * (wide + 2)) - 1
+    for i, j in shape or ():
+        lines[j + edge] |= 1 << i + edge
+    hit = [int.from_bytes(taken[j][a - 1:a + wide + 1].translate(ANY), "big") for j in range(b - 1, b + tall + 1)]
+    hit = [v | v << 8 & full | v >> 8 for v in hit]
+    hit = [p | q | r for p, q, r in zip(hit, hit[1:], hit[2:])]  # a square of room on each side
+    best = None
+    for high in range(h, lo - 1, -1):
+        if best and high * w / max(size, high * w) < best[0]:
+            break  # a lower one is no better
+        for t in range(max(0, math.ceil(my - high / 2 - AT_HOME)), min(tall - high, math.floor(my - high / 2 + AT_HOME)) + 1):
+            busy = 0
+            for v in hit[t:t + high]:
+                busy |= v
+            row = busy.to_bytes(wide + 2, "big")[1:-1]
+            off = abs(t + high / 2 - my)
+            dx = math.sqrt(max(0, AT_HOME ** 2 - off * off))
+            for m in sorted({int(mx), int(mx - dx), int(mx + dx)}):
+                if not 0 <= m < wide or row[m]:
+                    continue
+                l, r = row.rfind(1, 0, m) + 1, row.find(1, m)
+                r = wide if r < 0 else r
+                if (l + r) / 2 - mx > dx:  # the longer end gives way until the middle is where it has to be
+                    r = math.floor(2 * (mx + dx) - l)
+                elif mx - (l + r) / 2 > dx:
+                    l = math.ceil(2 * (mx - dx) - r)
+                if r - l > w:
+                    l = min(max(round(mx - w / 2), l), r - w)
+                    r = l + w
+                if r - l < lo:
+                    continue
+                if shape:
+                    both = sum((v & ((1 << r - l) - 1) << l).bit_count() for v in lines[t:t + high])
+                else:
+                    both = max(0, min(r, edge + w) - max(l, edge)) * max(0, min(t + high, edge + h) - max(t, edge))
+                like = both / (size + (r - l) * high - both) - .02 * math.hypot((l + r) / 2 - mx, off)
+                if best is None or like > best[0]:
+                    best = like, a + l, b + t, r - l, high
+    if not best or best[0] < least:
+        return False
+    _, x, y, w, h = best
+    if kind == "flats":  # room for the balconies
+        if max(w, h) < plangen.BLOCK_W[0]:
+            return False
+        w, h = (w, h - 1) if w >= h else (w - 1, h)
+    return _own(out, plans_, name, fl, (x, y, w, h), taken, n, x0, y0, None, rnd, False, AT_HOME)
+
+
+ANY = bytes([0]) + bytes([1]) * 255
+
+
 def _narrow(out, plans_, fl, box, shape, serve, taken, n, x0, y0, rnd) -> bool:
     """Between the walls of an old town only a strip is often left of a block of flats, too thin for a stairwell with flats on both sides:
     a house of up to three floors stands there, not a hole in the street."""
@@ -1922,7 +2236,7 @@ def _rows(want: list) -> list:
         if len(some) == 1:
             out.append(some[0])
         else:
-            t = {"building": "garages" if len(some) > 2 or any(q[7]["building"] in ("garage", "garages") for q in some) else "shed", **({WHOSE: [(q[7][WHOSE], q[4]) for q in some]} if WHOSE in some[0][7] else {})}
+            t = {TRUE: [r for q in some for r in q[7].get(TRUE, ())], "building": "garages" if len(some) > 2 or any(q[7]["building"] in ("garage", "garages") for q in some) else "shed", **({WHOSE: [(q[7][WHOSE], q[4]) for q in some]} if WHOSE in some[0][7] else {})}
             out.append([b[2] * b[3], "shed", 0, some[0][3], tuple(b), [], None, t])
     return out
 
@@ -1930,12 +2244,13 @@ def _rows(want: list) -> list:
 def _settle(out: dict, got: tuple, taken: list, x0: int, y0: int, need: str = "") -> None:
     """A house of the game takes its place."""
     q, x, y, side, far = got
-    q["used"][Used.cell(x, y)] += 1
     w, h = q["box"][2:]
     for j in range(y - 1, y + h + 1):
         taken[j][x - 1:x + w + 1] = b"\2" * (w + 2)
     out["houses"].append({"src": q["src"], "bbox": [x + x0, y + y0, w, h], "side": side, "type": q["type"], "floors": q["floors"], "rooms": q["rooms"],
                           **({"need": need} if need else {})})
+    out.setdefault("took", {})[id(out["houses"][-1])] = out["houses"][-1], q["used"], Used.cell(x, y)
+    _count(out, {}, out["houses"][-1:], 1)
     out["lots"].append([x + x0 - 1, y + y0 - 1, w + 2, h + 2])
     if far is not None:
         _way(out, q, x, y, side, far, taken, x0, y0)
@@ -1949,8 +2264,9 @@ def _tries(losses: tuple) -> list[tuple[int, int, int]]:
 
 
 def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n: int, x0: int, y0: int,
-         shape: frozenset | None = None, rnd: random.Random | None = None, halves: bool = True) -> bool:
-    """A building drawn to the size of the real one, its front to the nearest street. Here only its size and place; make() draws it."""
+         shape: frozenset | None = None, rnd: random.Random | None = None, halves: bool = True, reach: float = 7) -> bool:
+    """A building drawn to the size of the real one, its front to the nearest street. Here only its size and place; make() draws it.
+    reach: so many squares it may go aside."""
     x, y, w, h = box
     wide, alike = w >= h, out.setdefault("alike", {})
     if shape and kind.split("+")[0] == "flats" and len(shape) > .6 * w * h and max(w, h) <= TOWER:  # a tower with cut corners: a plain one of its area
@@ -1958,7 +2274,7 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
         mx, my = (sum(q[i] for q in shape) / len(shape) + .5 for i in (0, 1))
         for less in (1, .9, .8, .7):  # a little smaller rather than in two halves
             a, b = round(w * k * less), round(h * k * less)
-            if _own(out, plans_, kind, fl, (x + min(max(mx - a / 2, 0), w - a), y + min(max(my - b / 2, 0), h - b), a, b), taken, n, x0, y0, None, rnd, False):
+            if _own(out, plans_, kind, fl, (x + min(max(mx - a / 2, 0), w - a), y + min(max(my - b / 2, 0), h - b), a, b), taken, n, x0, y0, None, rnd, False, reach):
                 return True
         return False
     if shape and kind.split("+")[0] == "flats":  # a block of flats round a corner: _carve makes one for each side of it
@@ -2008,19 +2324,19 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
         sizes.append((key, a, bw, bh, round(x + (w - bw) / 2), round(y + (h - bh) / 2)))
     whole = max((q[2] * q[3] for q in sizes), default=1)
     for nth, i, j in _tries(tuple(round(24 * (1 - q[2] * q[3] / whole)) for q in sizes)):
+        if i * i + j * j > reach * reach:
+            continue
         key, a, bw, bh, X, Y = sizes[nth]
         i, j, k = X + i, Y + j, 3
         if i < k or j < k or i + bw + k > n or j + bh + k > n:
             continue
         if any(any(taken[v][i - 1:i + bw + 1]) for v in range(j - 1, j + bh + 1)):
             continue
-        if key not in plans_:
-            alike.setdefault((key[0], *key[3:5]), []).append(key)
-        plans_[key] = plans_.get(key, 0) + 1
         for v in range(j, j + bh):  # a square between two houses is enough; _houses() closes the ring round them at the end
             taken[v][i:i + bw] = b"\2" * bw
         out["houses"].append({"own": key, "bbox": [i + x0, j + y0, bw, bh], "side": side, "type": "home" if kind == "flats" else kind, "floors": fl, "rooms": 0,
                               **({"need": "+".join(serve)} if serve else {})})
+        _count(out, plans_, out["houses"][-1:], 1)
         out["lots"].append([i + x0 - 1, j + y0 - 1, bw + 2, bh + 2])
         away = _far((i, j, bw, bh), side, taken, n)
         if flats and away and away <= 16:
@@ -2196,7 +2512,7 @@ def _far(box, side: str, taken: list, n: int, reach: int = 40) -> int | None:
         a, b = X + i * k, Y + j * k
         if not (0 <= a < n and 0 <= b < n):
             return None
-        if taken[b][a]:
+        if taken[b][a] and taken[b][a] != HELD:
             return k if taken[b][a] in (1, 4) else None
     return None
 

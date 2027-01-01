@@ -85,6 +85,84 @@ class Edge(unittest.TestCase):
         realmap._make_room(q, [ring(20, 60)], 0, 0)
         self.assertEqual(q[0][1]["width"], 6)
 
+    def test_a_wide_street_gives_way_to_houses_too(self):
+        street = lambda **more: [(3, {"kind": "road", "width": 10, "points": [[0, 50], [100, 50]], **more})]  # noqa: E731
+        ring = lambda x, y: ([(x, y), (x + 10, y), (x + 10, y + 8), (x, y + 8), (x, y)], {"building": "house"})  # noqa: E731
+        q = street(walk=2, curb=True)
+        realmap._make_room(q, [ring(20, 57)], 0, 0)
+        self.assertEqual((q[0][1]["width"], q[0][1]["walk"]), (10, 1))  # the pavement first
+        q = street()
+        realmap._make_room(q, [ring(20, 51), ring(60, 41)], 0, 0)
+        self.assertEqual(q[0][1]["width"], 7)  # never less than two thirds of it
+        q = street(bridge=True)
+        realmap._make_room(q, [ring(20, 51)], 0, 0)
+        self.assertEqual(q[0][1]["width"], 10)
+
+    def test_a_street_steps_aside_from_the_houses_on_it(self):
+        ring = lambda x, y: [(x, y), (x + 10, y), (x + 10, y + 8), (x, y + 8), (x, y)]  # noqa: E731
+        dry = lambda x, y: False  # noqa: E731
+        main, side = [(0, 50), (50, 50), (100, 50)], [(50, 50), (50, 90)]
+        go = lambda rings, fixed=(False, False), wet=dry: realmap._step_aside([main, side], [4, None], list(fixed), rings, wet)  # noqa: E731
+        below, above = ring(20, 52), ring(70, 39)
+        self.assertEqual(go([below]), [[(0, 48), (50, 48), (100, 48)], [(50, 48), (50, 90)]])  # two squares up, and the side street with it
+        self.assertEqual(go([ring(20, 40)])[0][0], (0, 52))
+        self.assertEqual(go([ring(20, 60)])[0], main)  # room enough
+        self.assertIn(go([below, above])[0][0][1], (49, 50, 51))  # houses on both sides: the middle
+        self.assertEqual(go([below], (True, False))[0], main)  # a bridge stays
+        self.assertEqual(go([below], wet=lambda x, y: y < 50)[0], main)  # not into the water
+        k = .6
+        slant = [(x, 50 + k * x) for x in range(0, 101, 20)]
+        house = [(x, y + 50 + k * 50) for x, y in ((45, 4), (55, 4), (55, 14), (45, 14), (45, 4))]
+        got = realmap._step_aside([slant], [4], [False], [house], dry)[0]
+        self.assertLess(got[2][1] - k * got[2][0], 50)  # away from the house
+        self.assertLessEqual(max(abs(a - c) + abs(b - d) for (a, b), (c, d) in zip(got, slant)), realmap.YIELDS * 1.5)
+
+    def test_the_ground_of_a_neighbour_is_a_square_off_its_walls(self):
+        from pzwe import outline
+        ring = [(10, 10), (30, 14), (27, 30), (9, 26), (10, 10)]
+        rows = outline.rows(ring, 0)
+        has = {(x, y) for y, v in rows.items() for x in range(64) if v >> x & 1}
+        want = {(x, y) for x, y in has if {(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)} <= has}
+        x, y, w, h = outline.fit(ring)[:4]
+        got = [(x, y) for y, a, b in realmap._ground(ring, (x - w / 2, y - h / 2, w, h)) for x in range(a, b)]
+        self.assertEqual(len(got), len(set(got)))
+        self.assertLessEqual(set(got), want)
+        self.assertGreater(len(got), .8 * len(want))
+
+    def test_a_house_aside_or_of_another_size_is_worse(self):
+        like = lambda x, y, w, h: realmap._like([{"bbox": (x, y, w, h)}], (20, 20, 12, 10), None, 0, 0)  # noqa: E731
+        self.assertAlmostEqual(like(20, 20, 12, 10), 1)
+        self.assertGreater(like(21, 20, 12, 10), like(22, 20, 12, 10))
+        self.assertLess(like(24, 20, 12, 10), realmap.LIKE)
+        self.assertLess(like(20, 20, 8, 10), .75)
+
+    def test_a_house_leaves_their_ground_to_its_neighbours(self):
+        stand = lambda others, taken, out: realmap._stand(  # noqa: E731
+            out, {}, {}, "home", 1, (100, 100, 14, 12), None, [], None, None, taken, 256, 0, 0, realmap.Dice(1), others)
+        new = lambda: ([bytearray(256) for _ in range(256)], {"houses": [], "lots": [], "yard": []})  # noqa: E731
+        others = [(y, 112, 130) for y in range(95, 120)]  # a corner of two squares
+        taken, out = new()
+        self.assertTrue(stand(others, taken, out))
+        self.assertTrue(all(h["bbox"][0] + h["bbox"][2] <= 112 for h in out["houses"]), out["houses"])
+        self.assertFalse(any(realmap.HELD in r for r in taken))  # nothing is held any more
+        taken, out = new()
+        self.assertTrue(stand([(y, 90, 130) for y in range(90, 125)], taken, out))  # all its ground is asked for: it stands all the same
+        x, y, w, h = out["houses"][0]["bbox"]
+        self.assertLess(abs(x + w / 2 - 107) + abs(y + h / 2 - 106), 3)
+        self.assertFalse(any(realmap.HELD in r for r in taken))
+
+    def test_a_try_given_up_leaves_nothing_behind(self):
+        taken, out, plans_ = [bytearray(256) for _ in range(256)], {"houses": [], "lots": [], "yard": []}, {}
+        others = [(y, 106, 125) for y in range(95, 120)]  # half of its ground: the small house of the first try is given up
+        self.assertTrue(realmap._stand(out, {}, plans_, "home", 1, (100, 100, 14, 10), None, [], None, None, taken, 256, 0, 0, realmap.Dice(1), others))
+        self.assertEqual(plans_, {h["own"]: 1 for h in out["houses"]})
+        self.assertEqual([k for v in out["alike"].values() for k in v], list(plans_))
+        house, used = {"src": "x", "bbox": [0, 0, 5, 5]}, realmap.Used()
+        out["took"] = {id(house): (house, used, realmap.Used.cell(0, 0))}
+        for more in (1, -1, 1):
+            realmap._count(out, plans_, [house], more)
+        self.assertEqual(used[realmap.Used.cell(0, 0)], 1)
+
     def test_a_strip_between_walls_gets_a_lower_house(self):
         import random
         taken = [bytearray(256) for _ in range(256)]

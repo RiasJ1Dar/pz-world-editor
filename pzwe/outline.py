@@ -22,12 +22,24 @@ def _lean(ring: list) -> float:
 
 
 NEAR = 4  # squares between buildings of one works, block or row
+STAYS = 2  # squares a building may go aside when its whole group is turned
+HALL, HALLS = 1000, 3  # squares and number: so many so big halls wall to wall are a works, and its row means more than the place of each
 REACH = 700  # the greatest length of a group
+
+
+def _centre(ring: list) -> tuple[float, float]:
+    """The middle of an area."""
+    k = [(ax * by - bx * ay, ax + bx, ay + by) for (ax, ay), (bx, by) in zip(ring, ring[1:])]
+    if abs(s := 3 * sum(q[0] for q in k)) < 1e-6:
+        return ring[0]
+    return sum(c * x for c, x, _ in k) / s, sum(c * y for c, _, y in k) / s
 
 
 def together(rings: list, free) -> list:
     """The outlines with every group of buildings that stand wall to wall turned as one, so that a works of ten halls stays a works
-    and does not fall apart into steps. free(x, y): nothing of the map is there; a group that would come to lie on streets stays."""
+    and does not fall apart into steps. One far from the middle of its group would leave its place: it turns where it stands,
+    but for the halls of a works.
+    free(x, y): nothing of the map is there; a group that would come to lie on streets stays."""
     boxes, up, at = [_box(r) for r in rings], list(range(len(rings))), {}
 
     def top(i):
@@ -61,6 +73,10 @@ def together(rings: list, free) -> list:
             continue
         mid = tuple(sum((boxes[i][k] + boxes[i][k + 2]) / 2 * size[i] for i in some) / all_ for k in (0, 1))
         new = {i: _turned(rings[i], a, mid) for i in some}
+        for i in some if sum(v >= HALL for v in size.values()) < HALLS else ():
+            (x, y), (u, v) = _centre(rings[i]), _centre(new[i])
+            if math.hypot(x - u, y - v) > STAYS:
+                new[i] = [(p + x - u, q + y - v) for p, q in new[i]]
         hits = all_spots = 0
         for i in some:
             (ax, ay, bx, by) = _box(new[i])
