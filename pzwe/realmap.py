@@ -1812,6 +1812,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
 LISTS = ("houses", "lots", "yard")
 GOOD = .3  # what a house in its place and of its own shape is worth beyond how alike it is
 LOST = -.6  # and a building without a house
+FINE = .86  # so much alike that no other way of placing it is tried
 FIRST = 2  # how often those that are still bad are placed before their neighbours
 
 
@@ -2011,6 +2012,19 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clea
     for i in range(len(given)):  # better a smaller house near by than none
         if spots[i] and not given[i][0]:
             anew(i, small)
+    for i in range(len(given)):  # and as near to its own ground as the free ground lets it
+        if not spots[i] or not given[i][0]:
+            continue
+        over, dx, dy = _over(given[i][0], *spots[i], x0, y0)
+        if math.hypot(dx, dy) < 1.5:
+            continue
+        was = lift(i)
+        spans, best = [q for h in was[0] for q in _spans(h, x0, y0, 1)], None
+        for u, v in {(round(dx * k / 8), round(dy * q / 8)) for k in range(0, 9) for q in range(0, 9)} - {(0, 0)}:
+            if (best is None or math.hypot(dx - u, dy - v) < best[0]) and all(2 < j + v < n - 3 and a + u > 2 and b + u < n - 3 and not any(taken[j + v][a + u:b + u]) for j, a, b in spans) \
+                    and (new := moved(was, u, v)) and _over(new[0], *spots[i], x0, y0)[0] >= over - .01:
+                best = math.hypot(dx - u, dy - v), new
+        give(i, best[1] if best else was)
 
 
 SHOVE = 3  # squares a house may step back for its neighbour
@@ -2077,7 +2091,12 @@ def _ground(ring: list, box: tuple) -> list[tuple[int, int, int]]:
     return out
 
 
-def _like(houses: list, box: tuple, shape: frozenset | None, x0: int, y0: int) -> float:
+def _over(houses: list, box: tuple, shape: frozenset | None, x0: int, y0: int) -> tuple:
+    """How much of the ground of a building and of its houses is the same (0 to 1), and how far its middle is from theirs, in x and y."""
+    return _like(houses, box, shape, x0, y0, True)
+
+
+def _like(houses: list, box: tuple, shape: frozenset | None, x0: int, y0: int, there: bool = False) -> float | tuple:
     """How good these houses are for a building: how much they have its shape and size (0 to 1), less when they stand aside."""
     x, y, w, h = round(box[0]), round(box[1]), round(box[2]), round(box[3])
     west, has, own = min(x, *(q["bbox"][0] - x0 for q in houses)) - 1, {}, {}
@@ -2097,6 +2116,9 @@ def _like(houses: list, box: tuple, shape: frozenset | None, x0: int, y0: int) -
     many, *b = outline.middle(has, west)
     a = a if shape else (box[0] + box[2] / 2 - .5, box[1] + box[3] / 2 - .5)  # middle() counts from the middle of a square
     dx, dy, far = round(b[0] - a[0]), round(b[1] - a[1]), math.dist(a, b)
+    if there:
+        both = sum((r & has.get(y, 0)).bit_count() for y, r in own.items())
+        return both / (big + many - both), a[0] - b[0], a[1] - b[1]
     both = sum(((r << dx if dx >= 0 else r >> -dx) & has.get(y + dy, 0)).bit_count() for y, r in own.items())
     return both / (big + many - both) - (.02 * far if far < NEAR else .3 + .03 * min(far, 16))
 
@@ -2145,7 +2167,9 @@ def _stand(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
             taken[y][a:c] = row
     notched = bool(shape) and 1.15 * len(shape) < box[2] * box[3]
     most, kept = -9, None
-    for home, pieces in (*((True, True), (True, False), (False, True))[not notched:], *([(True, None)] if ring and shape else [])):
+    for home, pieces in (*((True, True), (True, False))[not notched:], *([(True, None)] if shape and (ring or len(shape) > 150) else []), (False, True)):
+        if not home and most >= LIKE - .02:  # good enough without the ground of the neighbours
+            break
         for y, u, v in others if home else ():
             taken[y][u:v] = taken[y][u:v].translate(HOLD)
         if pieces is None:  # a block of flats with a yard or with sections set back: of houses wall by wall, turned straight as a whole
@@ -2156,7 +2180,7 @@ def _stand(out, pools, plans_, kind, fl, box, shape, serve, ring, tag, taken, n,
         for y, u, v in others if home else ():
             taken[y][u:v] = taken[y][u:v].translate(LET_GO)
         like = good() if done else -9
-        if like >= LIKE - .02:
+        if like >= FINE:
             return True
         if done and like > most:
             most, kept = like, ([bytes(taken[y][a:c]) for y in range(b, d)], [out[q][i:] for q, i in zip(lists, was)])
@@ -2299,44 +2323,49 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
     left, done = set(own), 0
     flats = kind == "flats"
     long, deep = ((80, 64, 52, 42, 34, 26, 20, 16, 12), (16, 14, 12, 10)) if flats else ((50, 36, 26, 18, 12), (24, 18, 13, 9, 6) if fl < 4 else (24, 18, 13, 9))
-    for _ in range(14):
-        full = _sums([[1 if v else 0 for v in taken[y][a:c]] for y in range(b, d)])
-        mine = _sums([[1 if (x, y) in left else 0 for x in range(a, c)] for y in range(b, d)])
-        best = None
-        for w, h in ((u, v) if flat else (v, u) for u in long for v in deep if v <= u for flat in ((True, False) if u != v else (True,))):
-            for y in range(1, d - b - h - 1, 2):
-                col = list(map(sub, mine[y + h], mine[y]))
-                gots = list(map(sub, col[1 + w:c - a - 1:2], col[1:c - a - w - 1:2]))
-                most = max(gots, default=0)
-                much = most - .6 * (w * h - most)
-                if not much > .25 * w * h or best is not None and not much > best[0]:
-                    continue  # the best of this row is not good enough
-                f0, f1 = full[y - 1], full[y + h + 1]
-                for x, got in zip(range(1, c - a - w - 1, 2), gots):
-                    much = got - .6 * (w * h - got)
-                    if much > .25 * w * h and (best is None or much > best[0]) and f1[x + w + 1] - f1[x - 1] - f0[x + w + 1] + f0[x - 1] == 0:
-                        best = much, x + a, y + b, w, h
-        if not best:
-            break
-        much, x, y, w, h = best
-        x, y = x - a, y - b
-        for _ in range(12):  # its walls go where those of the building are
-            better = None
-            for e, f, g, i in ((1, 0, -1, 0), (-1, 0, 1, 0), (0, 0, 1, 0), (0, 0, -1, 0), (0, 1, 0, -1), (0, -1, 0, 1), (0, 0, 0, 1), (0, 0, 0, -1), (1, 0, 0, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, -1, 0, 0)):
-                u, v, p, q = x + e, y + f, w + g, h + i
-                if u < 1 or v < 1 or u + p > c - a - 2 or v + q > d - b - 2 or min(p, q) < (10 if flats else 5) or max(p, q) < 12 or flats and min(p, q) > plangen.BLOCK_H[1] \
-                        or full[v + q + 1][u + p + 1] - full[v + q + 1][u - 1] - full[v - 1][u + p + 1] + full[v - 1][u - 1]:
-                    continue
-                got = mine[v + q][u + p] - mine[v + q][u] - mine[v][u + p] + mine[v][u]
-                if (now := got - .6 * (p * q - got)) > (better[0] if better else much):
-                    better = now, u, v, p, q
-            if not better:
+    ways = [(kind, long, deep)]
+    if flats:  # a wing too narrow for flats: offices or shops as high as the rest
+        ways.append(("shop", (26, 20, 16, 12, 9, 7), (9, 7) if fl > 5 else (9, 7, 5)))
+    for what, long, deep in ways:
+        flats = what == "flats"
+        for _ in range(14):
+            full = _sums([[1 if v else 0 for v in taken[y][a:c]] for y in range(b, d)])
+            mine = _sums([[1 if (x, y) in left else 0 for x in range(a, c)] for y in range(b, d)])
+            best = None
+            for w, h in ((u, v) if flat else (v, u) for u in long for v in deep if v <= u for flat in ((True, False) if u != v else (True,))):
+                for y in range(1, d - b - h - 1, 2):
+                    col = list(map(sub, mine[y + h], mine[y]))
+                    gots = list(map(sub, col[1 + w:c - a - 1:2], col[1:c - a - w - 1:2]))
+                    most = max(gots, default=0)
+                    much = most - .6 * (w * h - most)
+                    if not much > .25 * w * h or best is not None and not much > best[0]:
+                        continue  # the best of this row is not good enough
+                    f0, f1 = full[y - 1], full[y + h + 1]
+                    for x, got in zip(range(1, c - a - w - 1, 2), gots):
+                        much = got - .6 * (w * h - got)
+                        if much > .25 * w * h and (best is None or much > best[0]) and f1[x + w + 1] - f1[x - 1] - f0[x + w + 1] + f0[x - 1] == 0:
+                            best = much, x + a, y + b, w, h
+            if not best:
                 break
-            much, x, y, w, h = better
-        x, y = x + a, y + b
-        if _own(out, plans_, "+".join([kind, *(serve if not done else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False):
-            done += 1
-        left -= {(u, v) for u in range(x - 1, x + w + 1) for v in range(y - 1, y + h + 1)}
+            much, x, y, w, h = best
+            x, y = x - a, y - b
+            for _ in range(12):  # its walls go where those of the building are
+                better = None
+                for e, f, g, i in ((1, 0, -1, 0), (-1, 0, 1, 0), (0, 0, 1, 0), (0, 0, -1, 0), (0, 1, 0, -1), (0, -1, 0, 1), (0, 0, 0, 1), (0, 0, 0, -1), (1, 0, 0, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, -1, 0, 0)):
+                    u, v, p, q = x + e, y + f, w + g, h + i
+                    if u < 1 or v < 1 or u + p > c - a - 2 or v + q > d - b - 2 or min(p, q) < deep[-1] or max(p, q) < long[-1] or flats and min(p, q) > plangen.BLOCK_H[1] \
+                            or full[v + q + 1][u + p + 1] - full[v + q + 1][u - 1] - full[v - 1][u + p + 1] + full[v - 1][u - 1]:
+                        continue
+                    got = mine[v + q][u + p] - mine[v + q][u] - mine[v][u + p] + mine[v][u]
+                    if (now := got - .6 * (p * q - got)) > (better[0] if better else much):
+                        better = now, u, v, p, q
+                if not better:
+                    break
+                much, x, y, w, h = better
+            x, y = x + a, y + b
+            if _own(out, plans_, "+".join([what, *(serve if not done else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False):
+                done += 1
+            left -= {(u, v) for u in range(x - 1, x + w + 1) for v in range(y - 1, y + h + 1)}
     for x, y in paths:
         taken[y][x] = taken[y][x] or 4
     return done > 0
@@ -3248,6 +3277,8 @@ def _truth(m: dict, real: dict, stand: list, x0: int, y0: int) -> dict:
                 dx, dy = round(b[0] - c[0]), round(b[1] - c[1])
                 both = sum(((r << dx if dx >= 0 else r >> -dx) & has.get(y + dy, 0)).bit_count() for y, r in q.items())
                 like = max(like, both / (big_ + many - both))
+            if like < .95 and not v.get("holes"):
+                like = max(like, outline.alike(rings[0], has))
             big = sum(r.bit_count() for r in own.values())
             if re.fullmatch(r"\d{1,2}", v["tags"].get("building:levels", "")) and int(v["tags"]["building:levels"]):
                 known += 1

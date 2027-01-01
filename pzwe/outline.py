@@ -324,6 +324,24 @@ def _grid(ring: tuple, fine: int = 4) -> tuple:
     return tuple(rows_)
 
 
+def alike(ring: list, has: dict[int, int], fine: int = 4) -> float:
+    """How much of a building and of the squares of its houses ({y: bits}) is the same when one lies on the other, to a quarter of a
+    square: 0 to 1. A bent building is compared part by part, each turned straight, as its houses stand."""
+    parts = [_turn(r)[2] for r in pieces(ring)]
+    x0, y0 = min(math.floor(_box(q)[0]) for q in parts), min(math.floor(_box(q)[1]) for q in parts)
+    own: dict[int, int] = {}
+    for q in parts:
+        for j, b in enumerate(_grid(tuple((round(x - x0, 2), round(y - y0, 2)) for x, y in q), fine)):
+            own[j] = own.get(j, 0) | b
+    there = {y * fine + k: bits for y, b in has.items() for bits in [int("".join(v * fine for v in bin(b)[2:]), 2)] for k in range(fine)}
+    (big, *a), (many, *b) = middle(own, 0), middle(there, 0)
+    if not big or not many:
+        return 0.0
+    dx, dy = round(b[0] - a[0]), round(b[1] - a[1])
+    both = sum(((r << dx if dx >= 0 else r >> -dx) & there.get(y + dy, 0)).bit_count() for y, r in own.items())
+    return both / (big + many - both)
+
+
 def _rectangle(q: list, fine: int = 4) -> tuple[float, float, int, int]:
     """The rectangle of whole squares that is the most like a small building: (its middle from the corner of the box, width, height).
     A box of 4.6 x 4.6 with its corners cut off is rather a house of 4 x 4 than one of 5 x 5."""
