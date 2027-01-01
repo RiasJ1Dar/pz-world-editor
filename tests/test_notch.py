@@ -227,6 +227,26 @@ class Notch(unittest.TestCase):
         self.assertEqual(run(frozenset()), [0, 1])
         self.assertEqual(run(frozenset({0})), [1, 0])
 
+    def test_two_on_the_same_ground_share_the_way_aside(self):
+        n, out, plans = 70, {"houses": [], "lots": [], "yard": []}, {}
+        taken = [bytearray(n) for _ in range(n)]
+        for v in range(n):  # a path right beside them: it gives way
+            taken[v][32] = 4
+        clear = [zlib.compress(r) for r in taken]
+        given = [[[house(20, 20, 10, 10)], [[19, 19, 12, 12]], []], [[house(20, 31, 10, 10)], [[19, 30, 12, 12]], []]]
+        spots = [((20, 20, 10, 10), None), ((20, 27, 10, 10), None)]
+        for (q, _, _) in given:
+            realmap._count(out, plans, q, 1)
+            x, y, w, h = q[0]["bbox"]
+            for v in range(y, y + h):
+                taken[v][x:x + w] = b"\2" * w
+        realmap._again(out, plans, given, spots, lambda i: None, lambda i: None, clear, taken, n, 0, 0)
+        a, b = (q[0][0]["bbox"] for q in given)
+        self.assertLess(math.dist(a[:2], (20, 20)), 3)
+        self.assertLess(math.dist(b[:2], (20, 27)), 3)
+        self.assertGreater(b[1], a[1] + a[3])  # and they do not touch
+        self.assertEqual(sum(v == 2 for r in taken for v in r), 200)
+
     def test_a_house_looks_further_for_its_place_when_asked_to(self):
         self.assertLessEqual(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ))), 7)
         self.assertGreater(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ), 12)), 11)
