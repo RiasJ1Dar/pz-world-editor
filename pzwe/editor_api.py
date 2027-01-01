@@ -1925,7 +1925,7 @@ def _extras_result(p: dict, vals: dict) -> dict:
 def tour_start(mod_id: str) -> dict:
     """Go round the town of a saved map mod in the real game (5-8 min, in the background; ask test_status): at each stop look at the
     ground, stairs, things, cars and zombies, and take a picture. The mod is taken as it was saved last."""
-    from . import gamerun, house_copy, tour
+    from . import gamerun, house_copy, newmap, tour
     p = project_open(mod_id)
     d = house_copy.map_dir(mod_id)
     if not p.get("new_map") or not next(d.glob("*.lotheader"), None):
@@ -1939,7 +1939,8 @@ def tour_start(mod_id: str) -> dict:
 
     def run():
         try:
-            way = tour.stops(d, cars=tour.car_park(placement.MODS_DIR / mod_id))
+            town = {**p["new_map"], "road": []} if p.get("new_map") else None
+            way = tour.stops(d, cars=tour.car_park(placement.MODS_DIR / mod_id), town_cells=newmap.own_cells({"new_map": town}))
             if not way:
                 raise ValueError("На карті немає будинків, біля яких можна зупинитися")
             _tests[tid]["of"] = len(way)

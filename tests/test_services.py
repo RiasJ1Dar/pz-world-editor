@@ -92,6 +92,12 @@ class Tour(unittest.TestCase):
         self.assertEqual(sorted(q["kind"] for q in got), ["church", "home", "tall"])
         self.assertEqual(next(q["x"] for q in got if q["kind"] == "church"), 905)
 
+    def test_the_game_s_own_houses_by_the_link_road_are_not_the_town(self):
+        with mock.patch.object(tour, "buildings", return_value=self.HOUSES):
+            got = tour.stops(Path("."), town_cells={(0, 0), (1, 0)})
+            self.assertEqual(next(q["x"] for q in got if q["kind"] == "church"), 305)
+            self.assertEqual(len(tour.stops(Path("."), town_cells={(9, 9)})), 3)  # nothing stands in the town: the rest will do
+
     def test_a_town_with_nothing_to_look_at(self):
         with mock.patch.object(tour, "buildings", return_value=[{**self.HOUSES[0], "top": 2, "rooms": {}}]), mock.patch.object(tour, "_is", return_value=None):
             self.assertEqual(tour.stops(Path(".")), [])

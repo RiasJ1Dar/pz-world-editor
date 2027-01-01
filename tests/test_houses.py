@@ -51,6 +51,12 @@ class Places(unittest.TestCase):
         self.assertGreaterEqual(len(q["houses"]), 8)
         self.assertFalse([h for h in q["houses"] if "of" in h])
 
+    def test_a_building_drawn_twice_is_one(self):
+        items = [house(1, (-60, -60, 24, 14), building="apartments"), house(2, (-60, -60, 24, 14), building="residential"), house(3, (20, -60, 24, 14))]
+        _, q = town(items)
+        self.assertEqual((q["count"]["given"], q["count"]["lost"]), (2, 0), q["notes"])
+        self.assertTrue(any("двічі" in v for v in q["notes"]))
+
     def test_stepped_towers_stay_apart(self):
         items = [house(i, (-60 + 22 * i, -60 + 22 * i, 19, 19), building="apartments", building__levels="10") for i in range(4)]
         _, q = town(items)

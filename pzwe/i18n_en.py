@@ -333,6 +333,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Будинків, яких немає в OpenStreetMap, додано за знімками згори: {}": "Houses OpenStreetMap does not have, added from pictures from the air: {0}",
     "В OpenStreetMap тут майже немає будинків, а сервер із будинками за знімками згори не відповів: спробуйте пізніше": "OpenStreetMap has almost no houses here, and the server with houses from pictures from the air did not answer: try again later",
     "Зробити заново можна лише карту справжнього міста чи села": "Only the map of a real town or village can be made anew",
+    "Будівель, чиє місце в даних уже займає інша (намальовані двічі або одна всередині одної): {}": "Buildings whose ground another one has in the data already (drawn twice, or one inside the other): {0}",
     "Будівель у даних: {}, з них на карті: {} ({} %). Решта менша за найменший будинок гри, стоїть просто на дорозі або зрослася із сусідньою": "Buildings in the data: {0}, on the map: {1} ({2} %). The others are smaller than the smallest house of the game, stand right on a road or are grown together with a neighbour",
     # a new map (newmap.py)
     "Для карти такого розміру немає вільного місця": "There is no free place for a map of this size",

@@ -3580,6 +3580,9 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
             given += 1
             lost += v["id"] not in there
             real[v["id"]] = {**v, "tags": {**v["tags"], "building:levels": str(fixed[v["id"]])}} if v["id"] in fixed else v
+    if lost and (twice := _twice(real, there, f)):
+        given, lost = given - len(twice), lost - len(twice)
+        q["notes"].append(f"Будівель, чиє місце в даних уже займає інша (намальовані двічі або одна всередині одної): {len(twice)}")
     q["count"] |= {"houses": len(q["houses"]), "tall": sum(h["floors"] > 2 for h in q["houses"]), "given": given, "lost": lost}
     if given:
         q["notes"].append(f"Будівель у даних: {given}, з них на карті: {given - lost} ({100 * (given - lost) / given:.1f} %). Решта менша за найменший будинок гри, стоїть просто на дорозі або зрослася із сусідньою")
@@ -3592,6 +3595,40 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
                 q["notes"].append(f"Поверхи відомі для {t['floors']} будинків із {t['all']}, для решти програма здогадалася сама. Виправити можна в «Чого немає на карті»")
             if t["worst"]:
                 q["notes"].append("Найбільше відрізняються від справжніх (x, y): " + "; ".join(f"{v['x']}, {v['y']}" for v in t["worst"][:6]))
+
+
+TWICE = .9  # a building with so much of its ground under another one is the same ground drawn twice: only one of them can stand there
+
+
+def _twice(real: dict, there: set, f: Frame) -> set:
+    """The buildings of the data that do not stand on the map because one that does has their ground in the data as well."""
+    at: dict[tuple, list] = {}
+    flat = {v: [f._flat(p) for p in q["rings"][0]] for v, q in real.items()}
+    for v in flat:
+        if v in there:
+            a, b, c, d = outline._box(flat[v])
+            for i in range(int(a // C), int(c // C) + 1):
+                for j in range(int(b // C), int(d // C) + 1):
+                    at.setdefault((i, j), []).append(v)
+    out = set()
+    for v in flat.keys() - there:
+        a, b, c, d = outline._box(flat[v])
+        west, mine = math.floor(a) - 2, outline.rows(flat[v], math.floor(a) - 2)
+        big = sum(r.bit_count() for r in mine.values())
+        for o in at.get((int((a + c) / 2 // C), int((b + d) / 2 // C)), ()) if big else ():
+            e, g, h, k = outline._box(flat[o])
+            if e >= c or h <= a or g >= d or k <= b:
+                continue
+            low = min(west, math.floor(e) - 2)
+            his = outline.rows(flat[o], low)
+            for hole in real[o].get("holes") or []:
+                ring = [f._flat(p) for p in hole]
+                for y, gone in outline.rows(ring, min(low, math.floor(outline._box(ring)[0]))).items():
+                    his[y] = his.get(y, 0) & ~gone
+            if sum(((r << (west - low)) & his.get(y, 0)).bit_count() for y, r in mine.items()) >= TWICE * big:
+                out.add(v)
+                break
+    return out
 
 
 NEAR, LIKE = 3, .7  # a building is in its place within so many squares, and has its shape when so much of the two is the same

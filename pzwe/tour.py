@@ -89,9 +89,11 @@ def _is(kind: str, b: dict) -> tuple | None:
     return next((b["mid"][n] for n in services.KINDS[kind]["rooms"] if n in b["mid"]), None)
 
 
-def stops(folder, most: int = STOPS, spawn: tuple | None = None, cars: tuple | None = None) -> list[dict]:
-    """The places worth a look, each kind once, where the town is dense and not all in one street, on the shortest way round."""
+def stops(folder, most: int = STOPS, spawn: tuple | None = None, cars: tuple | None = None, town_cells: set | None = None) -> list[dict]:
+    """The places worth a look, each kind once, where the town is dense and not all in one street, on the shortest way round.
+    town_cells: the cells of a new town. The map has others too: those of the game its link road goes through, with the game's own houses."""
     all_ = buildings(folder)
+    all_ = [b for b in all_ if (b["box"][0] // C, b["box"][1] // C) in town_cells] or all_ if town_cells else all_
     if not all_:
         return []
     got: list[dict] = [{"kind": "cars", "x": cars[0], "y": cars[1], "z": 0, "top": 0, "stalls": cars[2]}] if cars else []
