@@ -280,6 +280,90 @@ def pieces(ring: list, deep: int = 4) -> list:
     return [p for r in best[1] for p in pieces(r, deep - 1)]
 
 
+STALL, AISLE, ROW = 16, .6, 48  # squares: the biggest booth of a market, the gap that is none yet, the longest row
+
+
+def _wrap(rings: list) -> tuple:
+    """The smallest box round some booths: (its area, the angle that turns them straight, the box after that turn about 0, 0)."""
+    best, mid = None, [_centre(r) for r in rings]
+    mx, my = (sum(p[k] for p in mid) / len(mid) for k in (0, 1))
+    line = -math.atan2(2 * sum((x - mx) * (y - my) for x, y in mid), sum((x - mx) ** 2 - (y - my) ** 2 for x, y in mid)) / 2  # the way they go
+    line -= round(line / (math.pi / 2)) * math.pi / 2
+    for a in sorted({round(_lean(r), 3) for r in rings[::max(1, len(rings) // 6)]} | {round(line, 3)}):
+        x0, y0, x1, y1 = _box([p for r in rings for p in _turned(r, a, (0, 0))])
+        if best is None or (x1 - x0) * (y1 - y0) < best[0]:
+            best = ((x1 - x0) * (y1 - y0), a, (x0, y0, x1, y1))
+    return best
+
+
+def market(rings: list) -> list:
+    """Booths of a market that stand wall to wall as trading rows: [(the outline of a row, [which booths are in it])]. A house of the game
+    keeps a square to its neighbour, so of booths of two squares every other would be lost. A bent row becomes several straight ones."""
+    boxes, up, at = [_box(r) for r in rings], list(range(len(rings))), {}
+
+    def top(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+
+    def near(a, b) -> bool:
+        for one, two in ((a, b), (b, a)):
+            for x, y in one[:-1]:
+                for (ax, ay), (bx, by) in zip(two, two[1:]):
+                    dx, dy = bx - ax, by - ay
+                    k = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy or 1)))
+                    if math.hypot(x - ax - k * dx, y - ay - k * dy) <= AISLE:
+                        return True
+        return False
+    for i, b in enumerate(boxes):
+        for u in range(int(b[0] - 1) // 8, int(b[2] + 1) // 8 + 1):
+            for v in range(int(b[1] - 1) // 8, int(b[3] + 1) // 8 + 1):
+                for j in at.setdefault((u, v), []):
+                    c = boxes[j]
+                    if top(i) != top(j) and b[0] - AISLE <= c[2] and c[0] - AISLE <= b[2] and b[1] - AISLE <= c[3] and c[1] - AISLE <= b[3] and near(rings[i], rings[j]):
+                        up[top(i)] = top(j)
+                at[u, v].append(i)
+    groups: dict = {}
+    for i in range(len(rings)):
+        groups.setdefault(top(i), []).append(i)
+    out, todo = [], [g for g in groups.values() if len(g) > 1]
+    while todo:
+        some = todo.pop()
+        if len(some) < 2:
+            continue  # alone at the end of a row: it stays what it is
+        size, a, (x0, y0, x1, y1) = _wrap([rings[i] for i in some])
+        area, mid = sum(_area(rings[i]) for i in some), {i: _centre(_turned(rings[i], a, (0, 0))) for i in some}
+        wide = x1 - x0 >= y1 - y0
+        long = max(x1 - x0, y1 - y0)
+        best = None
+        for k in (0, 1):
+            line = sorted(some, key=lambda i: (mid[i][k], i))
+            if area >= .8 * size:  # straight, if it is not too long: parts of one length
+                if k == wide or long <= ROW:
+                    continue
+                edge = (x0, y0)[k] + long / math.ceil(long / ROW)
+                cuts = [max(1, min(len(line) - 1, sum(mid[i][k] < edge for i in line)))]
+            else:
+                cuts = range(1, len(line), max(1, len(line) // 12))
+            for c in cuts:
+                cost = _wrap([rings[i] for i in line[:c]])[0] + _wrap([rings[i] for i in line[c:]])[0]
+                if best is None or cost < best[0]:
+                    best = (cost, line[:c], line[c:])
+        if long <= ROW and (best is None or area >= .5 * size and best[0] > .85 * size):  # a cut makes it no better: booths askew in a line
+            deep = max(2.0, area / long)
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            if wide:
+                y = sum(mid[i][1] * _area(rings[i]) for i in some) / area
+            else:
+                x = sum(mid[i][0] * _area(rings[i]) for i in some) / area
+            w, h = (long / 2, deep / 2) if wide else (deep / 2, long / 2)
+            out.append((_turned([(x - w, y - h), (x + w, y - h), (x + w, y + h), (x - w, y + h), (x - w, y - h)], -a, (0, 0)), some))
+            continue
+        todo += best[1:]
+    return out
+
+
 def _turn(ring: list) -> tuple[float, float, list]:
     """(the area of the smallest box round it, the angle, the outline turned by it): by 45 degrees at most."""
     c, best = tuple(sum(v) / 2 for v in zip(_box(ring)[:2], _box(ring)[2:])), None

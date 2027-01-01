@@ -9,6 +9,7 @@ drawn to the size and the floors of the real one (plangen.py) and becomes a buil
 """
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import math
@@ -29,7 +30,7 @@ from . import trees as crowns, village
 from .dice import Dice, Used
 
 C = 256
-MADE = 8  # one more when own_plan draws the same key in another way
+MADE = 9  # one more when own_plan draws the same key in another way
 STONES = [f"location_community_cemetary_01_{i}" for i in (0, 2, 4, 8, 0, 2)]  # headstones that look south
 EXTRA_MAX = 60
 SHIFT, HOUSES_MAX, LINES_MAX, TREES_MAX, ZONES_MAX, PLANS_MAX = 8, 8000, 6000, 6000, 300, 1500
@@ -1601,13 +1602,27 @@ GUESS = "worlded:floors"  # floors of a block nobody has counted, from the block
 YARD = "worlded:yard"  # the building goes all round a yard
 RING = "worlded:ring"  # the outline of a block of flats or a big hall as the map has it
 WORK = "worlded:works"  # seen by the satellites: "yes" a building where nobody lives, "no" one with homes
+BOOTHS = "worlded:booths"  # a trading row: the booths of the market it is made of, [(which building of the data, its outline)], and what they sell
 TRUE = "worlded:true"  # the outlines as the map has them: the ground a building leaves to its neighbours
 AT_HOME = 2.6  # squares: a building that loses a strip to a street or a neighbour gets smaller, its middle goes no further than this
 LONG = 40  # squares: a plain building longer than this and really slanting, whose ends leave its place when it is turned straight, is built in steps
 SLANT = 12  # degrees
 AGAIN = 2  # times the houses that are aside are placed anew
+MARKET = {"retail", "kiosk", "shop", "supermarket", "commercial"}  # a tiny one of these wall to wall with others is a booth of a market
 SCRAP = 2  # squares: the least side of a house
 TOWER = 32  # squares: the longest side of a block of flats with one stairwell or two
+
+
+def _market(homes: list, scale: float) -> list:
+    """The booths of a market that stand wall to wall as trading rows a person can walk through (outline.market)."""
+    some = [i for i, (r, t) in enumerate(homes) if t["building"] in MARKET and _area([r]) * scale * scale <= outline.STALL and len(r) > 3]
+    rows, gone = [], set()
+    for ring, which in outline.market([homes[i][0] for i in some]):
+        which = [some[i] for i in which]
+        gone |= set(which)
+        sold = [q for q, _ in collections.Counter(needs.of(homes[i][1]) for i in which).most_common() if q and q not in needs.HEAVY][:3]
+        rows.append((ring, {"building": "retail", "building:levels": "1", BOOTHS: ([(homes[i][1].get(WHOSE), homes[i][0]) for i in which], sold)}))
+    return [q for i, q in enumerate(homes) if i not in gone] + rows
 
 
 def _works(homes: list, pic, step: int, scale: float, notes: list) -> list:
@@ -1748,6 +1763,8 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     exact = m["real"].get("form", "game") == "map"
     homes = list(homes)
     _storeys(homes, scale)
+    if exact:
+        homes = _market(homes, scale)
     if exact:  # only its first piece has the shop, the school or the name of a bent building
         homes = [(r, t if not i else {**t, PIECE: "yes"}) for ring, t in homes for i, r in enumerate(sorted(outline.pieces(ring), key=lambda r: -_area([r])))]
     straight = outline.together([r for r, _ in homes], lambda x, y: 0 <= x < n and 0 <= y < n and not taken[y][x]) if exact else []
@@ -1765,10 +1782,14 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         area = _area([ring])
         w, h = c - a, d - b
         t = {**t, TRUE: [ring]}
-        shape = None
+        shape, (booths, sold) = None, t.pop(BOOTHS, ((), ()))
+        serve = sorted(dict.fromkeys([*serve, *sold]), key=lambda q: q not in needs.MAIN)[:3] if booths else serve
         if exact:
             mx, my, w, h, shape = outline.fit(straight[nth], .2 if YARD in t else .4)
             a, b = mx - w / 2, my - h / 2
+            if booths:  # each of them where it is in the row
+                lie, old = outline._turn(ring)[1], outline._centre(ring)
+                t[WHOSE] = [(v, (x + mx - old[0], y + my - old[1], u - x, v_ - y)) for v, r in booths if v for x, y, u, v_ in [outline._box(outline._turned(r, lie, old))]]
         elif w * h > 1.15 * area:  # a turned or bent building: a box of the same shape and of its own area
             k = max(.55, math.sqrt(area / (w * h)))
             a, b, w, h = a + w * (1 - k) / 2, b + h * (1 - k) / 2, w * k, h * k
@@ -1799,7 +1820,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         luck.at(a, b)
         rich = wealth(t, kind, fl, luck) if m["real"].get("wealth", True) else ""
         if kind == "shop" and not serve:
-            serve = [needs.usual(luck)] if PIECE not in t and (t.get("shop") or t["building"] in BUILDING["shop"]) and m["real"].get("supply", True) else []
+            serve = list(dict.fromkeys(needs.usual(luck) for _ in range(min(3, int(max(w, h)) // plangen.STALL or 1) if booths else 1))) if PIECE not in t and (t.get("shop") or t["building"] in BUILDING["shop"]) and m["real"].get("supply", True) else []
         if kind == "flats" and fl > 2:
             serve = [q for q in serve if q not in needs.HEAVY]
             homely += round(w * h * fl * scale * scale / 90)
@@ -3060,7 +3081,7 @@ def _inner(area) -> frozenset | None:
 
 def _in_a_row(kind: str, rooms: int, a: int, b: int, fl: int) -> bool:
     """Is it a row of shops (plangen.row)?"""
-    return rooms > 1 and fl == 1 and a >= 14 and b >= 6 and kind in ("shop", "office", "warehouse", "industrial")
+    return rooms > 1 and fl == 1 and (a >= 14 and b >= 6 or a >= 2 * plangen.STALL and b < 6 and kind == "shop") and kind in ("shop", "office", "warehouse", "industrial")
 
 
 def _own_bare(kind: str, a: int, b: int, fl: int, shape: list, seed: int) -> dict:

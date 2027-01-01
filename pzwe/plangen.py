@@ -717,10 +717,21 @@ def _store(s: Sheet, key: str, main: str, back: str, x: int, w: int, h: int, y: 
     s.gate(0, f"{main}#{key}", "N" if north else "S")
 
 
+STALL = 6  # squares along the front of one stall of a market
+
+
 def row(w: int, h: int, stores: list, style: str = "commercial", seed: int = 1, name: str = "") -> dict:
     """Shops side by side under one roof, their doors to the south; without furniture. stores = [(front room, back room)].
-    A deep building has a second row, back to back with the first, its doors to the north."""
-    w, h = _whole(w, 5, BIG, "Ширина"), _whole(h, 6, BIG, "Довжина")
+    A deep building has a second row, back to back with the first, its doors to the north. A narrow one is a row of a market: stalls
+    of one room, as many as there is room for, by turns."""
+    w, h = _whole(w, 5, BIG, "Ширина"), _whole(h, 2, BIG, "Довжина")
+    if h < 6:
+        s, n = Sheet(w, h), max(1, w // STALL)
+        for i in range(n):
+            x, main = w * i // n, f"{stores[i % len(stores)][0]}#t{i}"
+            s.room(0, main, x, 0, w * (i + 1) // n - x, h)
+            s.gate(0, main, "S")
+        return s.plan(name or f"Торговий ряд {w}×{h}", style, "flat")
     s, wide = Sheet(w, h), max(1, w // 7)
     two = h > 24 and len(stores) > 1
     front = list(stores)[:min(wide, (len(stores) + 1) // 2) if two else wide]
