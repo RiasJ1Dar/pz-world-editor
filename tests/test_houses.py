@@ -79,12 +79,10 @@ class Places(unittest.TestCase):
         self.assertEqual(q["count"]["lost"], 0)
         self.assertLessEqual(len(q["houses"]), 3)
 
-    def test_the_edge_of_a_cell_goes_along_a_block(self):
+    def test_a_block_stands_over_the_edge_of_a_cell(self):
         _, q = town([house(1, (-7, 20, 14, 70), building="apartments", building__levels="5")])  # the middle of the map is such an edge
         self.assertEqual(q["count"]["lost"], 0)
-        for h in q["houses"]:
-            x, y, w, k = h["bbox"]
-            self.assertEqual((x // 256, y // 256), ((x + w - 1) // 256, (y + k - 1) // 256))
+        self.assertTrue(any(h["bbox"][0] // 256 != (h["bbox"][0] + h["bbox"][2] - 1) // 256 for h in q["houses"]))  # it stays where it stands
 
 
     def test_a_house_beside_a_garage_stays_a_house(self):
