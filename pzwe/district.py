@@ -519,12 +519,16 @@ def drop(p: dict, index: int) -> None:
         return
     x, y = m["to"]
     d = next((q for q in p.get("districts", []) if q["id"] == m.get("group")), None)
-    lot = next((q for q in d["lots"] if q[0] <= x < q[0] + q[2] and q[1] <= y < q[1] + q[3]), None) if d else None
+    a, b, c, e = m["bbox"]
+    near = [q for q in d["lots"] if q[0] <= x < q[0] + q[2] and q[1] <= y < q[1] + q[3]] if d else []  # a house in the corner of another lies in the lot of both
+    lot = min(near, key=lambda q: (list(q) != [a - 1, b - 1, c + 2, e + 2], q[2] * q[3]), default=None)
     if not lot:
         return
     X, Y, w, h = lot
     d["lots"].remove(lot)
-    mine = lambda q, pts: q.get("group") == d["id"] and all(X <= a <= X + w and Y <= b <= Y + h for a, b in pts)  # noqa: E731
+    inner = [q for q in d["lots"] if q[2] * q[3] < w * h and q[0] < X + w and X < q[0] + q[2] and q[1] < Y + h and Y < q[1] + q[3]]
+    mine = lambda q, pts: q.get("group") == d["id"] and all(X <= a <= X + w and Y <= b <= Y + h for a, b in pts) \
+        and not any(all(i <= a <= i + k and j <= b <= j + l_ for a, b in pts) for i, j, k, l_ in inner)  # noqa: E731
     p["lines"] = [q for q in p.get("lines", []) if not mine(q, q["points"])]
     p["decor"] = [q for q in p.get("decor", []) if not mine(q, [(q["x"], q["y"])])]
 

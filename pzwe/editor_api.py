@@ -123,11 +123,8 @@ def building_at(x: int, y: int, mod_id: str | None = None) -> dict:
     moved = demolished = None
     if mod_id:
         proj = placement.open_project(mod_id)
-        for i, m in enumerate(proj.get("moved", [])):
-            bx, by, bw, bh = m["bbox"]
-            if bx <= x < bx + bw and by <= y < by + bh:
-                moved = i
-                v = None  # the world map still shows what was here before
+        if (moved := placement.moved_at(proj, x, y)) is not None:
+            v = None  # the world map still shows what was here before
         if moved is None and not b:
             for i, d in enumerate(proj.get("demolished", [])):
                 bx, by, bw, bh = d["bbox"]
@@ -1002,12 +999,11 @@ def room_names() -> dict:
 
 def _plain_building(p: dict, x: int, y: int) -> dict | None:
     """The building on x,y with the room names it had before the project's renaming."""
-    for m in p.get("moved", []):
-        bx, by, bw, bh = m["bbox"]
-        if bx <= x < bx + bw and by <= y < by + bh:
-            now = placement.building_at(x, y, mod_id=p["mod_id"])
-            old = None if m.get("source") else placement.building_at(*m["src"])
-            return now and {**now, "rooms": (old or now)["rooms"]}
+    if (i := placement.moved_at(p, x, y)) is not None:
+        m = p["moved"][i]
+        now = placement.building_at(x, y, mod_id=p["mod_id"])
+        old = None if m.get("source") else placement.building_at(*m["src"])
+        return now and {**now, "rooms": (old or now)["rooms"]}
     return placement.building_at(x, y)
 
 

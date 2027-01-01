@@ -9,7 +9,7 @@ import math
 import struct
 import zlib
 
-KNOTS, MESH = 360, 48  # the greatest number of knots along a side; the least squares between two of them: half a yard
+KNOTS, MESH = 720, 24  # the greatest number of knots along a side; the least squares between two of them: half a yard
 STIFF = (2, .5, .15, .05, .015)  # how unwilling places 96 squares apart are to be turned differently: the program tries them all
 CROOKED = 12  # degrees between a house and the axes that catch the eye
 PRESSED, HARM = .7, .15  # ground that lost so much of its area is spoilt; what a spoilt house weighs beside a crooked one: one of ten
@@ -23,6 +23,7 @@ ROOM, PASSES = 1.6, 4  # how many times longer the ground under houses may ask t
 Q = math.pi / 2
 
 
+TIMES = 40  # how often a net that begins with what a coarser one has found is gone over
 MANY = 6_000_000  # knots of a net by times: about two seconds of work, then a second core is worth it
 
 
@@ -202,7 +203,7 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float,
     right = [min(hold[p], hold[p + 1]) if one_r[p] else 0.0 for p in range(n)]
     down = [min(hold[p], hold[p + w]) if one_d[p] else 0.0 for p in range(n)]
     none, goal = [0.0] * n, turn[:]
-    times = min(60 + 5 * w, 160) if old else 60 + 5 * w
+    times = min(60 + 5 * w, TIMES) if old else 60 + 5 * w
     r = 2 / (1 + math.sin(math.pi / min(w, 60)))
     for again in range(passes):
         ex, ey = [0.0] * n, [0.0] * n
@@ -243,7 +244,7 @@ def _level(lines: list, size: int, step: float, old: tuple | None, stiff: float,
     return all_, Net(step, w, h, goal, none), more
 
 
-LEAST = .45  # a mesh may lose so much of its area, not more
+LEAST = .52  # a mesh may lose so much of its area, not more
 
 
 def _unfold(n: Net) -> None:

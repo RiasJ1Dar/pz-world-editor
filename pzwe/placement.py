@@ -521,6 +521,12 @@ def cell_buildings(cx: int, cy: int, map_folder: str = "Muldraugh, KY") -> list[
     return out
 
 
+def moved_at(p: dict, x: int, y: int) -> int | None:
+    """Which house of the project stands on the square: the smaller one where the box of another goes round it."""
+    near = [(w * h, i) for i, m in enumerate(p.get("moved", [])) for a, b, w, h in (m["bbox"],) if a <= x < a + w and b <= y < b + h]
+    return min(near)[1] if near else None
+
+
 def building_at(x: int, y: int, map_folder: str = "Muldraugh, KY", mod_id: str | None = None) -> dict | None:
     """The building with a room over or under the square, or None. A house on the edge of a cell belongs to the cell of
     its north-west corner and goes over its east and south edge."""
