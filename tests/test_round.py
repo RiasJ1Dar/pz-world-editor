@@ -111,6 +111,36 @@ class Round(unittest.TestCase):
                                 realmap.ROUND + 1)
         self.assertGreater(moved, 60)
 
+    def test_a_ditch_is_seen_however_narrow(self):
+        for half in (3, 6, 8):
+            for far in range(1, 9):
+                top = 100 - half - far
+                wet = lambda x, y: top <= y < top + 1 and 120 < x < 190  # noqa: E731
+                got = self.go([[(20, 100), (280, 100)]], [ring(135, 99, 40, 30)], [half], wet=wet)[0]
+                for p, q in zip(got, got[1:]):
+                    for x in range(math.ceil(p[0]), int(q[0])):
+                        y = p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0])
+                        self.assertFalse(any(wet(x, int(y + t + 1e-6)) for t in range(-half, half + 1)), (half, far, got))
+
+    def test_a_dead_end_near_by_is_not_crossed(self):
+        for turned in (False, True):
+            for at in range(136, 166):
+                for end in (94, 97):
+                    ways, house = [[(20, 100), (280, 100)], [(at, 40), (at, end)]], ring(146, 97, 9, 12)
+                    if turned:
+                        ways, house = [[p[::-1] for p in w] for w in ways], [p[::-1] for p in house]
+                    got = self.go(ways, [house], [3, 3])[0]
+                    i = 1 if not turned else 0
+                    y = next(p[i] + (q[i] - p[i]) * (at - p[1 - i]) / (q[1 - i] - p[1 - i]) for p, q in zip(got, got[1:]) if p[1 - i] <= at <= q[1 - i] and p[1 - i] < q[1 - i])
+                    self.assertGreater(y, end, (turned, at, got))
+
+    def test_many_streets_are_all_seen(self):
+        main, other = [(20, 100), (280, 100)], [(20, 93), (280, 93)]
+        for more in (0, 249, 254, 509):
+            away = [[(5 + k % 50 * 5, 250 + k // 50), (7 + k % 50 * 5, 250 + k // 50)] for k in range(more)]
+            got = self.go([main, *away, other], [ring(146, 99, 9, 30)], [3] * (more + 2))
+            self.assertGreater(min(y for _, y in got[0]), 95)
+
 
 if __name__ == "__main__":
     unittest.main()

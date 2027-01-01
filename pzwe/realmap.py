@@ -1185,7 +1185,19 @@ def _go_round(ways: list, sides: list, fixed: list, built: list, n: int, wet) ->
     sides: as in _step_aside; built: of _built."""
     key = lambda p: (round(p[0], 2), round(p[1], 2))  # noqa: E731
     seen: dict = {}
-    lanes = [bytearray(n + 1) for _ in range(n)]  # the middles of the ways, each with a number of its own
+    lanes = [bytearray(n + 1) for _ in range(n + 1)]  # the middles of the ways, each with a number no other way near it has
+    used: dict = {}  # {field of 64 squares: the numbers taken there, a bit a number}
+    names = []
+    for w in ways:
+        mine = {(int(a[0] + (b[0] - a[0]) * j / m) // 64, int(a[1] + (b[1] - a[1]) * j / m) // 64)
+                for a, b in zip(w, w[1:]) for m in (max(1, math.ceil(math.dist(a, b) / 16)),) for j in range(m + 1)}
+        taken = 0
+        for x, y in {(x + i, y + j) for x, y in mine for i in (-1, 0, 1) for j in (-1, 0, 1)}:
+            taken |= used.get((x, y), 0)
+        k = (~taken & taken + 1).bit_length() - 1  # the lowest that is free
+        names.append(min(k + 1, 255))  # 255: so many ways at one place that it has none of its own, it stays where it is
+        for q in mine:
+            used[q] = used.get(q, 0) | 1 << k
 
     def draw(i: int, w: list) -> None:
         for a, b in zip(w, w[1:]):
@@ -1193,7 +1205,7 @@ def _go_round(ways: list, sides: list, fixed: list, built: list, n: int, wet) ->
             for j in range(m + 1):
                 x, y = int(a[0] + (b[0] - a[0]) * j / m), int(a[1] + (b[1] - a[1]) * j / m)
                 if 0 <= x < n and 0 <= y < n:
-                    lanes[y][x] = lanes[y][x + 1] = i % 250 + 1  # two wide: nothing slips through a slanting one
+                    lanes[y][x] = lanes[y][x + 1] = lanes[y + 1][x] = lanes[y + 1][x + 1] = names[i]  # two wide: nothing slips through
     for i, w in enumerate(ways):
         for p in w:
             seen[key(p)] = seen.get(key(p), 0) + 1
@@ -1214,10 +1226,13 @@ def _go_round(ways: list, sides: list, fixed: list, built: list, n: int, wet) ->
         return got
     out = []
     for i, w in enumerate(ways):
-        if sides[i] is None or fixed[i] or len(w) < 2:
+        if sides[i] is None or fixed[i] or len(w) < 2 or names[i] == 255:
             out.append(w)
             continue
-        half, me = int(sides[i]), i % 250 + 1
+        if not i % 50:
+            jobs.tell("streets", i, len(ways))
+        half, me = int(sides[i]), names[i]
+        about = range(-1, 2) if half < 5 else range(-2, 3)  # what lies between one point of the line and the next
         dear = .6 if half < 5 else 1.5  # a lane winds, a big road keeps straight
         line = []  # [x, y, to the side x, y, a corner of the way, stays]
         turns = [((a[1] - b[1]) / d, (b[0] - a[0]) / d) if (d := math.dist(a, b)) else (0, 0) for a, b in zip(w, w[1:])]
@@ -1258,8 +1273,10 @@ def _go_round(ways: list, sides: list, fixed: list, built: list, n: int, wet) ->
                     full.append(full[-1] + max(free(x + u * t + v * e, y + v * t - u * e, built) for e in (-2, 0, 2)))  # a little before and after too: corners
                 there = []  # how far another street is, to the left and to the right
                 for s in (-1, 1):
-                    there.append(next((t for t in range(1, ROUND + half + BESIDE + 1) if free(x + u * t * s, y + v * t * s, lanes) not in (0, me)), 99))
-                flood = [wet(int(X), int(Y)) for X, Y in ((x + u * t, y + v * t) for t in (-half, 0, half)) if 0 <= X < n and 0 <= Y < n]
+                    there.append(next((t for t in range(1, ROUND + half + BESIDE + 1) if any(free(x + u * t * s + v * e, y + v * t * s - u * e, lanes) not in (0, me) for e in about)), 99))
+                flood = [0]
+                for t in range(-ROUND - half, ROUND + half + 1):
+                    flood.append(flood[-1] + any(0 <= X < n and 0 <= Y < n and wet(int(X), int(Y)) for X, Y in ((x + u * t + v * e, y + v * t - u * e) for e in about)))
                 here = []
                 for t in range(-ROUND, ROUND + 1):
                     c = full[t + ROUND + 2 * half + 1] - full[t + ROUND] + .02 * abs(t)
@@ -1270,8 +1287,7 @@ def _go_round(ways: list, sides: list, fixed: list, built: list, n: int, wet) ->
                             c += 1000
                         else:
                             c += 3 * (max(0, half + BESIDE - gap + abs(t)) - max(0, half + BESIDE - gap))
-                            c += 20 * max(0, sum(wet(int(x + u * s), int(y + v * s)) for s in (t - half, t, t + half)
-                                                 if 0 <= x + u * s < n and 0 <= y + v * s < n) - sum(flood))
+                            c += 20 * max(0, flood[t + ROUND + 2 * half + 1] - flood[t + ROUND] - flood[ROUND + 2 * half + 1] + flood[ROUND])
                     here.append(c)
                 cost0 += here[ROUND]
                 if was is None:
