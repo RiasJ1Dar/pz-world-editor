@@ -233,6 +233,7 @@ def build_part(where: str, k: str) -> int:
                 planstore.GIVEN[name] = pl
                 drawn[key] = name, planstore.building(pl)
             name, b = drawn[key]
+            realmap._where(h, b)
             h |= {"src": h["bbox"][:2], "source": {"plan": name, "file": name, "name": name}, "type": b["type"], "floors": b["floors"], "rooms": sum(b["rooms"].values())}
     realmap.lay(p, q)
     cells = [tuple(c) for c in q["cells"]]

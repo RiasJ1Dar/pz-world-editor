@@ -30,7 +30,7 @@ from . import trees as crowns, village
 from .dice import Dice, Used
 
 C = 256
-MADE = 9  # one more when own_plan draws the same key in another way
+MADE = 10  # one more when own_plan draws the same key in another way
 STONES = [f"location_community_cemetary_01_{i}" for i in (0, 2, 4, 8, 0, 2)]  # headstones that look south
 EXTRA_MAX = 60
 SHIFT, HOUSES_MAX, LINES_MAX, TREES_MAX, ZONES_MAX, PLANS_MAX = 8, 8000, 6000, 6000, 300, 1500
@@ -3019,10 +3019,11 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
 
 
 def _drawn(kind: str, a: int, b: int, fl: int, area, seed: int, basements: int = 0, **more) -> dict:
-    """plangen.design with fewer floors, or without the outline, where the building is too small or too odd for them."""
+    """plangen.design without the cellar, with fewer floors, or without the outline, where the building is too small or too odd for them:
+    the outline is the last to go."""
     last = None
-    for cells, floors, under in ((q, f, u) for u in sorted({basements, 0}, reverse=True)
-                                for q, f in ((area, fl), (area, 1), (_inner(area), fl), (_inner(area), 1))):
+    for cells, floors, under in ((q, f, u) for q, f in ((area, fl), (area, 1), (_inner(area), fl), (_inner(area), 1))
+                                for u in sorted({basements, 0}, reverse=True)):
         try:
             p = plangen.design(kind, a, b, floors, under, seed=seed, furniture=False, cells=cells, **more)
             if not plans.check(p)["warnings"]:
@@ -3761,6 +3762,7 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
                 if key not in drawn:
                     drawn[key] = planstore.add(p, own_plan(key))
                 r, b = drawn[key]
+                _where(h, b)
                 h |= {"src": h["bbox"][:2], "source": planstore.source(r), "type": b["type"], "floors": b["floors"], "rooms": r["rooms"]}
         q["notes"] += simpler(list(uses.items()))
     lay(p, q)
@@ -3768,6 +3770,13 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
         p["game_zones"] = p.get("game_zones", []) + q["zones"]
     p.setdefault("spawn_points", []).append({"x": at[0], "y": at[1], "z": 0, "room": ""})
     return {"cells": m["cells"], "squares": m["size"] ** 2, "spawn": list(at), "turn": m["real"]["turn"], "count": q["count"], "notes": q["notes"], "credit": m["real"]["credit"]}
+
+
+def _where(h: dict, b: dict) -> None:
+    """A house h that could not be drawn along its whole outline stands where its rooms are in it, not in the corner of its box."""
+    x, y, w, l = b["bbox"]  # noqa: E741
+    if x or y:
+        h["bbox"] = [h["bbox"][0] + x, h["bbox"][1] + y, w, l]
 
 
 def _start(m: dict, q: dict) -> tuple[int, int]:

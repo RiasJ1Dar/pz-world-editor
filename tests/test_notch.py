@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_realmap as t  # noqa: E402
 from test_edge import place  # noqa: E402
-from pzwe import bend, district, outline, placement, realmap  # noqa: E402
+from pzwe import bend, district, outline, placement, planstore, realmap  # noqa: E402
 
 setUpModule, tearDownModule = t.setUpModule, t.tearDownModule
 ELL = frozenset((i, j) for i in range(20) for j in range(16) if i < 7 or j >= 9)  # an L: the corner up to the right is free
@@ -257,6 +257,20 @@ class Notch(unittest.TestCase):
     def test_a_house_looks_further_for_its_place_when_asked_to(self):
         self.assertLessEqual(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ))), 7)
         self.assertGreater(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ), 12)), 11)
+
+    def test_the_outline_matters_more_than_the_cellar(self):
+        for key in (("house0", 19, 17, 1, 1, "6x0-10,2x0-15,1x3-15,3x3-18,5x11-18"), ("house0", 19, 17, 1, 0, "6x0-10,2x0-15,1x3-15,3x3-18,5x11-18")):
+            drawn = sum(v > 0 for row in realmap.own_plan(key)["levels"]["0"] for v in row)
+            self.assertEqual(drawn, len(outline.cells(key[5])))
+
+    def test_a_simpler_house_stands_where_its_rooms_are(self):
+        h, rows = {"bbox": [1000, 2000, 17, 19]}, [[0] * 17 for _ in range(3)] + [[0] * 5 + [1] * 12 for _ in range(8)] + [[0] * 17 for _ in range(8)]
+        plan = {"levels": {"0": rows}, "rooms": {1: {"name": "hall"}}}
+        realmap._where(h, {"bbox": list(planstore.bounds(plan))})
+        self.assertEqual(h["bbox"], [1005, 2003, 12, 8])
+        h = {"bbox": [1000, 2000, 12, 104]}
+        realmap._where(h, {"bbox": [0, 0, 11, 104]})
+        self.assertEqual(h["bbox"], [1000, 2000, 12, 104])
 
 
 if __name__ == "__main__":
