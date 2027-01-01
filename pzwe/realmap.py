@@ -3262,8 +3262,54 @@ def _way(out: dict, q: dict, x: int, y: int, side: str, far: int, taken: list, x
                             "points": [[min(p[0], e[0]), min(p[1], e[1])], [max(p[0], e[0]), max(p[1], e[1])]]})
 
 
+TREADS = (9, 6, 4)  # squares of a slanting fence between its corners, the best first
+GAP, ALONE = 6, 24  # a gate or a path between two parts of one fence; the least that may stand on its own
+
+
+def _aslant(a: list, b: list, free) -> list[tuple[int, int]]:
+    """The corners a slanting part of a fence passes, in long steps: a step at every other square looks like a saw. Shorter ones only
+    where something stands in the way of the long."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    far, less = max(abs(dx), abs(dy)), min(abs(dx), abs(dy))
+    best = None
+    for tread in TREADS if less else (far or 1, ):
+        k = min(less, max(1, round(far / tread)))
+        line, u, v = [tuple(a)], 0, 0
+        for j in range(1, k + 1):  # along, then aside, the last time along to the end
+            for u, v in ((round(far * (j - .5) / k), v), (round(far * (j - .5) / k), round(less * j / k))):
+                x, y = (u, v) if abs(dx) >= abs(dy) else (v, u)
+                line.append((a[0] + (x if dx >= 0 else -x), a[1] + (y if dy >= 0 else -y)))
+        way = _steps([*line, tuple(b)])
+        shut = sum(not free(*p) for p in way)
+        if best is None or shut < best[0] - 1:
+            best = shut, way
+    return best[1]
+
+
+def _across(a: tuple, b: tuple, taken: list, walk: set, n: int) -> list[tuple[int, int]] | None:
+    """A short fence that shuts the way between two houses, straight and from wall to wall, as near to its own place as it can be."""
+    along = abs(b[0] - a[0]) >= abs(b[1] - a[1])
+    for flat in (along, not along):  # the longer way of it first
+        (u0, v0), (u1, v1) = sorted(((p[0], p[1]) if flat else (p[1], p[0])) for p in (a, b))
+        if not (30 < min(u0, v0, v1) and max(u1, v0, v1) < n - 30):
+            return None
+        at = lambda u, v: taken[v][u] if flat else taken[u][v]  # noqa: E731, B023
+        open_ = lambda u, v: not at(u, v) and not at(u, v - 1) and ((u, v) if flat else (v, u)) not in walk  # noqa: E731, B023
+        mid, v = (u0 + u1) // 2, (v0 + v1) // 2
+        for w in sorted(range(min(v0, v1), max(v0, v1) + 1), key=lambda w: abs(w - v)):
+            lo = hi = mid
+            while lo > u0 - 5 and open_(lo - 1, w):
+                lo -= 1
+            while hi < u1 + 5 and open_(hi, w):
+                hi += 1
+            if hi - lo >= 2 and all(2 in (at(u, w), at(u, w - 1)) for u in (lo - 1, hi)):
+                return [(u, w) if flat else (w, u) for u in range(lo, hi + 1)]
+    return None
+
+
 def _fences(out: dict, fences: list, gates: list, taken: list, n: int, x0: int, y0: int) -> int:
-    """Fences go round what stands in their way; a gate of the data becomes a gate or a gap."""
+    """Fences stop at what stands in their way; a gate of the data becomes a gate or a gap. A short one, drawn so or left of a
+    longer by a street, stays only between two houses or other fences: alone it shuts nothing."""
     count, most, at = 0, _most(800, n), {}
     for g in gates:
         for i in range(int(g[0] - 2) // 16, int(g[0] + 2) // 16 + 1):
@@ -3275,29 +3321,53 @@ def _fences(out: dict, fences: list, gates: list, taken: list, n: int, x0: int, 
         r = (q.get("width") or 1) // 2
         walk |= {(u - x0, v - y0) for u in range(min(a, c) - r, max(a, c) + r + 1) for v in range(min(b, d) - r, max(b, d) + r + 1)}
     free = lambda x, y: (x, y) not in walk and 0 < x < n and 0 < y < n and not taken[y][x] and not taken[y - 1][x] and not taken[y][x - 1]  # noqa: E731
-    for pts, style in fences:
-        for part in clip(simple(pts, 1.2), 2, n - 3):
+    parts: list = []  # [(style, the squares of its runs)]
+    for style, pts in join([(style, pts) for pts, style in fences]):
+        for part in clip(simple(pts, 2), 2, n - 3):
             q = [[round(a), round(b)] for a, b in part]
-            now: list = []
-
-            def end():
-                nonlocal now, count
-                if len(now) >= 5 and count < most and len(out["lines"]) + len(out["yard"]) + count < (roads.LINES_MAX if n <= 2048 else _most(LINES_MAX, n) * 3) - 100:
-                    line = [now[0]] + [b for a, b, c in zip(now, now[1:], now[2:]) if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1])] + [now[-1]]
-                    single = roads.FENCES[style][5] is not None
-                    near = [i for i, p in enumerate(now[:-1]) if single and any(abs(p[0] - g[0]) + abs(p[1] - g[1]) < 2 for g in at.get((p[0] // 16, p[1] // 16), ()))]
-                    for k in range(0, len(line) - 1, roads.POINTS_MAX - 1):
-                        whole = len(line) <= roads.POINTS_MAX
-                        out["lines"].append(roads.make({"kind": "fence", "style": style, "group": "map", "points": [[a + x0, b + y0] for a, b in line[k:k + roads.POINTS_MAX]],
-                                                        "gates": [{"at": near[0], "kind": "single"}] if near and whole else []}))
-                        count += 1
-                now = []
-            for p in _steps(q):
+            way = [tuple(q[0])]
+            for a, b in zip(q, q[1:]):
+                for p in _aslant(a, b, free)[1:]:
+                    if len(way) > 1 and way[-2] == p:  # back along itself after a sharp turn
+                        way.pop()
+                    else:
+                        way.append(p)
+            runs: list = []  # [where it begins, where it ends] in way
+            for i, p in enumerate(way):
                 if free(*p):
-                    now.append(p)
+                    if runs and runs[-1][1] == i:
+                        runs[-1][1] = i + 1
+                    else:
+                        runs.append([i, i + 1])
+            whole_: list = []  # the runs with only gates and paths between them
+            for v in (v for v in runs if v[1] - v[0] >= 5):
+                if whole_ and v[0] - whole_[-1][-1][1] <= GAP:
+                    whole_[-1].append(v)
                 else:
-                    end()
-            end()
+                    whole_.append([v])
+            parts += [(style, [way[i:j] for i, j in vs]) for vs in whole_]
+    on: dict = {}  # {square: the parts on it}
+    for i, (_, runs) in enumerate(parts):
+        for p in (p for now in runs for p in now):
+            on.setdefault(p, set()).add(i)
+
+    def held(i: int, p: tuple) -> bool:
+        return any(taken[y][x] == 2 or on.get((x, y), {i}) != {i} for y in range(max(0, p[1] - 3), min(n, p[1] + 4)) for x in range(max(0, p[0] - 3), min(n, p[0] + 4)))
+    for i, (style, runs) in enumerate(parts):
+        if sum(map(len, runs)) < ALONE and runs[0][0] != runs[-1][-1] and (way := _across(runs[0][0], runs[-1][-1], taken, walk, n)):
+            runs = [way]
+        elif sum(map(len, runs)) < ALONE and runs[0][0] != runs[-1][-1] and not (held(i, runs[0][0]) and held(i, runs[-1][-1])):
+            continue
+        for now in runs:
+            if count < most and len(out["lines"]) + len(out["yard"]) + count < (roads.LINES_MAX if n <= 2048 else _most(LINES_MAX, n) * 3) - 100:
+                line = [now[0]] + [b for a, b, c in zip(now, now[1:], now[2:]) if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1])] + [now[-1]]
+                single = roads.FENCES[style][5] is not None
+                near = [i for i, p in enumerate(now[:-1]) if single and any(abs(p[0] - g[0]) + abs(p[1] - g[1]) < 2 for g in at.get((p[0] // 16, p[1] // 16), ()))]
+                for k in range(0, len(line) - 1, roads.POINTS_MAX - 1):
+                    whole = len(line) <= roads.POINTS_MAX
+                    out["lines"].append(roads.make({"kind": "fence", "style": style, "group": "map", "points": [[a + x0, b + y0] for a, b in line[k:k + roads.POINTS_MAX]],
+                                                    "gates": [{"at": near[0], "kind": "single"}] if near and whole else []}))
+                    count += 1
     return count
 
 

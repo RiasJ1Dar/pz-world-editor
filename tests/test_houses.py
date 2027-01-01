@@ -216,6 +216,42 @@ class Work(unittest.TestCase):
 class Second(unittest.TestCase):
     """What the second review found."""
 
+    def _fence(self, pts, blocks=(), n=256, what=2):
+        out, taken = {"yard": [], "lines": []}, [bytearray(n) for _ in range(n)]
+        for x, y, w, h in blocks:
+            for v in range(y, y + h):
+                taken[v][x:x + w] = bytes([what]) * w
+        realmap._fences(out, [(pts, "wood_low")], [], taken, n, 0, 0)
+        return [q["points"] for q in out["lines"]]
+
+    def test_a_slanting_fence_goes_in_long_steps(self):
+        for b in ((180, 140), (140, 180), (180, 180), (20, 60), (180, 103), (100, 20)):
+            (line, ) = self._fence([(100, 100), b])
+            self.assertEqual((line[0], line[-1]), ([100, 100], list(b)))
+            long = [max(abs(c[0] - a[0]), abs(c[1] - a[1])) for a, c in zip(line, line[1:])]
+            self.assertTrue(all(a[0] == c[0] or a[1] == c[1] for a, c in zip(line, line[1:])))
+            self.assertLessEqual(len(long), 2 * 80 / 7 + 1)
+            far = math.dist((100, 100), b)
+            self.assertLess(max(abs((b[0] - 100) * (100 - y) - (100 - x) * (b[1] - 100)) / far for x, y in line), 4.6)
+
+    def test_a_fence_does_not_go_back_along_itself(self):
+        for c in ((110, 140), (140, 138), (125, 160)):
+            for line in self._fence([(100, 140), (118, 100), c]):
+                way = realmap._steps(line)
+                self.assertFalse([p for p, q in zip(way, way[2:]) if p == q])
+
+    def test_what_is_left_of_a_cut_fence_does_not_stand_alone(self):
+        self.assertEqual(self._fence([(20, 100), (200, 100)], [(20, 90, 80, 20), (112, 90, 90, 20)], what=1), [])  # 12 squares out of 180, between two streets
+        self.assertEqual(len(self._fence([(20, 100), (200, 100)], [(60, 90, 20, 20)])), 2)  # a street across it
+        self.assertEqual(self._fence([(20, 100), (32, 108)]), [])  # a short one shuts nothing even when it is so on the map
+        self.assertEqual(self._fence([(20, 100), (32, 108)], [(10, 90, 9, 20)]), [])  # nor does it with one end at a house
+        for (a, b), (c, d), wall in (((62, 108), (70, 101), [(50, 90, 9, 30), (72, 90, 9, 30)]), ((108, 62), (101, 70), [(90, 50, 30, 9), (90, 72, 30, 9)])):
+            (line, ) = self._fence([(a, b), (c, d)], wall)  # between two houses it does: straight, from wall to wall
+            self.assertEqual(sorted({p[a > b] for p in line}), [59, 72])
+            self.assertEqual(len(line), 2)
+        self.assertEqual(len(self._fence([(20, 100), (25, 100), (25, 105), (20, 105), (20, 100)])), 1)  # and round a small yard
+        self.assertEqual(len(self._fence([(100, 100), (130, 100)], [(109, 90, 3, 20)])), 2)  # a shed in the middle
+
     def test_a_fence_leaves_the_path_to_the_door(self):
         out = {"yard": [{"kind": "road", "width": 1, "points": [[130, 90], [130, 110]]}], "lines": []}
         realmap._fences(out, [([(110, 100), (150, 100)], "wood_low")], [], [bytearray(256) for _ in range(256)], 256, 0, 0)
