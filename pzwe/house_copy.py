@@ -296,7 +296,7 @@ def _laid(old: list[str], mine: list[str]) -> list[str]:
     """A square beside a house brought to a new place: its porch takes the place of the ground there; the strip along the wall of a trailer
     is called a floor too, but it only lies on the ground, and without ground under it there would be a hole."""
     if mine and tileprops.is_floor(mine[0]) and "FloorOverlay" not in tileprops.props(mine[0]):
-        return mine
+        return _walled(mine, old, False)  # the wall of the house next door stands on this square too
     return [t for t in old if not t.startswith(TREES)] + mine
 
 

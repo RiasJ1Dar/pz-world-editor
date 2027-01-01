@@ -305,6 +305,12 @@ class Second(unittest.TestCase):
             self.assertTrue(all((x, y, 5) in v.at_ for x, y in on))  # the furniture of a flat does not stand on the roof
         self.assertNotIn("3", realmap.own_plan(("flats", 26, 13, 3, 0))["levels"])  # a low block has none
 
+    def test_a_porch_leaves_the_wall_of_the_house_next_door(self):
+        from pzwe import house_copy
+        floor, west = "floors_exterior_tilesandstone_01_4", "walls_exterior_house_01_16"
+        self.assertEqual(house_copy._laid(["blends_natural_01_21", west], [floor]), [floor, west])
+        self.assertEqual(house_copy._laid(["blends_natural_01_21"], [floor]), [floor])
+
     def test_a_fence_along_a_slanting_street_is_whole(self):
         n = 256
         taken = [bytearray(n) for _ in range(n)]
