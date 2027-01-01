@@ -16,6 +16,36 @@ class Workers(unittest.TestCase):
         jobs[5]["fail"] = "die"  # tried by the helpers, then done here
         self.assertEqual(workers.run("echo", jobs, helpers=2), jobs)
 
+    def test_work_that_gets_known_little_by_little(self):
+        got = []
+        real = workers.run
+
+        def run(kind, jobs, progress, alone_too):
+            got.extend(jobs)
+            return real(kind, jobs, progress, 2, alone_too)
+        with mock.patch.object(workers, "run", run), mock.patch.object(workers, "BATCH", 8):
+            a = workers.Ahead("echo")
+            a.start()
+            a.feed({i: {"n": i} for i in range(10)})
+            a.feed({i: {"n": i} for i in range(5, 20)})
+            told = []
+            a.rest(lambda done, n: told.append((done, n)))
+            self.assertEqual(sorted(v["n"] for v in got), list(range(20)))
+            self.assertEqual((a.done, a.all), (20, 20))
+            b = workers.Ahead("echo")
+            b.start()
+            b.feed({i: {"n": i} for i in range(3)})  # too few to start the helpers for: left to run()
+            b.rest()
+            self.assertEqual(len(got), 20)
+
+    def test_what_is_done_ahead_can_be_stopped(self):
+        a = workers.Ahead("echo")
+        a.start()
+        with self.assertRaises(KeyError):
+            a.rest(mock.Mock(side_effect=KeyError))
+        a.join(5)
+        self.assertFalse(a.is_alive())
+
     @unittest.skipUnless(sys.platform == "win32", "priorities of Windows")
     def test_the_real_process_gets_the_priority(self):
         import ctypes

@@ -96,7 +96,7 @@ class NoPlace(unittest.TestCase):
 
     def test_from_a_helper(self):
         for turn in (0, 1):
-            news = workers._job("plan", [[*self.KEY[:4], turn], True])
+            news = workers._job("plan", [[*self.KEY[:4], turn]])
             realmap._drew.clear()
             realmap._lost.clear()
             self.assertEqual(realmap.simpler([(self.KEY, 3)]), [])

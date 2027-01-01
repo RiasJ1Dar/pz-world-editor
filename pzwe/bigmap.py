@@ -261,6 +261,7 @@ def finish(d: Path, tell=None) -> None:
     about = _load(d / "base.json")
     say = tell or (lambda *a: None)
     reuse(d)
+    realmap.drawn_ahead(lambda a, n: say("draw", a, n))
     todo = left(d)
     if todo:
         cuts: dict = {}
@@ -272,8 +273,8 @@ def finish(d: Path, tell=None) -> None:
                 cuts.setdefault((x // C, y // C), []).append([x, y, district.MARGIN])
         workers.run("cut", [[about["map"], v] for v in cuts.values()], lambda a, n: say("take", a, n))
         kept = shelf.names(realmap.own_shelf())
-        fresh = [[list(k), True] for k in map(tuple, about["drawn"]) if k in own and realmap.own_name(k) not in kept]
-        for news in workers.run("plan", fresh, lambda a, n: say("draw", a, n)):
+        fresh = [k for k in map(tuple, about["drawn"]) if k in own and realmap.own_name(k) not in kept]
+        for news in workers.run("plan", realmap.own_jobs(fresh), lambda a, n: say("draw", a, n)):
             realmap.own_heard(news)
         full, was = len(about["parts"]), len(about["parts"]) - len(todo)
         workers.run("part", [[str(d), k] for k in todo], lambda a, n: say("parts", was + a, full))

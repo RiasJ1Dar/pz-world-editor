@@ -25,7 +25,7 @@ from collections import Counter
 from operator import sub
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, churches, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, shelf, services, sheets, zones
+from . import __version__, basecell, bend, bigmap, churches, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, shelf, workers, zones
 from . import trees as crowns, village
 from .dice import Dice, Used
 
@@ -2032,6 +2032,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     for i in range(min(top, len(want))):
         if not i % 200:
             jobs.tell("houses", i, min(top, len(want)))
+            _draw_soon(plans_)
         was = [len(q) for q in lists]
         place(i)
         given.append([q[k:] for q, k in zip(lists, was)])
@@ -2040,6 +2041,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]))
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
+    _draw_soon(plans_)
     for i, (mine, _, _) in enumerate(given):
         was, whose, need = want[i][3], want[i][7].get(WHOSE), want[i][5]
         note(mine)
@@ -3058,6 +3060,15 @@ def own_news(key: tuple, furniture: bool = True) -> list:
     return [[n, _drew[n], n in _lost] for n in dict.fromkeys((own_name(key, furniture), own_name((*key[:4], 0, *key[5:]), furniture))) if n in _drew]
 
 
+def own_jobs(keys) -> list[list]:
+    """Jobs for the helpers (workers.py: plan). A building that stands looking several ways is drawn once and then turned: all its ways are one job,
+    or two helpers would draw the same thing at the same time."""
+    jobs_: dict[tuple, list] = {}
+    for k in keys:
+        jobs_.setdefault((*k[:4], *k[5:]), []).append(list(k))
+    return list(jobs_.values())
+
+
 def own_heard(news: list) -> None:
     for name, less_, lost in news:
         _drew[name] = less_
@@ -3531,11 +3542,50 @@ def any_size() -> None:
     Image.MAX_IMAGE_PIXELS = None
 
 
-def _made(opts: dict, agree: bool) -> tuple[dict, dict, dict]:
+def _made(opts: dict, agree: bool, draw: bool = False) -> tuple[dict, dict, dict]:
     m, d = settle(opts, agree)
     if not d["items"]:
         raise ValueError("Тут немає даних OpenStreetMap: виберіть інше місце")
-    return m, d, _all_of(m, d, agree)
+    return m, d, (_all_ahead if draw and m["size"] > bigmap.RECORDS else _all_of)(m, d, agree)
+
+
+_ahead: workers.Ahead | None = None
+
+
+def _all_ahead(m: dict, d: dict, agree: bool) -> dict:
+    """_all_of, and the helpers draw the houses while the rest of them is being placed: nearly all that are chosen at first stay.
+    What they have not drawn by then is waited for by drawn_ahead()."""
+    global _ahead
+    drawn_ahead(stop=True)
+    if workers.count() > 1:
+        _ahead = workers.Ahead("plan")
+        _ahead.have = set(shelf.names(own_shelf()))
+        _ahead.start()
+    try:
+        return _all_of(m, d, agree)
+    except BaseException:
+        drawn_ahead(stop=True)
+        raise
+    finally:
+        if _ahead:
+            _ahead.close()
+
+
+def _draw_soon(plans_: dict) -> None:
+    if _ahead and not _ahead.closed:
+        fresh = [k for k in plans_ if k not in _ahead.seen]
+        _ahead.seen.update(fresh)
+        _ahead.feed({tuple(map(tuple, v)): v for v in own_jobs(k for k in fresh if own_name(k) not in _ahead.have)})
+
+
+def drawn_ahead(tell=None, stop: bool = False) -> None:
+    """Wait until the helpers have drawn what _all_ahead() gave them, or stop them."""
+    global _ahead
+    now, _ahead = _ahead, None
+    if now and stop:
+        now.halt()
+    elif now:
+        now.rest(tell)
 
 
 def _all_of(m: dict, d: dict, agree: bool) -> dict:
@@ -3804,7 +3854,7 @@ def again(p: dict, agree: bool = False) -> dict:
     if not d["items"]:
         raise ValueError("Тут немає даних OpenStreetMap: виберіть інше місце")
     before = m["real"].get("credit", "")
-    q = _all_of(m, _town_only(d, m) if town else d, agree)
+    q = _all_ahead(m, _town_only(d, m) if town else d, agree)
     q["notes"] += _fewer(before, m["real"]["credit"])
     m["real"].pop("town", None)
     link.drop(p)
@@ -3843,7 +3893,7 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
         raise ValueError("У цьому проєкті вже є нова карта")
     if not opts.get("fit") and (m := options(**{k: v for k, v in opts.items() if k != "fit"}))["alone"]:
         newmap._only_own(p, m)  # before a long download
-    m, _, q = _made(opts, agree)
+    m, _, q = _made(opts, agree, True)
     if m["alone"]:
         newmap._only_own(p, m)
     town = m["real"].pop("town", None)

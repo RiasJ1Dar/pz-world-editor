@@ -105,8 +105,9 @@ def free_memory() -> int:
 def _job(kind: str, a):
     if kind == "plan":
         from . import realmap
-        realmap.own_plan(tuple(a[0]), bool(a[1]))
-        return realmap.own_news(tuple(a[0]), bool(a[1]))
+        for key in a:
+            realmap.own_plan(tuple(key))
+        return [v for key in a for v in realmap.own_news(tuple(key))]
     if kind == "cut":
         from . import house_copy
         for x, y, margin in a[1]:
@@ -302,8 +303,9 @@ class _Team:
                 h.start()
 
 
-def run(kind: str, jobs: list, progress=None, helpers: int | None = None) -> list:
+def run(kind: str, jobs: list, progress=None, helpers: int | None = None, alone_too: bool = True) -> list:
     """The answers in the order of the jobs. progress(done, all) is called here and may raise to stop everything.
+    alone_too: no: what the helpers could not do is left out (None), it is not done in this process.
     When memory runs short, helpers go home and what they had not finished is done later; they come back when there is memory."""
     out: list = [None] * len(jobs)
     n = min(helpers or count(), len(jobs)) if helpers or len(jobs) >= FEW else 1
@@ -365,7 +367,7 @@ def run(kind: str, jobs: list, progress=None, helpers: int | None = None) -> lis
             ready += 1
             started = 0  # the helpers do work
             tell()
-        for i in sorted(team.here):
+        for i in sorted(team.here) if alone_too else ():
             alone(i)
     finally:
         team.over = True
@@ -373,3 +375,73 @@ def run(kind: str, jobs: list, progress=None, helpers: int | None = None) -> lis
             if h.p and h.p.poll() is None and ready < len(jobs):
                 h.p.kill()
     return out
+
+
+class Ahead(threading.Thread):
+    """Work for the helpers that gets known little by little, while this process is busy with something one core does: they begin at once.
+    It is only a start: what is not done, or went wrong, is for the usual run() after it, so the answers must be kept by the helpers."""
+
+    class Over(Exception):
+        pass
+
+    def __init__(self, kind: str):
+        super().__init__(daemon=True, name="ahead")
+        self.kind, self.lock, self.seen, self.jobs = kind, threading.Lock(), set(), []
+        self.closed = self.halted = False
+        self.done = self.all = 0
+
+    def feed(self, jobs: dict) -> None:
+        """{what it is known by: the job}. Those that were here before are not done again."""
+        fresh = [k for k in jobs if k not in self.seen]
+        self.seen.update(fresh)
+        with self.lock:
+            self.jobs += [jobs[k] for k in fresh]
+            self.all += len(fresh)
+
+    def close(self) -> None:
+        """Nothing more will come."""
+        self.closed = True
+
+    def halt(self) -> None:
+        self.closed = self.halted = True
+
+    def rest(self, tell=None) -> None:
+        """Wait for what it has. tell(done, all) may raise: then it stops."""
+        self.close()
+        try:
+            while self.is_alive():
+                if tell:
+                    tell(min(self.done, self.all), self.all)
+                self.join(.5)
+        except BaseException:
+            self.halt()
+            raise
+
+    def _tell(self, before: int, n: int) -> None:
+        self.done = before + n
+        if self.halted:
+            raise self.Over
+
+    def run(self):
+        while not self.halted:
+            with self.lock:
+                last = self.closed
+                todo = self.jobs if len(self.jobs) >= (FEW if last else BATCH) else []
+                if todo:
+                    self.jobs = []
+            if not todo:
+                if last:
+                    return
+                time.sleep(.3)
+                continue
+            before = self.done
+            try:
+                run(self.kind, todo, lambda n, _: self._tell(before, n), alone_too=False)
+            except self.Over:
+                return
+            except Exception:  # noqa: BLE001  (run() after this one says what is wrong, if it still is)
+                pass
+            self.done = before + len(todo)
+
+
+BATCH = 60  # so much work at least for each start of the helpers, while more of it is coming

@@ -6,10 +6,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pzwe import bend, plangen, plans  # noqa: E402
+from pzwe import bend, plangen, plans, realmap  # noqa: E402
 
 
 class Same(unittest.TestCase):
+    def test_a_building_that_looks_several_ways_is_one_job(self):
+        keys = [("home", 10, 12, 1, 0), ("home", 10, 12, 1, 2), ("home", 10, 12, 2, 0), ("home", 10, 12, 1, 1, 5, 7), ("home", 10, 12, 1, 3)]
+        self.assertEqual(realmap.own_jobs(keys), [[list(keys[0]), list(keys[1]), list(keys[4])], [list(keys[2])], [list(keys[3])]])
+
     def test_places_for_furniture_are_not_weighed_again_for_nothing(self):
         real, seen = plans._Spots.changed, []
 
