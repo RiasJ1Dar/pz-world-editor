@@ -3,6 +3,7 @@ when that is not a plain rectangle."""
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 THIN = 3  # a wing narrower than this many squares has no room in it
 
@@ -308,6 +309,43 @@ def stepped(ring: list, less: int = 0) -> tuple[float, float, int, int, frozense
     return mid[0], mid[1], w, h, frozenset(cells)
 
 
+@lru_cache(maxsize=65536)
+def _grid(ring: tuple, fine: int = 4) -> tuple:
+    """A straightened building as rows of bits, fine of them to a square."""
+    rows_ = []
+    x1, y1 = max(p[0] for p in ring), max(p[1] for p in ring)
+    for j in range(math.ceil(y1 * fine)):
+        y, bits = (j + .5) / fine, 0
+        cut = sorted(ax + (y - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in zip(ring, ring[1:]) if (ay > y) != (by > y))
+        for a, b in zip(cut[::2], cut[1::2]):
+            i, k = max(0, round(a * fine)), min(math.ceil(x1 * fine), round(b * fine))
+            bits |= (1 << k) - (1 << i) if k > i else 0
+        rows_.append(bits)
+    return tuple(rows_)
+
+
+def _rectangle(q: list, fine: int = 4) -> tuple[float, float, int, int]:
+    """The rectangle of whole squares that is the most like a small building: (its middle from the corner of the box, width, height).
+    A box of 4.6 x 4.6 with its corners cut off is rather a house of 4 x 4 than one of 5 x 5."""
+    x0, y0, x1, y1 = _box(q)
+    bits = _grid(tuple((round(x - x0, 2), round(y - y0, 2)) for x, y in q), fine)
+    all_, W, H = sum(b.bit_count() for b in bits), x1 - x0, y1 - y0
+    best = None
+    for w in range(max(1, math.floor(W * .6)), math.ceil(W) + 1):
+        for h in range(max(1, math.floor(H * .6)), math.ceil(H) + 1):
+            if not .6 * all_ < w * h * fine * fine < 1.6 * all_ + fine * fine:
+                continue
+            for i in range(min(0, round((W - w) * fine)), max(0, round((W - w) * fine)) + 1):
+                mask = ((1 << w * fine) - 1) << i if i >= 0 else ((1 << w * fine) - 1) >> -i
+                ins = [(b & mask).bit_count() for b in bits]
+                for j in range(min(0, round((H - h) * fine)), max(0, round((H - h) * fine)) + 1):
+                    both = sum(ins[max(0, j):j + h * fine])
+                    like = both / (all_ + w * h * fine * fine - both), -abs(i / fine + w / 2 - W / 2) - abs(j / fine + h / 2 - H / 2)
+                    if best is None or like > best[0]:
+                        best = like, i / fine + w / 2, j / fine + h / 2, w, h
+    return best[1:] if best else (W / 2, H / 2, max(1, round(W)), max(1, round(H)))
+
+
 def fit(ring: list, least: float = .4) -> tuple[float, float, int, int, frozenset | None]:
     """(centre x, centre y, width, height, the squares of the shape or None for a rectangle). The building is turned, by 45
     degrees at most, until its walls go along the axes. least: a shape that fills less of its box is drawn as the box."""
@@ -317,6 +355,9 @@ def fit(ring: list, least: float = .4) -> tuple[float, float, int, int, frozense
     w, h = max(1, round(x1 - x0)), max(1, round(y1 - y0))
     mid = _turned([((x0 + x1) / 2, (y0 + y1) / 2)], -turned, c)[0]
     area = _area(q)
+    if min(w, h) < 6 and max(w, h) < 40:
+        u, v, w, h = _rectangle(q)
+        return *_turned([(x0 + u, y0 + v)], -turned, c)[0], w, h, None
     if min(w, h) < 6 or area > .93 * (x1 - x0) * (y1 - y0):
         return *mid, w, h, None
     kx, ky = (x1 - x0) / w, (y1 - y0) / h

@@ -1771,6 +1771,17 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             return
         _settle(out, got, taken, x0, y0)
 
+    def small(i: int) -> None:
+        """A smaller house as near as there is room for it."""
+        _, kind, fl, _, _, serve, _, t = want[i]
+        (x, y, w, h), _ = spot(i)
+        kind = "boxes" if t["building"] == "garages" else "home" if kind == "flats" else kind if kind in OWN else "shop"
+        for less in (1, .85, .7, .55, .4):
+            for what in ("+".join([kind, *serve]), "shed") if less < .6 or w * h < 60 else ("+".join([kind, *serve]), ):
+                a, b = max(SCRAP, w * less), max(SCRAP, h * less)
+                if w * h < 1000 and _own(out, plans_, what, min(fl, 2) or 1, (x + (w - a) / 2, y + (h - b) / 2, a, b), taken, n, x0, y0, None, rnd, False, 12):
+                    return
+
     for i in range(min(top, len(want))):
         if not i % 200:
             jobs.tell("houses", i, min(top, len(want)))
@@ -1779,7 +1790,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         given.append([q[k:] for q, k in zip(lists, was)])
     if exact:
         settled = True
-        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, clear, taken, n, x0, y0)
+        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0)
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
     for i, (mine, _, _) in enumerate(given):
@@ -1801,9 +1812,10 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
 LISTS = ("houses", "lots", "yard")
 GOOD = .3  # what a house in its place and of its own shape is worth beyond how alike it is
 LOST = -.6  # and a building without a house
+FIRST = 2  # how often those that are still bad are placed before their neighbours
 
 
-def _again(out: dict, plans_: dict, given: list, spots: list, place, clear: list, taken: list, n: int, x0: int, y0: int) -> None:
+def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clear: list, taken: list, n: int, x0: int, y0: int) -> None:
     """Houses are placed one by one, so an early one may take the ground where the next belongs. Once all of them stand, the neighbours
     of each that is aside or unlike its building step SHOVE squares back at the most, as they are, and it is placed anew; what stood
     before comes back unless the new is better for all of them together."""
@@ -1909,6 +1921,26 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, clear: list
         give(i, was)
         return False
 
+    def wanted(i: int) -> dict:
+        """The ground of a building with a square round it: {y: squares as bits}."""
+        (x, y, w, h), shape = spots[i]
+        x, y, w, h = round(x), round(y), round(w), round(h)
+        want: dict = {}
+        if x < 9 or y < 9 or x + w > n - 9 or y + h > n - 9:
+            return want
+        for u, v in shape or ((u, v) for u in range(w) for v in range(h)):
+            for k in (-1, 0, 1):
+                want[y + v + k] = want.get(y + v + k, 0) | 7 << x + u - 1
+        return want
+
+    def on_its_ground(i: int, want: dict | None = None) -> list:
+        want = wanted(i) if want is None else want
+        if not want:
+            return []
+        x, y, w, h = (round(q) for q in spots[i][0])
+        return [j for j, some in near([(v, x - 1, x + w + 1) for v in range(y - 1, y + h + 1)]).items() if j != i and spots[j]
+                and any(want.get(v, 0) >> a & (1 << b - a) - 1 for q in some for v, a, b in _spans(q, x0, y0, 0))]
+
     for i in range(len(given)):
         mark(i, True)
     bad = {i: q for i in range(len(given)) if spots[i] and (q := worth(i)) < LIKE - .02}
@@ -1917,16 +1949,8 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, clear: list
         for nth, i in enumerate(todo):
             if not nth % 200:
                 jobs.tell("houses", nth, len(todo))
-            (x, y, w, h), shape = spots[i]
-            x, y, w, h = round(x), round(y), round(w), round(h)
-            if x < 9 or y < 9 or x + w > n - 9 or y + h > n - 9:
-                continue
-            want = {}
-            for u, v in shape or ((u, v) for u in range(w) for v in range(h)):
-                for k in (-1, 0, 1):
-                    want[y + v + k] = want.get(y + v + k, 0) | 7 << x + u - 1
-            there = [j for j, some in near([(v, x - 1, x + w + 1) for v in range(y - 1, y + h + 1)]).items() if j != i and spots[j]
-                     and any(want.get(v, 0) >> a & (1 << b - a) - 1 for q in some for v, a, b in _spans(q, x0, y0, 0))]
+            want = wanted(i)
+            there = on_its_ground(i, want)
             if not there or len(there) > 6:
                 continue
             before, old = worth(i) + sum(map(worth, there)), {j: given[j] for j in there}
@@ -1951,6 +1975,42 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, clear: list
         bad = {i: q for i in {*bad, *better} if (q := worth(i)) < LIKE - .02}
         if len(better) < 10:
             break
+
+    def anew(i: int, how) -> None:
+        was = [len(out[q]) for q in LISTS]
+        how(i)
+        give(i, [out[q][k:] for q, k in zip(LISTS, was)], False)
+        for q, k in zip(LISTS, was):
+            del out[q][k:]
+
+    def area(i: int) -> float:
+        return len(spots[i][1] or ()) or spots[i][0][2] * spots[i][0][3]
+    # who came late gets its own ground first now, and the neighbours that stood on it are placed after it
+    for turn in range(FIRST):
+        todo, changed = sorted((i for i in range(len(given)) if spots[i] and worth(i) < LIKE - .02), key=lambda i: (bool(given[i][0]), spots[i][0][1] // 256, spots[i][0][0] // 256, i)), 0
+        for nth, i in enumerate(todo):
+            if not nth % 200:
+                jobs.tell("houses", nth, len(todo))
+            there = on_its_ground(i)
+            if not there or len(there) > 6:
+                continue
+            all_ = [i, *sorted(there, key=lambda j: (-area(j), j))]
+            before, gone = sum(map(worth, all_)), sum(not given[j][0] for j in all_)
+            old = {j: lift(j) for j in all_}
+            for j in all_:
+                anew(j, place)
+            if sum(map(worth, all_)) > before + .03 and sum(not given[j][0] for j in all_) <= gone:
+                changed += 1
+                continue
+            for j in all_:
+                lift(j)
+            for j in all_:
+                give(j, old[j])
+        if changed < 10:
+            break
+    for i in range(len(given)):  # better a smaller house near by than none
+        if spots[i] and not given[i][0]:
+            anew(i, small)
 
 
 SHOVE = 3  # squares a house may step back for its neighbour
@@ -2121,7 +2181,7 @@ def _exact(out, pools, plans_, kind, fl, box, shape, serve, tag, taken, n, x0, y
             pools[use] = [{**q, "used": Used()} for v in (district._pool([(1, (use,), None, 30, 3000)], [1, 8], rnd.of(use), want=40, suits=needs.suits(use)) if serve else
                                                      district._pool(POOLS[kind], [1, 8], rnd.of(kind), want=40)).values() for q in v]
         share = len(shape) / (box[2] * box[3]) if shape else 1
-        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and _common(q["box"][2:], box[2:]) * min(1, share) > .72 and q["used"][Used.cell(*box[:2])] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
+        like = [q for q in pools[use] if abs(q["box"][2] - box[2]) <= 1 and abs(q["box"][3] - box[3]) <= 1 and _common(q["box"][2:], box[2:]) * min(1, share) > (.72 if box[2] * box[3] > 150 else .86) and q["used"][Used.cell(*box[:2])] < 6 and (q["floors"] == fl if fl else q["floors"] <= 2)
                 and abs(q["area"] / max(1, q["floors"]) / (q["box"][2] * q["box"][3]) - share) < .14]
         if kind == "home" and not serve and like and rnd.random() > .2:  # the houses of the game have no cellar, ours nearly always do
             like = []
@@ -2238,7 +2298,7 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
         taken[y][x] = 0
     left, done = set(own), 0
     flats = kind == "flats"
-    long, deep = ((26, 20, 16, 12), (14, 12, 10)) if flats else ((50, 36, 26, 18, 12), (24, 18, 13, 9, 6) if fl < 4 else (24, 18, 13, 9))
+    long, deep = ((80, 64, 52, 42, 34, 26, 20, 16, 12), (16, 14, 12, 10)) if flats else ((50, 36, 26, 18, 12), (24, 18, 13, 9, 6) if fl < 4 else (24, 18, 13, 9))
     for _ in range(14):
         full = _sums([[1 if v else 0 for v in taken[y][a:c]] for y in range(b, d)])
         mine = _sums([[1 if (x, y) in left else 0 for x in range(a, c)] for y in range(b, d)])
@@ -2258,7 +2318,22 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
                         best = much, x + a, y + b, w, h
         if not best:
             break
-        _, x, y, w, h = best
+        much, x, y, w, h = best
+        x, y = x - a, y - b
+        for _ in range(12):  # its walls go where those of the building are
+            better = None
+            for e, f, g, i in ((1, 0, -1, 0), (-1, 0, 1, 0), (0, 0, 1, 0), (0, 0, -1, 0), (0, 1, 0, -1), (0, -1, 0, 1), (0, 0, 0, 1), (0, 0, 0, -1), (1, 0, 0, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, -1, 0, 0)):
+                u, v, p, q = x + e, y + f, w + g, h + i
+                if u < 1 or v < 1 or u + p > c - a - 2 or v + q > d - b - 2 or min(p, q) < (10 if flats else 5) or max(p, q) < 12 or flats and min(p, q) > plangen.BLOCK_H[1] \
+                        or full[v + q + 1][u + p + 1] - full[v + q + 1][u - 1] - full[v - 1][u + p + 1] + full[v - 1][u - 1]:
+                    continue
+                got = mine[v + q][u + p] - mine[v + q][u] - mine[v][u + p] + mine[v][u]
+                if (now := got - .6 * (p * q - got)) > (better[0] if better else much):
+                    better = now, u, v, p, q
+            if not better:
+                break
+            much, x, y, w, h = better
+        x, y = x + a, y + b
         if _own(out, plans_, "+".join([kind, *(serve if not done else [])]), fl, (x, y, w, h) if not flats else (x, y, w, h - 1) if w >= h else (x, y, w - 1, h), taken, n, x0, y0, None, rnd, False):
             done += 1
         left -= {(u, v) for u in range(x - 1, x + w + 1) for v in range(y - 1, y + h + 1)}

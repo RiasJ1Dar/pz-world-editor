@@ -66,7 +66,7 @@ class Notch(unittest.TestCase):
                 out["lots"].append([x - 1, y - 1, w + 2, h + 2])
                 for v in range(y, y + h):
                     taken[v][x:x + w] = b"\2" * w
-        realmap._again(out, plans, given, spots, find, clear, taken, n, 0, 0)
+        realmap._again(out, plans, given, spots, find, lambda i: None, clear, taken, n, 0, 0)
         self.assertEqual([q[0][0]["bbox"] for q in given], [[38, 40, 20, 12], [59, 40, 10, 10]])  # two squares, no more
         self.assertEqual(given[0][1], [[37, 39, 22, 14]])
         self.assertEqual(sum(v == 2 for r in taken for v in r), 340)
@@ -82,7 +82,7 @@ class Notch(unittest.TestCase):
             taken[v][40:60] = b"\2" * 20
         realmap._count(out, plans, given[0][0], 1)
         was = [bytes(r) for r in taken]
-        realmap._again(out, plans, given, [((40, 40, 20, 12), None), ((59, 40, 10, 10), None)], lambda i: None, clear, taken, n, 0, 0)
+        realmap._again(out, plans, given, [((40, 40, 20, 12), None), ((59, 40, 10, 10), None)], lambda i: None, lambda i: None, clear, taken, n, 0, 0)
         self.assertEqual(given[0][0][0]["bbox"], [40, 40, 20, 12])
         self.assertEqual(([bytes(r) for r in taken], sum(plans.values())), (was, 1))
 
