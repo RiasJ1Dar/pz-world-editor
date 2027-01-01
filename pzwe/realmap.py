@@ -2212,6 +2212,56 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clea
                 best = math.hypot(dx - u, dy - v), new
         give(i, best[1] if best else was)
 
+    def shifted(was: list, at: list):
+        """The houses moved by the first of these steps that is free (a path gives way to a house), or None."""
+        spans = [q for h in was[0] for q in _spans(h, x0, y0, 1)]
+        for u, v in at:
+            if all(2 < j + v < n - 3 and a + u > 2 and b + u < n - 3 and not taken[j + v][a + u:b + u].strip(b"\0\4") for j, a, b in spans) and (new := moved(was, u, v)):
+                return new
+        return None
+
+    def steps(dx: float, dy: float, reach: float = 2.9) -> list:
+        """The steps that bring a house so far from its place within reach of it, the nearest to the place first."""
+        c, d = round(dx), round(dy)
+        return sorted(((c + p, d + q) for p in range(-3, 4) for q in range(-3, 4) if math.hypot(dx - c - p, dy - d - q) < reach),
+                      key=lambda s: (math.hypot(dx - s[0], dy - s[1]), s))
+    # two that want the same ground share the way aside, so that both are in their place; and a path is no reason to stand aside
+    for i in range(len(given)):
+        if not spots[i] or not given[i][0]:
+            continue
+        _, dx, dy = _over(given[i][0], *spots[i], x0, y0)
+        if not NEAR <= math.hypot(dx, dy) < 16:
+            continue
+        goal = [(v + round(dy), a + round(dx), b + round(dx)) for q in given[i][0] for v, a, b in _spans(q, x0, y0, 2)]
+        want: dict = {}
+        for v, a, b in goal:
+            want[v] = want.get(v, 0) | (1 << b) - (1 << max(a, 0)) if b > 0 else 0
+        there = [j for j, some in near(goal).items() if j != i and spots[j]
+                 and any(want.get(v, 0) >> a & (1 << b - a) - 1 for q in some for v, a, b in _spans(q, x0, y0, 0))]
+        if len(there) > 4:
+            continue
+        old = {j: lift(j) for j in (i, *there)}
+        for step in steps(dx, dy):
+            if not (mine := shifted(old[i], [step])):
+                continue
+            give(i, mine)
+            put = [i]
+            for j in there:
+                _, ex, ey = _over(old[j][0], *spots[j], x0, y0)
+                far = math.hypot(ex, ey)
+                turns = [(0, 0), *(s for s in steps(ex, ey) if s != (0, 0))] if far < NEAR else [(0, 0)]
+                if not (new := shifted(old[j], turns)):
+                    break
+                give(j, new)
+                put.append(j)
+            if len(put) > len(there):
+                break
+            for j in put:
+                lift(j)
+        else:
+            for j, q in old.items():
+                give(j, q)
+
 
 SHOVE = 3  # squares a house may step back for its neighbour
 SHOVES = sorted(((i, j) for i in range(-SHOVE, SHOVE + 1) for j in range(-SHOVE, SHOVE + 1)), key=lambda q: (math.hypot(*q), q))
