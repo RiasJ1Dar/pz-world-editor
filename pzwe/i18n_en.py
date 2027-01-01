@@ -228,6 +228,7 @@ MESSAGES = {  # Ukrainian template («{}» in order) -> English template ({0}, {
     "Цього разу немає частини даних, з якими це місце будувалося раніше: {}. Висота й призначення деяких будинків можуть змінитися":
         "Some of the data this place was made with before is missing this time: {0}. The height and the use of some houses may change",
     "Простіше, ніж насправді, намальовано будинків: {}. Вони замалі або надто незвичні для своїх поверхів чи форми": "Buildings drawn simpler than they are: {0}. They are too small or too odd for their storeys or shape",
+    "Не збережено на диску намальованих будинків: {}. На диску бракує місця або він захищений від запису. На карті вони є, але наступна побудова триватиме довше. Звільніть місце на диску з текою {}": "Drawn buildings that could not be kept on the disk: {0}. The disk is full or protected from writing. They are on the map, but the next build will take longer. Free some space on the disk with the folder {1}",
     "Перевірку в грі зупинено": "The check in the game was stopped",
     "У цій теці немає гри Project Zomboid (файлу projectzomboid.jar): {}": "This folder does not hold Project Zomboid (the file projectzomboid.jar): {0}",
     "не файл карти гри: {}": "not a map file of the game: {0}",

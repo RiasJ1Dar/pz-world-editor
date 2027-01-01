@@ -106,7 +106,7 @@ def _job(kind: str, a):
     if kind == "plan":
         from . import realmap
         realmap.own_plan(tuple(a[0]), bool(a[1]))
-        return None
+        return realmap.own_news(tuple(a[0]), bool(a[1]))
     if kind == "cut":
         from . import house_copy
         for x, y, margin in a[1]:

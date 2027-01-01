@@ -2026,9 +2026,30 @@ def own_name(key: tuple, furniture: bool = True) -> str:
     return name + ("" if furniture else "-bare")
 
 
+_drew: dict[str, bool] = {}  # what this run of the program has drawn: {own_name(): is it simpler than the real building}
+_lost: set[str] = set()  # those of them there was no place for on the disk
+
+
+def _shelve(name: str, p: dict, less_: bool = False) -> None:
+    _drew[name] = less_
+    (_lost.discard if shelf.put(own_shelf(), name, p, less_) else _lost.add)(name)
+
+
+def own_news(key: tuple, furniture: bool = True) -> list:
+    """What a helper tells the program after own_plan(): [[name, is it simpler, was there no place for it]]"""
+    return [[n, _drew[n], n in _lost] for n in dict.fromkeys((own_name(key, furniture), own_name((*key[:4], 0, *key[5:]), furniture))) if n in _drew]
+
+
+def own_heard(news: list) -> None:
+    for name, less_, lost in news:
+        _drew[name] = less_
+        (_lost.add if lost else _lost.discard)(name)
+
+
 def less(key: tuple, kept: dict | None = None) -> bool:
     """The building of this key of _own could not be drawn as it is. kept: shelf.names()"""
-    return bool((shelf.names(own_shelf()) if kept is None else kept).get(own_name((*key[:4], 0, *key[5:]))))
+    name = own_name((*key[:4], 0, *key[5:]))
+    return bool(_drew.get(name) or (shelf.names(own_shelf()) if kept is None else kept).get(name))
 
 
 def simpler(uses: list, known=()) -> list[str]:
@@ -2036,7 +2057,11 @@ def simpler(uses: list, known=()) -> list[str]:
     known: keys that are known to be such though their plans are not kept any more."""
     kept = shelf.names(own_shelf())
     n = sum(k for key, k in uses if key in known or less(key, kept))
-    return [f"Простіше, ніж насправді, намальовано будинків: {n}. Вони замалі або надто незвичні для своїх поверхів чи форми"] if n else []
+    notes = [f"Простіше, ніж насправді, намальовано будинків: {n}. Вони замалі або надто незвичні для своїх поверхів чи форми"] if n else []
+    if lost := sum(own_name(key) in _lost for key, _ in uses):
+        notes.append(f"Не збережено на диску намальованих будинків: {lost}. На диску бракує місця або він захищений від запису. На карті вони є, "
+                     f"але наступна побудова триватиме довше. Звільніть місце на диску з текою {own_shelf().parent}")
+    return notes
 
 
 def own_plan(key: tuple, furniture: bool = True) -> dict:
@@ -2047,7 +2072,7 @@ def own_plan(key: tuple, furniture: bool = True) -> dict:
         return p
     if turn:  # the same building looking another way
         p = _crowned(kind, plans.clean(planparts.turned(own_plan((*key[:4], 0, *shape), furniture), turn)))
-        shelf.put(f, name, p)
+        _shelve(name, p)
         return p
     seed = a * 7 + b * 3 + fl + (1009 * int(kind[5:]) if kind[:5] == "house" else 0)
     try:
@@ -2056,7 +2081,7 @@ def own_plan(key: tuple, furniture: bool = True) -> dict:
         p = {**plangen.design("shop" if kind.split("+")[0] == "flats" else "house" if kind[:5] == "house" else "warehouse", a, b, 1, seed=seed, furniture=False), "less": True}
     less_ = bool(p.pop("less", False))
     p = _crowned(kind, plangen.finish(p, seed, furniture, plangen.copied_floors(0, max(map(int, p["levels"])))))
-    shelf.put(f, name, p, less_)
+    _shelve(name, p, less_)
     return p
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pzwe import atlas, bigmap, district, house_copy, realmap, workers  # noqa: E402
+from pzwe import atlas, bigmap, district, house_copy, realmap, shelf, workers  # noqa: E402
 from pzwe.dice import Dice, Used  # noqa: E402
 
 
@@ -53,15 +53,15 @@ class Reuse(unittest.TestCase):
         for k, x, own, src in (("0-0", 40, 9, 900), ("4-0", 41, 8, 300)):
             (d / f"part-{k}.json").write_text(json.dumps({"cells": [[x, 7]], "houses": [{"own": ["house1", own, own, 1, 0]}, {"src": [src, src]}]}), encoding="utf-8")
         ran = {}
-        with mock.patch.object(workers, "run", lambda what, jobs, tell: ran.update({what: jobs})), mock.patch.object(bigmap, "_drawn", lambda k: False), \
+        with mock.patch.object(workers, "run", lambda what, jobs, tell: ran.update({what: jobs}) or []), mock.patch.object(shelf, "names", lambda f: {}), \
                 mock.patch.object(house_copy, "cut_file", lambda *a: self.root / "none"), mock.patch.object(atlas, "write"), \
-                mock.patch.object(realmap, "less", lambda key: False):
+                mock.patch.object(realmap, "_drew", {}), mock.patch.object(shelf, "tidy"):
             bigmap.finish(d)
             self.assertEqual(ran["part"], [[str(d), "4-0"]])
             self.assertEqual(ran["plan"], [[["house1", 8, 8, 1, 0], True]])
             self.assertEqual([v[1] for v in ran["cut"]], [[[300, 300, district.MARGIN]]])
             self.assertIn("2", bigmap.simpler(d)[0])  # the simpler houses of the part taken from the earlier map are still told of
-            with mock.patch.object(bigmap, "_drawn", lambda k: True):  # drawn anew and whole now: what the earlier map says of it is old
+            with mock.patch.object(shelf, "names", lambda f: {realmap.own_name(tuple(k)): False for k in about["drawn"]}):  # drawn anew and whole now: what the earlier map says of it is old
                 bigmap._simple(d, about)
             self.assertEqual(json.loads((d / bigmap.LESS).read_text(encoding="utf-8")), [])
 

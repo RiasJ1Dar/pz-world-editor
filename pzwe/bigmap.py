@@ -272,7 +272,8 @@ def finish(d: Path, tell=None) -> None:
         workers.run("cut", [[about["map"], v] for v in cuts.values()], lambda a, n: say("take", a, n))
         kept = shelf.names(realmap.own_shelf())
         fresh = [[list(k), True] for k in map(tuple, about["drawn"]) if k in own and realmap.own_name(k) not in kept]
-        workers.run("plan", fresh, lambda a, n: say("draw", a, n))
+        for news in workers.run("plan", fresh, lambda a, n: say("draw", a, n)):
+            realmap.own_heard(news)
         full, was = len(about["parts"]), len(about["parts"]) - len(todo)
         workers.run("part", [[str(d), k] for k in todo], lambda a, n: say("parts", was + a, full))
         shelf.tidy(realmap.own_shelf())
