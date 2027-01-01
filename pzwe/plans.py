@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import re
 import random
 from collections import Counter, deque
 from functools import lru_cache
@@ -1371,6 +1372,15 @@ def places_under(house: dict, under: dict, dir: str = "", limit: int = 25) -> li
     return [q for _, q in sorted(out, key=lambda q: q[0])[:limit]]
 
 
+def _twin(tile: str) -> str | None:
+    """The tile beside this one in its sheet that is the same thing on the other side of a square (north - west)."""
+    want = {re.sub(r"(?<=[a-z])[NW](?=$|Trans)", lambda m: "W" if m[0] == "N" else "N", k) for k in tileprops.props(tile)}
+    if not tile or want == set(tileprops.props(tile)):
+        return None
+    sheet, i = _split(tile)
+    return next((q for d in (-1, 1) if tileprops.exists(q := f"{sheet}_{i + d}") and set(tileprops.props(q)) == want), None)
+
+
 def transpose(plan: dict) -> dict:
     """The building turned: what looked north looks west. Rooms, walls, doors, stairs and furniture with a turned variant follow."""
     from .plan_api import _thing
@@ -1381,8 +1391,11 @@ def transpose(plan: dict) -> dict:
     p["edges"] = {}
     for k, e in plan["edges"].items():
         e = dict(e)
-        if e.get("wall", "")[:1] == "=":  # one odd tile has no turned twin
-            del e["wall"]
+        if e.get("wall", "")[:1] == "=":  # one odd tile: a railing has a turned twin beside it in the sheet, most others have none
+            if twin := _twin(e["wall"][1:]):
+                e["wall"] = "=" + twin
+            else:
+                del e["wall"]
         p["edges"][key(k)] = e
     p["floors"] = {(lambda z, x, y: f"{z},{y},{x}")(*k.split(",")): t for k, t in plan.get("floors", {}).items()}
     p["stairs"] = [{**s, "x": s["y"], "y": s["x"], "dir": swap[s["dir"]]} for s in plan["stairs"]]

@@ -2,6 +2,7 @@
 Ready plans and parts of buildings are in planparts.py; both draw with Sheet. Everything comes out as a plan of plans.py."""
 from __future__ import annotations
 
+import itertools
 import random
 import re
 from collections import Counter
@@ -52,6 +53,7 @@ class Sheet:
         self.stairs: list = []
         self.paint: dict = {}  # {key: {"wall", "floor"}} of rooms that do not look as such rooms usually do
         self.doors: dict = {}  # {(level, room, room): door tile}
+        self.rails: list = []  # [(level, w, h)]: flat roofs people walk on, with a railing along their edge
 
     def room(self, z: int, key: str, x: int, y: int, w: int, h: int, over: bool = False) -> None:
         g = self.at.setdefault(z, {})
@@ -120,6 +122,11 @@ class Sheet:
                         if (x + dx, y + dy) not in g:
                             s = "N" if d in "NS" else "W"
                             edges[f"{z},{x + (d == 'E')},{y + (d == 'S')},{s}"] = {"kind": "wall", "wall": "=" + RAIL[s]}
+        for z, w, h in self.rails:
+            for s, line in (("N", [(x, y) for x in range(w) for y in (0, h)]), ("W", [(x, y) for y in range(h) for x in (0, w)])):
+                for x, y in line:
+                    if (x, y) not in self.at[z] and (x - (s == "W"), y - (s == "N")) not in self.at[z]:
+                        edges[f"{z},{x},{y},{s}"] = {"kind": "wall", "wall": "=" + RAIL[s]}
         st = STYLES[style]
         return plans.clean({
             "name": name, "w": self.w, "h": self.h, "rooms": [{"name": k.split("#")[0], **self.paint.get(k, {})} for k in keys],
@@ -131,8 +138,9 @@ class Sheet:
 def finish(p: dict, seed: int = 1, furniture: bool = True, alike: dict | None = None) -> dict:
     """Missing doors, windows, furniture. alike = {level: the level it repeats}: its furniture is copied, not thought out again."""
     p = plans.auto_openings(p)
+    wide = lambda z: sum(map(bool, itertools.chain(*p["levels"][str(z)])))  # noqa: E731
     for z in sorted(int(q) for q in p["levels"]) if furniture else ():
-        if alike and z in alike:
+        if alike and z in alike and 2 * wide(z) > wide(alike[z]):  # not the hut on a roof
             p["things"] += [{**t, "z": z} for t in p["things"] if t["z"] == alike[z]]
         else:
             p = plans.furnish(p, z, seed=seed * 1009 + z * 31)
@@ -755,6 +763,10 @@ def boxes(w: int, h: int, style: str = "brick", seed: int = 1, name: str = "") -
     return s.plan(name or f"Гаражі {w}×{h}", style, "flat")
 
 
+ROOF_FROM = 4  # floors a block of flats has for the way to its roof
+HUT = 6  # the depth of the hut
+
+
 def block(w: int, h: int, floors: int, style: str = "panel", seed: int = 1, name: str = "", stores: list = (), basement: bool = True) -> dict:
     """A block of flats of exactly w x h squares, its entrances to the south; without furniture. Balconies (floors > 1) add a row
     to the south of it. stores = [(front room, back room)]: shops on the ground floor in place of flats."""
@@ -789,6 +801,12 @@ def block(w: int, h: int, floors: int, style: str = "panel", seed: int = 1, name
                 if z and len(cells) >= 3:
                     s.room(z, f"{plans.PORCH}#{no}", cells[0], h, min(4, len(cells)), 1)
                     s.door(z, f"livingroom#{no}", f"{plans.PORCH}#{no}")
+    if ROOF_FROM <= floors < plans.MAX_Z:  # the stairs go on to the flat roof: a hut over each stairwell, a railing round the roof
+        for e, (x, left, _) in enumerate(parts):
+            s.room(floors, f"hall#{e}", x + left, 0, 3, HUT)
+            s.stair(floors - 1, x + left + 1, 1)
+            s.gate(floors, f"hall#{e}", "S")
+        s.rails.append((floors, w, h))
     _stairwells(s, seed)
     return s.plan(name or f"Багатоповерхівка {w}×{h}, поверхів: {floors}", style, "flat")
 

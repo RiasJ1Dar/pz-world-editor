@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -289,6 +290,20 @@ class Second(unittest.TestCase):
         floor, north, west, window = "floors_exterior_tilesandstone_01_3", "walls_exterior_house_01_17", "walls_exterior_house_01_16", "walls_exterior_house_01_24"
         self.assertEqual(house_copy._walled([floor, north], [window]), [floor, north, west])
         self.assertEqual(house_copy._walled([floor, west], [west]), [floor, west])
+
+    def test_the_stairs_of_a_block_go_on_to_its_roof(self):
+        for turn in range(4):
+            p = realmap.own_plan(("flats", 26, 13, 5, turn))
+            v = plans.View(p)
+            self.assertEqual(plans.check(p)["status"], "ok", plans.check(p))
+            doors = [k for k in p["edges"] if k.startswith("5,") and (e := v.edge(*map(int, k.split(",")[1:3]), 5, k[-1])) and e["kind"] == "door" and e["out"]]
+            self.assertEqual(len(doors), sum(s["z"] == 4 for s in p["stairs"]))
+            self.assertTrue(doors)
+            tiles = Counter(t for (x, y, z), (_, ts) in plans.build(p)["squares"].items() if z == 5 for t in ts if "railings" in t)
+            self.assertGreater(min(tiles[plangen.RAIL[s]] for s in "NW"), 10)
+            on = {(t["x"], t["y"]) for t in p["things"] if t["z"] == 5}
+            self.assertTrue(all((x, y, 5) in v.at_ for x, y in on))  # the furniture of a flat does not stand on the roof
+        self.assertNotIn("3", realmap.own_plan(("flats", 26, 13, 3, 0))["levels"])  # a low block has none
 
     def test_a_fence_along_a_slanting_street_is_whole(self):
         n = 256

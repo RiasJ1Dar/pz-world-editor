@@ -30,7 +30,7 @@ from . import trees as crowns, village
 from .dice import Dice, Used
 
 C = 256
-MADE = 10  # one more when own_plan draws the same key in another way
+MADE = 11  # one more when own_plan draws the same key in another way
 STONES = [f"location_community_cemetary_01_{i}" for i in (0, 2, 4, 8, 0, 2)]  # headstones that look south
 EXTRA_MAX = 60
 SHIFT, HOUSES_MAX, LINES_MAX, TREES_MAX, ZONES_MAX, PLANS_MAX = 8, 8000, 6000, 6000, 300, 1500
