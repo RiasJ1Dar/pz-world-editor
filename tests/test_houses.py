@@ -53,6 +53,17 @@ class Places(unittest.TestCase):
         self.assertGreaterEqual(len(q["houses"]), 8)
         self.assertFalse([h for h in q["houses"] if "of" in h])
 
+    def test_a_part_gets_the_shops_the_whole_town_got(self):
+        items = lambda: [house(i, (-230 + 24 * (i % 18), -200 + 50 * (i // 18), 14, 11)) for i in range(54)] + [house(99, (-200, 60, 150, 12), building="commercial")]  # noqa: E731
+        m, _ = town([], 512)
+        m["real"]["supply"] = True
+        q = realmap._all_of(m, {"items": items(), "date": "", "credit": ""}, False)
+        shops = q["facts"]["shops"]
+        self.assertTrue(shops)
+        self.assertEqual(len(shops), sum(bool(h.get("need")) for h in q["houses"]))  # each house of a long building by itself
+        again = realmap._all_of(m, {"items": items(), "date": "", "credit": ""}, False, (0, 0, 512, 512), json.loads(json.dumps(q["facts"])))
+        self.assertEqual([(h["own"], h.get("need")) for h in again["houses"] if h.get("own")], [(h["own"], h.get("need")) for h in q["houses"] if h.get("own")])
+
     def test_a_building_drawn_twice_is_one(self):
         items = [house(1, (-60, -60, 24, 14), building="apartments"), house(2, (-60, -60, 24, 14), building="residential"), house(3, (20, -60, 24, 14))]
         _, q = town(items)

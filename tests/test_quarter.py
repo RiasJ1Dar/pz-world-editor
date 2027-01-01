@@ -71,6 +71,16 @@ class Mix(unittest.TestCase):
         self.assertIn(["way/1"], back["of"])
         self.assertNotIn("gone", back)
 
+    def test_all_the_pieces_of_a_building_stay_or_none(self):
+        some = town()
+        for x in (900, 950, 1020):  # a long block in three pieces, the last of them over the edge
+            some["houses"].append(house(x, 700))
+            some["of"].append(["way/9"])
+        out, _ = self.mix(some, {"houses": [house(901, 700), house(951, 700)], "of": [["way/9"], ["way/9"]], "real": {}})
+        self.assertEqual(sorted(h["bbox"][0] for h, of in zip(out["houses"], out["of"]) if of == ["way/9"]), [900, 950, 1020])
+        out, _ = self.mix(some, {"houses": [house(901, 700)], "of": [["way/9"]], "real": {}}, hot=["way/9"])
+        self.assertEqual([h["bbox"][0] for h, of in zip(out["houses"], out["of"]) if of == ["way/9"]], [901])
+
     def test_a_new_house_never_lies_on_one_that_stays(self):
         some = town()
         some["houses"][1]["bbox"][0] = 1012

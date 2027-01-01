@@ -177,6 +177,15 @@ These changes rewrite 256×256 map cells; in an existing world they are seen onl
   - **The view from above, as in the game** shows the finished map without starting the game.
   - The editor goes to the internet only with your consent and sends only the name and coordinates. Your own `.osm`, `.osm.pbf` or GeoJSON file works too. Data © OpenStreetMap contributors (ODbL), ESA WorldCover 2021 (CC BY 4.0), Sentinel-2 cloudless by EOX, Microsoft Global ML Building Footprints (ODbL), Overture Maps Foundation, Canopy height by Meta and World Resources Institute (CC BY 4.0) and GHSL, European Commission, JRC (CC BY 4.0): the credit is added to the mod by itself, keep it when you publish the map.
 
+### Against the real town
+
+The Project tab, under the description of the map. The town has to be made by this version: make an older one anew once.
+
+- **Outlines** of the real buildings lie over the map, so a difference is seen at once.
+- **The list of doubtful buildings**: the worst first. Click a row and the map goes to the building.
+- **Correct a building**: click it or its outline. Choose its kind, floors, the side of the entrance, or say that there is no such building. The correction belongs to that building and stays when the town is made anew.
+- **Rebuild a part of the town**: two clicks on the corners. Only the blocks of 1024×1024 squares it touches are made again, the rest of the map does not change.
+
 ## Zombies, room names, own tiles
 
 - **Zombie density**: an area or a brush, 0–255 for each 8×8 block. New worlds only.

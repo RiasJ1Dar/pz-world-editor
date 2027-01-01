@@ -1924,9 +1924,14 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                 have.append(need)
     spare = [q for q in spare if id(q) not in gone]
     added = []
+    piece, many = {}, Counter()  # a long building is several houses, and each of them sells its own
+    for q in want:
+        w = str(q[7].get(WHOSE))
+        piece[id(q)] = f"{w}/{many[w]}"
+        many[w] += 1
     if not out.get("whole", True):  # a part of a town: its extra shops are where the whole town has them
         for q in spare:
-            if need := seen.get("shops", {}).get(q[7].get(WHOSE)):
+            if need := seen.get("shops", {}).get(piece[id(q)]):
                 q[1], q[3], q[5] = "shop", "", [need]
     elif m["real"].get("supply", True) and spare:
         heart = [q[0] for q in use_at] or [(q[4][0], q[4][1]) for q in want]
@@ -1935,7 +1940,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         for need, q in zip(needs.missing(have, homely), spare[:max(1, len(want) // 8)]):
             q[1], q[3], q[5] = "shop", "", [need]
             added.append(need)
-            seen.setdefault("shops", {})[q[7].get(WHOSE)] = need
+            seen.setdefault("shops", {})[piece[id(q)]] = need
     want = _rows(want)
     if added:
         out["notes"].append("Щоб у місті було що шукати, додано: " + ", ".join(f"{needs.NEEDS[q]['uk']} {added.count(q)}" for q in dict.fromkeys(added)))
