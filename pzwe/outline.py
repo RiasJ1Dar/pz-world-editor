@@ -121,9 +121,9 @@ def _open(cells: set, n: int = THIN) -> set:
     return {(x, y) for x, y in cells if keep.get(y, 0) >> (x - x0) & 1}
 
 
-def _largest(cells: set) -> set:
-    best: set = set()
-    left = set(cells)
+def _parts(cells: set) -> list[set]:
+    """The pieces that hang together."""
+    parts, left = [], set(cells)
     while left:
         piece, todo = set(), [left.pop()]
         while todo:
@@ -133,8 +133,30 @@ def _largest(cells: set) -> set:
                 if o in left:
                     left.discard(o)
                     todo.append(o)
-        best = max(best, piece, key=len)
-    return best
+        parts.append(piece)
+    return parts
+
+
+def _largest(cells: set) -> set:
+    return max(_parts(cells), key=len, default=set())
+
+
+def _joined(cells: set, w: int, h: int, n: int = THIN) -> set:
+    """Without the thin parts, as of _open, but a thin passage from one wing to another is made as wide as it must be: without it
+    the wing behind it would be lost."""
+    wide = _open(cells, n)
+    parts = _parts(wide)
+    if len(parts) < 2:
+        return wide
+    of = {q: k for k, part in enumerate(parts) for q in part}
+    for thin in _parts(cells - wide):
+        ends = {of[o] for x, y in thin for o in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)) if o in of}
+        if len(ends) < 2:
+            continue
+        for x, y in thin:
+            a, b = max(0, min(x - n // 2, w - n)), max(0, min(y - n // 2, h - n))
+            wide |= {(a + i, b + j) for i in range(n) for j in range(n)}
+    return wide
 
 
 def _area(ring: list) -> float:
@@ -387,7 +409,7 @@ def fit(ring: list, least: float = .4) -> tuple[float, float, int, int, frozense
             cells |= {(i, j) for i in range(w) if a <= x0 + (i + .5) * kx < b}
     every = {(i, j) for i in range(-3, w + 3) for j in range(-3, h + 3)}
     cells = every - _open(every - cells, 3) if cells else set()  # notches less than three squares deep are filled
-    cells = _largest(_open({q for q in cells if 0 <= q[0] < w and 0 <= q[1] < h}))
+    cells = _largest(_joined({q for q in cells if 0 <= q[0] < w and 0 <= q[1] < h}, w, h))
     if len(cells) < least * w * h or len(cells) > .95 * w * h:
         return *mid, w, h, None
     a, b = min(q[0] for q in cells), min(q[1] for q in cells)

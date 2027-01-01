@@ -247,6 +247,13 @@ class Notch(unittest.TestCase):
         self.assertGreater(b[1], a[1] + a[3])  # and they do not touch
         self.assertEqual(sum(v == 2 for r in taken for v in r), 200)
 
+    def test_a_wing_behind_a_thin_passage_is_not_lost(self):
+        ring = [(0, 0), (20, 0), (20, 9), (30, 9), (30, 0), (50, 0), (50, 20), (30, 20), (30, 11), (20, 11), (20, 20), (0, 20), (0, 0)]
+        *_, w, h, cells = outline.fit([(float(x), float(y)) for x, y in ring])
+        self.assertEqual((w, h), (50, 20))
+        self.assertEqual(len(outline._parts(cells)), 1)
+        self.assertIn(sum(20 <= x < 30 for x, _ in cells), range(30, 41))  # three squares wide or four: one can walk there
+
     def test_a_house_looks_further_for_its_place_when_asked_to(self):
         self.assertLessEqual(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ))), 7)
         self.assertGreater(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ), 12)), 11)
