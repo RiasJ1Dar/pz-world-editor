@@ -1772,14 +1772,20 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         _settle(out, got, taken, x0, y0)
 
     def small(i: int) -> None:
-        """A smaller house as near as there is room for it."""
+        """A smaller house as near as there is room for it. Only one that serves nothing may become a shed, and one that is drawn
+        twice on the map stands already."""
         _, kind, fl, _, _, serve, _, t = want[i]
         (x, y, w, h), _ = spot(i)
+        mid = outline._centre(t[TRUE][0]) if t.get(TRUE) else (x + w / 2, y + h / 2)
+        if w * h >= 1000 or any(j != i and given[j][0] and math.dist(mid, (q[4][0] + q[4][2] / 2, q[4][1] + q[4][3] / 2)) < max(q[4][2:]) and any(_inside(mid, r) for r in q[7].get(TRUE, ()))
+                                for j, q in enumerate(want[:len(given)])):
+            return
         kind = "boxes" if t["building"] == "garages" else "home" if kind == "flats" else kind if kind in OWN else "shop"
-        for less in (1, .85, .7, .55, .4):
-            for what in ("+".join([kind, *serve]), "shed") if less < .6 or w * h < 60 else ("+".join([kind, *serve]), ):
-                a, b = max(SCRAP, w * less), max(SCRAP, h * less)
-                if w * h < 1000 and _own(out, plans_, what, min(fl, 2) or 1, (x + (w - a) / 2, y + (h - b) / 2, a, b), taken, n, x0, y0, None, rnd, False, 12):
+        lo = SCRAP if not serve else 6 if (needs.HEAVY | {"police", "theatre", "gym", "library"}) & set(serve) else 3
+        for what in ("+".join([kind, *serve]), *(() if serve else ("shed", ))):
+            for less in (1, .85, .7, .55, .4):
+                a, b = max(lo, w * less), max(lo, h * less)
+                if _own(out, plans_, what, min(fl, 2) or 1, (x + (w - a) / 2, y + (h - b) / 2, a, b), taken, n, x0, y0, None, rnd, False, 12):
                     return
 
     for i in range(min(top, len(want))):
@@ -1790,7 +1796,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         given.append([q[k:] for q, k in zip(lists, was)])
     if exact:
         settled = True
-        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0)
+        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]))
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
     for i, (mine, _, _) in enumerate(given):
@@ -1817,8 +1823,10 @@ OUT = .9  # what a square of a house outside the building costs, when one inside
 FIRST = 2  # how often those that are still bad are placed before their neighbours
 
 
-def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clear: list, taken: list, n: int, x0: int, y0: int) -> None:
-    """Houses are placed one by one, so an early one may take the ground where the next belongs. Once all of them stand, the neighbours
+def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clear: list, taken: list, n: int, x0: int, y0: int,
+           main: frozenset = frozenset()) -> None:
+    """main: the buildings that serve something (a shop, a school), which must not be lost for others.
+    Houses are placed one by one, so an early one may take the ground where the next belongs. Once all of them stand, the neighbours
     of each that is aside or unlike its building step SHOVE squares back at the most, as they are, and it is placed anew; what stood
     before comes back unless the new is better for all of them together."""
     at: dict = {}
@@ -1997,11 +2005,11 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clea
             if not there or len(there) > 6:
                 continue
             all_ = [i, *sorted(there, key=lambda j: (-area(j), j))]
-            before, gone = sum(map(worth, all_)), sum(not given[j][0] for j in all_)
+            before, gone = sum(map(worth, all_)), sum(8 if j in main else 1 for j in all_ if not given[j][0])
             old = {j: lift(j) for j in all_}
             for j in all_:
                 anew(j, place)
-            if sum(map(worth, all_)) > before + .03 and sum(not given[j][0] for j in all_) <= gone:
+            if sum(map(worth, all_)) > before + .03 and sum(8 if j in main else 1 for j in all_ if not given[j][0]) <= gone:
                 changed += 1
                 continue
             for j in all_:
@@ -2600,10 +2608,10 @@ def _settle(out: dict, got: tuple, taken: list, x0: int, y0: int, need: str = ""
 
 
 @lru_cache(maxsize=4096)
-def _tries(losses: tuple) -> list[tuple[int, int, int]]:
+def _tries(losses: tuple, reach: int = 7) -> list[tuple[int, int, int]]:
     """(which size, squares aside) in the order a building tries them: a square aside is as bad as a twelfth of the building lost.
     losses: how much smaller each of its sizes is, in parts of 24."""
-    return [q[1:] for q in sorted((math.hypot(i, j) + v / 2, nth, i, j) for nth, v in enumerate(losses) for i, j in ASIDE if i * i + j * j <= 49)]
+    return [q[1:] for q in sorted((math.hypot(i, j) + v / 2, nth, i, j) for nth, v in enumerate(losses) for i, j in ASIDE if i * i + j * j <= reach * reach)]
 
 
 def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n: int, x0: int, y0: int,
@@ -2671,7 +2679,7 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
         bw, bh = (a, bh) if wide else (bh, a)
         sizes.append((key, a, bw, bh, round(x + (w - bw) / 2), round(y + (h - bh) / 2)))
     whole = max((q[2] * q[3] for q in sizes), default=1)
-    for nth, i, j in _tries(tuple(round(24 * (1 - q[2] * q[3] / whole)) for q in sizes)):
+    for nth, i, j in _tries(tuple(round(24 * (1 - q[2] * q[3] / whole)) for q in sizes), max(7, math.ceil(reach))):
         if i * i + j * j > reach * reach:
             continue
         key, a, bw, bh, X, Y = sizes[nth]

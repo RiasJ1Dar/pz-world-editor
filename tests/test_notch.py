@@ -1,4 +1,5 @@
 """Houses of a real town that share the ground: small ones of their own size, one in the corner another leaves free, one that steps back."""
+import math
 import random
 import sys
 import unittest
@@ -197,6 +198,38 @@ class Notch(unittest.TestCase):
         realmap._again(out, plans, given, [((40, 40, 20, 12), None)], lambda i: None, lambda i: None, clear, taken, n, 0, 0)
         self.assertEqual(given[0][0][0]["bbox"], [40, 40, 20, 12])
         self.assertEqual(sum(v == 2 for r in taken for v in r), 240)
+
+    def test_a_school_is_not_lost_for_a_house(self):
+        """Two want the same ground and only one has room: the one that serves something keeps it."""
+        def run(main):
+            n, out, plans = 60, {"houses": [], "lots": [], "yard": []}, {}
+            taken = [bytearray(b"\1" * n) for _ in range(n)]
+            for v in range(19, 33):
+                taken[v][19:41] = bytes(22)
+            clear = [zlib.compress(r) for r in taken]
+            given = [[[house(20, 20, 20, 7)], [[19, 19, 22, 9]], []], [[], [], []]]
+            for v in range(20, 27):
+                taken[v][20:40] = b"\2" * 20
+            realmap._count(out, plans, given[0][0], 1)
+            spots = [((20, 20, 20, 12), None), ((20, 20, 20, 12), None)]
+
+            def find(i):
+                x, y, w, h = spots[i][0]
+                if not any(any(taken[v][x - 1:x + w + 1]) for v in range(y - 1, y + h + 1)):
+                    q = house(x, y, w, h)
+                    realmap._count(out, plans, [q], 1)
+                    out["houses"].append(q)
+                    out["lots"].append([x - 1, y - 1, w + 2, h + 2])
+                    for v in range(y, y + h):
+                        taken[v][x:x + w] = b"\2" * w
+            realmap._again(out, plans, given, spots, find, lambda i: None, clear, taken, n, 0, 0, main)
+            return [len(q[0]) for q in given]
+        self.assertEqual(run(frozenset()), [0, 1])
+        self.assertEqual(run(frozenset({0})), [1, 0])
+
+    def test_a_house_looks_further_for_its_place_when_asked_to(self):
+        self.assertLessEqual(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ))), 7)
+        self.assertGreater(max(math.hypot(i, j) for _, i, j in realmap._tries((0, ), 12)), 11)
 
 
 if __name__ == "__main__":
