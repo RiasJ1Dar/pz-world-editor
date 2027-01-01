@@ -69,6 +69,11 @@ class Edge(unittest.TestCase):
         self.assertLess(some.index((1, 0, 0)), some.index((0, 0, 4)))  # a little smaller in its place rather than far aside
         self.assertLess(some.index((0, 0, 2)), some.index((1, 0, 0)))
 
+    def test_a_square_more_is_a_lot_for_a_shed(self):
+        self.assertLess(realmap._common((4, 4), (5, 5)), .7)
+        self.assertGreater(realmap._common((12, 10), (11, 10)), .9)
+        self.assertEqual(realmap._common((4, 6), (4, 6)), 1)
+
     def test_a_lane_between_houses_is_narrow(self):
         street = lambda: [(2, {"kind": "road", "width": 6, "usual": True, "points": [[0, 50], [100, 50]]})]  # noqa: E731
         ring = lambda x, y: ([(x, y), (x + 10, y), (x + 10, y + 8), (x, y + 8), (x, y)], {"building": "house"})  # noqa: E731
