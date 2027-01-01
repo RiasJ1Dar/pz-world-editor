@@ -2442,6 +2442,13 @@ def region_data(box: list[float], agree: bool) -> dict:
     return {"items": list(items.values()), "date": day, "requests": len(some), "credit": osm.CREDIT}
 
 
+def any_size() -> None:
+    """Pillow refuses to cut or open a picture of more than 179 million points, and a town wider than 13 km is one. Pictures that a person
+    gives are measured where they are opened (photos, owntiles)."""
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+
+
 def _made(opts: dict, agree: bool) -> tuple[dict, dict, dict]:
     m, d = settle(opts, agree)
     if not d["items"]:
@@ -2451,6 +2458,7 @@ def _made(opts: dict, agree: bool) -> tuple[dict, dict, dict]:
 
 def _all_of(m: dict, d: dict, agree: bool) -> dict:
     """What stands on the map of a place, for its data."""
+    any_size()
     m["real"] |= {"date": d["date"], "credit": d["credit"]}
     items = [{**v, "tags": {**v["tags"], WHOSE: v["id"]}} if v["tags"].get("building", "no") != "no" else v for v in d["items"]]
     q = convert(items, m, (lambda f: satellite.on_map(f, True)) if agree else None)

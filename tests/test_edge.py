@@ -1,5 +1,6 @@
 """Houses over the edge of a map cell, as the game itself has them, and houses that stand close to each other."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,21 +10,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_realmap as t  # noqa: E402
-from pzwe import house_copy, lotbin, osm, realmap  # noqa: E402
+from pzwe import house_copy, lotbin, osm, placement, realmap  # noqa: E402
 
 setUpModule, tearDownModule = t.setUpModule, t.tearDownModule
 C = 256
 
 
-def place(*houses):
+def place(*houses, size=512, q=None, **more):
     """A street and houses (metres from the corner where four cells meet): the project with them."""
     p = lambda *q: [t.at(x, y) for x, y in q]  # noqa: E731
     box = lambda x, y, w, h: p((x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y))  # noqa: E731
     some = [t.way(1, {"highway": "residential"}, p((-120, 60), (120, 60)))] + [t.way(3 + i, {"building": "house"}, box(*b)) for i, b in enumerate(houses)]
     d = {"items": osm.overpass({"elements": some}), "date": "2026-12-01", "credit": osm.CREDIT, "requests": 1}
-    q = {"mod_id": "x", "name": "x"}
+    q = q or {"mod_id": "x", "name": "x"}
     with mock.patch.object(osm, "fetch", return_value=d):
-        realmap.make(q, True, lat=t.LAT, lon=t.LON, size=512, at=[90, 90], place="Тест", sky=False)
+        realmap.make(q, True, lat=t.LAT, lon=t.LON, size=size, at=[90, 90], place="Тест", sky=False, **more)
     return q
 
 
@@ -97,6 +98,15 @@ class Edge(unittest.TestCase):
             x, y, w, d = h["bbox"]
             self.assertTrue(100 < y and y + d < 108, h)
             self.assertLessEqual(h["floors"], 3)
+
+    def test_a_town_of_any_size(self):
+        from PIL import Image
+        q = {"mod_id": "x", "name": "x"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(placement, "MODS_DIR", Path(d)), mock.patch.object(Image, "MAX_IMAGE_PIXELS", 90_000), \
+                mock.patch.object(placement, "check_writable", lambda f: f):
+            border = [t.at(x, y) for x, y in ((-600, -600), (300, -600), (-600, 300), (-600, -600))]
+            got = place((-20, 20, 14, 11), size=1280, q=q, alone=True, town=border, turn=0)  # a town wider than 13 km is over the limit of Pillow; here the limit is low
+        self.assertTrue(got["new_map"]["shape"])
 
 
 def floor(v) -> bool:

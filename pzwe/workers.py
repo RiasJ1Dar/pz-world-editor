@@ -143,7 +143,8 @@ def _places() -> dict:
 
 def main() -> int:
     """A helper: the first line tells where things lie, then the jobs."""
-    from . import house_copy, osm, placement, planstore
+    from . import house_copy, osm, placement, planstore, realmap
+    realmap.any_size()
     out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     sys.stdout = sys.stderr or open(os.devnull, "w")  # nothing but answers goes to the pipe
     src = os.fdopen(os.dup(0), "r", encoding="utf-8")
