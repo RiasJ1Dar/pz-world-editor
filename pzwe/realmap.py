@@ -1813,6 +1813,7 @@ LISTS = ("houses", "lots", "yard")
 GOOD = .3  # what a house in its place and of its own shape is worth beyond how alike it is
 LOST = -.6  # and a building without a house
 FINE = .86  # so much alike that no other way of placing it is tried
+OUT = .9  # what a square of a house outside the building costs, when one inside is worth 1
 FIRST = 2  # how often those that are still bad are placed before their neighbours
 
 
@@ -2337,12 +2338,12 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
                     col = list(map(sub, mine[y + h], mine[y]))
                     gots = list(map(sub, col[1 + w:c - a - 1:2], col[1:c - a - w - 1:2]))
                     most = max(gots, default=0)
-                    much = most - .6 * (w * h - most)
+                    much = most - OUT * (w * h - most)
                     if not much > .25 * w * h or best is not None and not much > best[0]:
                         continue  # the best of this row is not good enough
                     f0, f1 = full[y - 1], full[y + h + 1]
                     for x, got in zip(range(1, c - a - w - 1, 2), gots):
-                        much = got - .6 * (w * h - got)
+                        much = got - OUT * (w * h - got)
                         if much > .25 * w * h and (best is None or much > best[0]) and f1[x + w + 1] - f1[x - 1] - f0[x + w + 1] + f0[x - 1] == 0:
                             best = much, x + a, y + b, w, h
             if not best:
@@ -2357,7 +2358,7 @@ def _in_steps(out: dict, plans_: dict, name: str, fl: int, own: set, taken: list
                             or full[v + q + 1][u + p + 1] - full[v + q + 1][u - 1] - full[v - 1][u + p + 1] + full[v - 1][u - 1]:
                         continue
                     got = mine[v + q][u + p] - mine[v + q][u] - mine[v][u + p] + mine[v][u]
-                    if (now := got - .6 * (p * q - got)) > (better[0] if better else much):
+                    if (now := got - OUT * (p * q - got)) > (better[0] if better else much):
                         better = now, u, v, p, q
                 if not better:
                     break

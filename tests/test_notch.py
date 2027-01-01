@@ -146,6 +146,58 @@ class Notch(unittest.TestCase):
         bend._unfold(n)
         self.assertGreaterEqual(min(1 + (n.dx[p + 1] - n.dx[p]) / 24 for p in range(64) if p % 8 < 7), bend.LEAST - .01)
 
+    def test_a_small_house_gets_the_size_most_like_its_own(self):
+        box = lambda w, h: [(0, 0), (w, 0), (w, h), (0, h), (0, 0)]
+        self.assertEqual(outline._rectangle(box(2.8, 5.0))[2:], (3, 5))
+        self.assertEqual(outline._rectangle(box(6.6, 9.2))[2:], (7, 9))
+        k = 4.6 * .29  # a kiosk of 4.6 x 4.6 with its corners cut off
+        cut = [(k, 0), (4.6 - k, 0), (4.6, k), (4.6, 4.6 - k), (4.6 - k, 4.6), (k, 4.6), (0, 4.6 - k), (0, k), (k, 0)]
+        self.assertEqual(outline._rectangle(cut)[2:], (4, 4))
+
+    def test_likeness_is_measured_to_a_quarter_of_a_square(self):
+        rows = lambda x, y, w, h: {v: ((1 << w) - 1) << x for v in range(y, y + h)}
+        ring = [(10.1, 20.3), (12.9, 20.3), (12.9, 25.3), (10.1, 25.3), (10.1, 20.3)]
+        self.assertGreater(outline.alike(ring, rows(40, 40, 3, 5)), .88)
+        self.assertLess(outline.alike(ring, rows(40, 40, 3, 3)), .68)
+        self.assertLess(outline.alike(ring, rows(40, 40, 5, 5)), .65)
+        self.assertEqual(outline.alike(ring, {}), 0.0)
+
+    def test_the_lost_one_gets_its_ground_and_the_neighbour_goes_round(self):
+        """A shed stands in the middle of the ground of a big house: the house is placed first now, the shed after it."""
+        n, out, plans = 120, {"houses": [], "lots": [], "yard": []}, {}
+        taken = [bytearray(n) for _ in range(n)]
+        clear = [zlib.compress(r) for r in taken]
+        given = [[[house(48, 44, 5, 5)], [[47, 43, 7, 7]], []], [[], [], []]]
+        spots = [((62, 44, 5, 5), None), ((40, 40, 20, 12), None)]
+        for v in range(44, 49):
+            taken[v][48:53] = b"\2" * 5
+        realmap._count(out, plans, given[0][0], 1)
+
+        def find(i):
+            x, y, w, h = spots[i][0]
+            if not any(any(taken[v][x - 1:x + w + 1]) for v in range(y - 1, y + h + 1)):
+                q = house(x, y, w, h)
+                realmap._count(out, plans, [q], 1)
+                out["houses"].append(q)
+                out["lots"].append([x - 1, y - 1, w + 2, h + 2])
+                for v in range(y, y + h):
+                    taken[v][x:x + w] = b"\2" * w
+        realmap._again(out, plans, given, spots, find, lambda i: None, clear, taken, n, 0, 0)
+        self.assertEqual([q[0][0]["bbox"] for q in given], [[62, 44, 5, 5], [40, 40, 20, 12]])
+        self.assertEqual((sum(v == 2 for r in taken for v in r), sum(plans.values())), (265, 2))
+
+    def test_a_house_aside_goes_back_to_its_own_ground(self):
+        n, out, plans = 120, {"houses": [], "lots": [], "yard": []}, {}
+        taken = [bytearray(n) for _ in range(n)]
+        clear = [zlib.compress(r) for r in taken]
+        given = [[[house(46, 43, 20, 12)], [[45, 42, 22, 14]], []]]
+        for v in range(43, 55):
+            taken[v][46:66] = b"\2" * 20
+        realmap._count(out, plans, given[0][0], 1)
+        realmap._again(out, plans, given, [((40, 40, 20, 12), None)], lambda i: None, lambda i: None, clear, taken, n, 0, 0)
+        self.assertEqual(given[0][0][0]["bbox"], [40, 40, 20, 12])
+        self.assertEqual(sum(v == 2 for r in taken for v in r), 240)
+
 
 if __name__ == "__main__":
     unittest.main()
