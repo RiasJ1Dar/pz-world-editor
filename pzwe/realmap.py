@@ -949,11 +949,13 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
 
     # streets: straight, whole, in the order the small ones go under the big ones
     laid = straighten([w for _, w in lines_] + rails)
+    built: list = []
     if r["houses"] and homes:
         sides = [None if o < 2 or q["kind"] != "road" else q["width"] / 2 + q.get("walk", 0) + 1 for (o, q), _ in lines_] + [None] * len(rails)
         fixed = [bool(q.get("bridge")) for (_, q), _ in lines_] + [True] * len(rails)
         laid = _step_aside(laid, sides, fixed, [h[0] for h in homes], lambda x, y: 0 <= x < n and 0 <= y < n and raw[x, y] == water)
-        laid = _go_round(laid, sides, fixed, [h[0] for h in homes], n, lambda x, y: raw[x, y] == water)
+        built = _built([h[0] for h in homes], n)
+        laid = _go_round(laid, sides, fixed, built, n, lambda x, y: raw[x, y] == water)
     ways = [((o, tuple(sorted(q.items()))), simple(w)) for ((o, q), _), w in zip(lines_, laid)]
     streets = []
     for (o, look), w in sorted(join([q for q in ways if len(q[1]) > 1]), key=lambda q: q[0][0]):
@@ -993,7 +995,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     rows: dict = {}
     _roads_on(lines, taken, n, x0, y0, [o < 2 for o, _ in streets], rows)
     for ring in lots:
-        lines += _stalls(ring, taken, n, x0, y0)
+        lines += _stalls(ring, taken, n, x0, y0, built)
 
     out = {"lines": lines, "houses": [], "lots": [], "yard": [], "decor": [], "zones": [], "notes": notes, "raster": im, "share": share, "needs": {},
            "count": {"streets": len(streets), "buildings": len(homes), "houses": 0, "fences": 0, "trees": 0}}
@@ -1161,21 +1163,24 @@ YIELDS = 4  # squares a street may go aside
 ROUND = 12  # and how far it may go round a house
 
 
-def _go_round(ways: list, sides: list, fixed: list, rings: list, n: int, wet) -> list:
-    """The ways led round the houses they still lie on. The houses and the streets of a map were drawn by different people and differ by
-    some metres, so a street may go right through a house with free ground on both sides of it. Where it does, it goes as little aside
-    as it must and comes back; crossings, bridges and rails stay. sides: as in _step_aside."""
+def _built(rings: list, n: int) -> list[bytearray]:
+    """1 where the houses will stand: each turned straight on its own ground."""
     built = [bytearray(n) for _ in range(n)]
-    for ring in rings:  # as they will stand: turned straight
+    for ring in rings:
         q = outline._turn(ring)[2]
-        if outline._box(q)[0] < 1:
-            continue
-        for y, b in outline.rows(q, 0).items():
+        for y, b in outline.rows(q, 0).items() if outline._box(q)[0] >= 1 else ():
             while b and 0 <= y < n:
                 at = (b & -b).bit_length() - 1
                 long = ((b >> at) + 1 & ~(b >> at)).bit_length() - 1
                 built[y][at:min(n, at + long)] = b"\1" * (min(n, at + long) - at)
                 b = b >> at + long << at + long
+    return built
+
+
+def _go_round(ways: list, sides: list, fixed: list, built: list, n: int, wet) -> list:
+    """The ways led round the houses they still lie on. The houses and the streets of a map were drawn by different people and differ by
+    some metres, so a street may go right through a house with free ground on both sides of it. Where it does, it goes as little aside
+    as it must and comes back; crossings, bridges and rails stay. sides: as in _step_aside."""
     key = lambda p: (round(p[0], 2), round(p[1], 2))  # noqa: E731
     seen: dict = {}
     lanes = [bytearray(n) for _ in range(n)]  # the middles of the ways, each with a number of its own
@@ -1440,8 +1445,8 @@ def _along(pts: list) -> list[tuple[int, int]]:
     return out
 
 
-def _stalls(ring: list, taken: list, n: int, x0: int, y0: int) -> list[dict]:
-    """Rows of places for cars in a car park whose sides go along the axes."""
+def _stalls(ring: list, taken: list, n: int, x0: int, y0: int, built: list = ()) -> list[dict]:
+    """Rows of places for cars in a car park whose sides go along the axes; not where a house will stand."""
     a, b, c, d = (round(v) for v in (min(p[0] for p in ring), min(p[1] for p in ring), max(p[0] for p in ring), max(p[1] for p in ring)))
     a, b, c, d = max(a, 1), max(b, 1), min(c, n - 2), min(d, n - 2)
     if (c - a) * (d - b) > 1.45 * _area([ring]) or min(c - a, d - b) < 6:
@@ -1452,7 +1457,8 @@ def _stalls(ring: list, taken: list, n: int, x0: int, y0: int) -> list[dict]:
         for u in range(0, along - 5, 24):
             e = min(u + 24, along) - 1
             q = [a + u, b + start, a + e, b + start + 4] if wide else [a + start, b + u, a + start + 4, b + e]
-            if e - u < 5 or any(taken[y][x] for x in range(q[0], q[2] + 1) for y in range(q[1], q[3] + 1)):
+            if e - u < 5 or any(taken[y][x] for x in range(q[0], q[2] + 1) for y in range(q[1], q[3] + 1)) \
+                    or built and any(any(built[y][q[0] - 1:q[2] + 2]) for y in range(q[1] - 1, q[3] + 2)):
                 continue
             out.append(roads.make({"kind": "parking", "surface": "asphalt_light", "dir": "NW"[not wide], "group": "map",
                                    "points": [[q[0] + x0, q[1] + y0], [q[2] + x0, q[3] + y0]]}))

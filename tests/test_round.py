@@ -28,7 +28,7 @@ class Round(unittest.TestCase):
     N = 300
 
     def go(self, ways, rings, sides=None, fixed=None, wet=lambda x, y: False):
-        return realmap._go_round(ways, sides or [3] * len(ways), fixed or [False] * len(ways), rings, self.N, wet)
+        return realmap._go_round(ways, sides or [3] * len(ways), fixed or [False] * len(ways), realmap._built(rings, self.N), self.N, wet)
 
     def test_it_goes_round_and_comes_back(self):
         way = [(20, 100), (280, 120)]

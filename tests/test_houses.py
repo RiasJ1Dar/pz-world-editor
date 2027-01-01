@@ -30,10 +30,10 @@ def house(i, box, **tags):
     return {"id": f"way/{i}", "tags": {"building": "yes", **{k.replace("__", ":"): v for k, v in tags.items()}}, "rings": [ring(*box)], "holes": []}
 
 
-def road(i, a, b, kind):
+def road(i, a, b, kind, **tags):
     from math import cos, radians
     k = M * cos(radians(LAT))
-    return {"id": f"way/r{i}", "tags": {"highway": kind}, "line": [(LON + x / k, LAT - y / M) for x, y in (a, b)]}
+    return {"id": f"way/r{i}", "tags": {"highway": kind, **tags}, "line": [(LON + x / k, LAT - y / M) for x, y in (a, b)]}
 
 
 def town(items, size=512):
@@ -61,9 +61,21 @@ class Places(unittest.TestCase):
         block = house(1, (10, 20, 60, 13), building="apartments", building__levels="5")
         _, q = town([block, road(1, (40, -100), (41, 120), "footway")])
         self.assertEqual(q["count"]["lost"], 0)
-        _, q = town([block, road(1, (-200, 26), (200, 26.5), "primary")])
+        _, q = town([block, road(1, (-200, 26), (200, 26.5), "primary", bridge="yes")])  # one that can not go round
         streets = [h for h in q["houses"] if h["bbox"][1] < 40 * 256 + 256 + 26 < h["bbox"][1] + h["bbox"][3]]
         self.assertFalse(streets)
+
+    def test_a_street_goes_round_a_house(self):
+        block = house(1, (10, 20, 60, 13), building="apartments", building__levels="5")
+        _, q = town([block, road(1, (-200, 26), (200, 26.5), "primary")])
+        self.assertEqual(q["count"]["lost"], 0)
+        x, y, w, h = q["houses"][0]["bbox"]
+        self.assertTrue(w >= 58 and h >= 12 and abs(y + h / 2 - (40 * 256 + 256 + 26.5)) < 4, (w, h, y))
+        way = next(v for v in q["lines"] if v["kind"] == "road" and v["width"] > 5)
+        for (a, b), (c, d) in zip(way["points"], way["points"][1:]):
+            for j in range(101):
+                p, r = a + (c - a) * j / 100, b + (d - b) * j / 100
+                self.assertFalse(x < p < x + w and y < r < y + h, (p, r))
 
     def test_a_big_nameless_building_is_no_block_of_flats(self):
         park = {"id": "way/9", "tags": {"leisure": "park"}, "rings": [ring(-150, -150, 300, 300)], "holes": []}
@@ -91,7 +103,7 @@ class Places(unittest.TestCase):
 
     def test_a_row_mostly_under_a_street_is_not_all_there(self):
         items = [house(i, (-100 + 4 * i, 40, 4, 6), building="garage") for i in range(12)]
-        _, q = town([*items, road(1, (-76, 43), (0, 43), "primary")])
+        _, q = town([*items, road(1, (-76, 43), (0, 43), "primary", bridge="yes")])
         self.assertGreater(q["count"]["lost"], 2)
         self.assertLess(q["count"]["lost"], 12)
 
