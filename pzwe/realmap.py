@@ -3297,6 +3297,53 @@ def _aslant(a: list, b: list, free) -> list[tuple[int, int]]:
     return best[1]
 
 
+ASIDE_BY = (0, -1, 1, -2, 2, -3, 3, -4, 4)  # how far a fence may move to go past the edge of a street
+
+
+def _past_the_edge(part: list, free) -> list:
+    """A fence along a street stands at its very edge, and the edge of a slanting street has teeth: they would cut the fence into
+    bits. Such a stretch moves a little aside, as a whole, so that its steps stay long. Where it crosses a street it gains nothing."""
+    pts = [part[0]]
+    for a, b in zip(part, part[1:]):
+        k = max(1, round(math.dist(a, b) / 32))
+        pts += [(a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k) for i in range(1, k + 1)]
+    sides, costs = [], []
+    for a, b in zip(pts, pts[1:]):
+        d = math.dist(a, b) or 1
+        nx, ny = (a[1] - b[1]) / d, (b[0] - a[0]) / d
+        k, far = max(1, round(d)), max(ASIDE_BY) + 1
+        shut = {s: sum(not free(round(a[0] + (b[0] - a[0]) * i / k + nx * s), round(a[1] + (b[1] - a[1]) * i / k + ny * s)) for i in range(k + 1))
+                for s in ((-1, 0, 1) if min(abs(nx), abs(ny)) > .05 else (0, ))}
+        if any(shut.values()):
+            shut = {s: sum(not free(round(a[0] + (b[0] - a[0]) * i / k + nx * s), round(a[1] + (b[1] - a[1]) * i / k + ny * s)) for i in range(k + 1))
+                    for s in range(-far, far + 1)}
+        sides.append((nx, ny))
+        room = .5 if min(abs(nx), abs(ny)) > .05 else 0  # the steps of a slanting fence need a square on both sides
+        costs.append([shut.get(s, 0) + room * (shut.get(s - 1, 0) + shut.get(s + 1, 0)) + .04 * d * abs(s) for s in ASIDE_BY])
+    if not any(c[0] for c in costs):
+        return part
+    best, back = costs[0], []
+    for row in costs[1:]:  # the cheapest way along, where a change of the side costs too
+        from_ = [min(range(len(best)), key=lambda j: best[j] + 1.5 * abs(ASIDE_BY[j] - s)) for s in ASIDE_BY]  # noqa: B023
+        back.append(from_)
+        best = [v + best[j] + 1.5 * abs(ASIDE_BY[j] - s) for v, j, s in zip(row, from_, ASIDE_BY)]
+    i = min(range(len(best)), key=best.__getitem__)
+    way = [i]
+    for from_ in reversed(back):
+        way.append(i := from_[i])
+    way.reverse()
+    if not any(way):
+        return part
+    by = [ASIDE_BY[i] for i in way]
+    out = []
+    for i, p in enumerate(pts):
+        near = [(sides[j], by[j]) for j in (i - 1, i) if 0 <= j < len(by)]
+        out.append((p[0] + sum(s[0] * d for s, d in near) / len(near), p[1] + sum(s[1] * d for s, d in near) / len(near)))
+    if part[0] == part[-1]:
+        out[0] = out[-1] = ((out[0][0] + out[-1][0]) / 2, (out[0][1] + out[-1][1]) / 2)
+    return simple(out, .5)
+
+
 def _across(a: tuple, b: tuple, taken: list, walk: set, n: int) -> list[tuple[int, int]] | None:
     """A short fence that shuts the way between two houses, straight and from wall to wall, as near to its own place as it can be."""
     along = abs(b[0] - a[0]) >= abs(b[1] - a[1])
@@ -3335,7 +3382,7 @@ def _fences(out: dict, fences: list, gates: list, taken: list, n: int, x0: int, 
     parts: list = []  # [(style, the squares of its runs)]
     for style, pts in join([(style, pts) for pts, style in fences]):
         for part in clip(simple(pts, 2), 2, n - 3):
-            q = [[round(a), round(b)] for a, b in part]
+            q = [[round(a), round(b)] for a, b in _past_the_edge(part, free)]
             way = [tuple(q[0])]
             for a, b in zip(q, q[1:]):
                 for p in _aslant(a, b, free)[1:]:
@@ -3370,6 +3417,8 @@ def _fences(out: dict, fences: list, gates: list, taken: list, n: int, x0: int, 
         elif sum(map(len, runs)) < ALONE and runs[0][0] != runs[-1][-1] and not (held(i, runs[0][0]) and held(i, runs[-1][-1])):
             continue
         for now in runs:
+            if len(runs) > 1 and len(now) < ALONE // 2 and not held(i, now[0]) and not held(i, now[-1]):  # a bit between two gaps that touches nothing
+                continue
             if count < most and len(out["lines"]) + len(out["yard"]) + count < (roads.LINES_MAX if n <= 2048 else _most(LINES_MAX, n) * 3) - 100:
                 line = [now[0]] + [b for a, b, c in zip(now, now[1:], now[2:]) if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1])] + [now[-1]]
                 single = roads.FENCES[style][5] is not None

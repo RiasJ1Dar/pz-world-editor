@@ -240,6 +240,24 @@ class Second(unittest.TestCase):
             far = math.dist((100, 100), b)
             self.assertLess(max(abs((b[0] - 100) * (100 - y) - (100 - x) * (b[1] - 100)) / far for x, y in line), 4.6)
 
+    def test_a_fence_along_a_slanting_street_is_whole(self):
+        n = 256
+        taken = [bytearray(n) for _ in range(n)]
+        for y in range(n):  # the edge of the street goes along the fence, with the teeth a slanting line has on squares
+            for x in range(n):
+                if 0 <= x - y // 3 - 60 < 8:
+                    taken[y][x] = 1
+        out = {"yard": [], "lines": []}
+        realmap._fences(out, [([(60 + 30 / 3, 30), (60 + 210 / 3, 210)], "wood_low")], [], taken, n, 0, 0)
+        self.assertEqual(len(out["lines"]), 1)
+        (x0, y0), (x1, y1) = out["lines"][0]["points"][0], out["lines"][0]["points"][-1]
+        self.assertGreater(abs(y1 - y0), 165)
+        self.assertLessEqual(max(abs(x0 - 70), abs(x1 - 130)), 8)
+        out = {"yard": [], "lines": []}  # one that crosses the street stays where it is
+        realmap._fences(out, [([(20, 90), (200, 90)], "wood_low")], [], taken, n, 0, 0)
+        self.assertEqual({y for q in out["lines"] for _, y in q["points"]}, {90})
+        self.assertEqual(len(out["lines"]), 2)
+
     def test_a_fence_does_not_go_back_along_itself(self):
         for c in ((110, 140), (140, 138), (125, 160)):
             for line in self._fence([(100, 140), (118, 100), c]):
