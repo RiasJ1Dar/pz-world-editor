@@ -499,7 +499,7 @@ def blank(ext: dict, found: dict[str, str]) -> list[str]:
             has[m] = owntiles.pictured(m)
         except (OSError, ValueError, struct.error):  # its pack cannot be read: nothing is known, and a warning must not stop the work
             has[m] = {}
-    return sorted({t for _, tiles in ext["squares"].values() for t in tiles if (m := found.get(_tileset(t))) and has[m] and t not in has[m]})
+    return sorted({t for _, tiles in ext.get("squares", {}).values() for t in tiles if (m := found.get(_tileset(t))) and has[m] and t not in has[m]})
 
 
 def extract(slug: str, key: str, margin: int = 6) -> dict:
