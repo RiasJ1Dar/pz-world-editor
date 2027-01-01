@@ -127,6 +127,8 @@ class OldTiles(unittest.TestCase):
         ext = {"squares": {(0, 0, 0): (0, ["one_01_1", "one_01_2", "walls_01_3"]), (1, 0, 0): (0, ["one_01_2", "two_01_5"])}}
         with mock.patch.object(W, "pictured", lambda m: {"A": {"one_01_1": 1}}.get(m, {})):
             self.assertEqual(modimport.blank(ext, {"one_01": "A", "two_01": "B"}), ["one_01_2"], "of B nothing is known: no false alarm")
+        with mock.patch.object(W, "pictured", mock.Mock(side_effect=ValueError("not a PZPK v1 pack"))):
+            self.assertEqual(modimport.blank(ext, {"one_01": "A"}), [], "a damaged pack of a mod stops nothing")
 
     def test_a_mod_of_the_user_is_not_touched(self):
         root = self.mod("Mine", "one_01")
