@@ -256,6 +256,34 @@ class Second(unittest.TestCase):
         (_, _, w, h), = realmap._grown([(54, 42, 12, 10)], (52, 40, 30, 5), None, taken, n, [True])
         self.assertGreater(min(w, h), 8)  # a block of flats does not get thinner than its rooms
 
+    def test_pieces_of_one_building_stand_wall_to_wall(self):
+        n = 96
+        house = lambda x, y, w, h, side, turn: {"own": ("office", w, h, 2, turn), "bbox": [x, y, w, h], "side": side, "type": "office", "floors": 2}  # noqa: E731
+        lot = lambda h: [h["bbox"][0] - 1, h["bbox"][1] - 1, h["bbox"][2] + 2, h["bbox"][3] + 2]  # noqa: E731
+
+        def moved(mine, dx, dy):
+            return [[{**h, "bbox": [h["bbox"][0] + dx, h["bbox"][1] + dy, *h["bbox"][2:]]} for h in mine[0]], [[x + dx, y + dy, w, h] for x, y, w, h in mine[1]], mine[2]]
+
+        free = [bytearray(n) for _ in range(n)]
+        two = [house(20, 20, 30, 12, "n", 0), house(20, 33, 10, 20, "w", 1)]
+        new = realmap._glued([two, [lot(h) for h in two], []], free, n, 0, 0, moved)
+        self.assertEqual([h["bbox"] for h in new[0]], [[20, 20, 30, 12], [20, 32, 10, 20]])  # an L
+        self.assertEqual(new[1][1], [19, 31, 12, 22])
+        self.assertEqual(new[0][1]["blind"], [[], [[i, 0] for i in range(10)]])  # the wall they share has no windows
+        self.assertNotIn("blind", new[0][0])
+        two[1] = house(20, 33, 10, 20, "n", 0)  # its entrance looks into the slit: it is turned round
+        new = realmap._glued([two, [lot(h) for h in two], []], free, n, 0, 0, moved)
+        self.assertEqual((new[0][1]["side"], new[0][1]["own"][4], new[0][1]["bbox"][1]), ("s", 2, 32))
+        for y in range(52, 60):
+            free[y][10:40] = b"\2" * 30  # no room in front of the other side: the slit stays, one can go in
+        self.assertIsNone(realmap._glued([two, [lot(h) for h in two], []], free, n, 0, 0, moved))
+
+    def test_a_shared_wall_has_no_windows(self):
+        from pzwe import house_copy
+        self.assertEqual(house_copy._solid(["walls_exterior_house_01_24", "fixtures_windows_01_24", "floors_interior_tilesandwood_01_42"], False, True),
+                         ["walls_exterior_house_01_16", "floors_interior_tilesandwood_01_42"])
+        self.assertEqual(house_copy._solid(["walls_exterior_house_01_24"], True, False), ["walls_exterior_house_01_24"])  # the other wall keeps its window
+
     def test_a_fence_along_a_slanting_street_is_whole(self):
         n = 256
         taken = [bytearray(n) for _ in range(n)]

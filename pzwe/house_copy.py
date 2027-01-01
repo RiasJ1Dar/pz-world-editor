@@ -224,6 +224,29 @@ EDGES = {"N": ("WallN", "WallNTrans", "WindowN", "windowN", "DoorWallN", "doorN"
 CORNERS = ("WallNW", "WallNWTrans", "WallSE")
 
 
+def _solid(tiles: list[str], north: bool, west: bool) -> list[str]:
+    """A square whose wall is shared with the house beside it: no window or door looks into the rooms of the other. In the wall tiles of
+    the game the wall without a hole comes 8 (window) or 10 and 11 (door) before the one with it."""
+    out = []
+    for t in tiles:
+        p = tileprops.props(t)
+        side = "N" if north and any(k in p for k in EDGES["N"]) else "W" if west and any(k in p for k in EDGES["W"]) else None
+        if not side or f"Wall{side}" in p and f"Window{side}" not in p and f"DoorWall{side}" not in p:
+            out.append(t)
+            continue
+        if f"Window{side}" not in p and f"DoorWall{side}" not in p:
+            continue  # the window or the door itself
+        sheet, k = t.rsplit("_", 1)
+        for less in (8, 10, 11, 9):
+            q = f"{sheet}_{int(k) - less}"
+            if int(k) >= less and f"Wall{side}" in (w := tileprops.props(q)) and f"Window{side}" not in w and f"DoorWall{side}" not in w:
+                out.append(q)
+                break
+        else:
+            out.append(t)
+    return out
+
+
 def _shared(tiles: list[str], north: bool, west: bool) -> list[str]:
     """What of a square of a neighbour's room belongs to the house beside it too: the wall between them, not the floor and furniture."""
     if not north and not west:
@@ -425,6 +448,7 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
     known = set(dhdr.tiles)
     shafts = {k[:2] for k in plans.View(pl).shafts() if k[2] == 0}
     grass = _ground_tile(dpack, x0 + ox, y0 + oy, x0 + ox + w, y0 + oy + h)
+    blind = [{(x0 + i, y0 + j) for i, j in side} for side in mv.get("blind", ((), ()))]
     squares = cut = 0
     k = mv.get("margin", 1) + mv.get("clear", 2)
     near = {(lx, ly) for lx in range(max(0, x0 + ox - k), min(C, x0 + ox + w + k)) for ly in range(max(0, y0 + oy - k), min(C, y0 + oy + h + k))}
@@ -446,6 +470,8 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
                 if not new and not (e and z >= 0) or z and mv.get("lot") and _others(dpack, lx, ly, z, bool(new and new[0] >= 0)):
                     continue
                 room, tiles = (first + new[0] if new and new[0] >= 0 and home else -1), list(new[1]) if new else []
+                if new and z >= 0 and (q in blind[0] or q in blind[1]):
+                    tiles = _solid(tiles, q in blind[1], q in blind[0])
                 if z == 0 and new and new[0] < 0 and e and e[0] >= 0 and mv.get("lot"):
                     continue  # the floor of the house next door
                 if z == 0:

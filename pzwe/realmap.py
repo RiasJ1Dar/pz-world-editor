@@ -2024,6 +2024,18 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         for x, y in paths:
             taken[y][x] = taken[y][x] or 4
 
+    def formed(h: dict, box: tuple, shape: frozenset) -> None:
+        """One house of just this outline; where the wings are too narrow for flats, rooms of another kind as high."""
+        rnd.at(*box[:2])
+        kind, paths = h["type"], _paths_under(box, shape, taken, n)
+        for x, y in paths:
+            taken[y][x] = 0
+        for what in dict.fromkeys((kind, "home" if h["floors"] < 4 else "office")) if kind != "flats" else ("home" if h["floors"] < 4 else "office",):
+            if _own(out, plans_, "+".join([what, *filter(None, h.get("need", "").split("+"))]), h["floors"], box, taken, n, x0, y0, shape, rnd, False, 0):
+                break
+        for x, y in paths:
+            taken[y][x] = taken[y][x] or 4
+
     def small(i: int) -> None:
         """A smaller house as near as there is room for it. Only one that serves nothing may become a shed, and one that is drawn
         twice on the map stands already."""
@@ -2050,7 +2062,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         given.append([q[k:] for q, k in zip(lists, was)])
     if exact:
         settled = True
-        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]), boxed)
+        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]), boxed, formed)
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
     _draw_soon(plans_)
@@ -2079,12 +2091,12 @@ FIRST = 2  # how often those that are still bad are placed before their neighbou
 
 
 def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clear: list, taken: list, n: int, x0: int, y0: int,
-           main: frozenset = frozenset(), boxed=None) -> None:
+           main: frozenset = frozenset(), boxed=None, formed=None) -> None:
     """main: the buildings that serve something (a shop, a school), which must not be lost for others.
     Houses are placed one by one, so an early one may take the ground where the next belongs. Once all of them stand, the neighbours
     of each that is aside or unlike its building step SHOVE squares back at the most, as they are, and it is placed anew; what stood
     before comes back unless the new is better for all of them together.
-    boxed(house, box): stands such a house in another box."""
+    boxed(house, box), formed(house, box, shape): stands such a house in another box, or as one of this outline."""
     at: dict = {}
 
     def fields(spans: list) -> set:
@@ -2353,9 +2365,115 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clea
         if new != boxes:
             anew(i, lambda i: [boxed(h, box) for h, box in zip(was[0], new)])
             if worth(i) > before + .03 and len(given[i][0]) == len(boxes):
-                continue
-            lift(i)
+                before, was = worth(i), lift(i)
+            else:
+                lift(i)
+        if before < LIKE and (shape or len(was[0]) > 1) and max(w, h) <= plangen.BIG:
+            x, y, w, h = round(x), round(y), round(w), round(h)
+            ground_ = shape or {(u, v) for u in range(w) for v in range(h)}
+            for lo in (5, 4):
+                left = {(u, v) for u, v in ground_ if 4 < x + u < n - 5 and 4 < y + v < n - 5
+                        and not any(k not in (0, 4) for d in (-1, 0, 1) for k in taken[y + v + d][x + u - 1:x + u + 2])}
+                one, parts = _winged(left, lo, len(ground_))
+                if not parts:
+                    continue
+                u, v = min(q[0] for q in one), min(q[1] for q in one)
+                new = (x + u, y + v, max(q[0] for q in one) + 1 - u, max(q[1] for q in one) + 1 - v), frozenset((p - u, q - v) for p, q in one)
+                anew(i, lambda i: formed(was[0][0], *new))
+                if given[i][0] and worth(i) > before + .03:
+                    before, was = worth(i), lift(i)
+                    break
+                lift(i)
         give(i, was)
+    # the pieces of one building stand wall to wall: an L, a U or one long row, not several houses with a slit between them
+    for i in range(len(given)):
+        if not spots[i] or len(given[i][0]) < 2 or not all(h.get("own") for h in given[i][0]) or len(given[i][1]) != len(given[i][0]):
+            continue
+        before, was = _like(given[i][0], *spots[i], x0, y0), lift(i)
+        new = _glued(was, taken, n, x0, y0, moved)
+        give(i, new if new and _like(new[0], *spots[i], x0, y0) > min(before - .03, LIKE) else was)
+
+
+SLIT = 3  # squares between two pieces of one building that are closed
+
+
+def _doors(h: dict) -> tuple[str, list | None]:
+    """The side of a house its entrance is on and the squares along it that must stay free (None: all of them)."""
+    x, y, w, k = h["bbox"]
+    side, flats = h["side"], h["own"][0].startswith("flats")
+    if not flats or len(h["own"]) > 5:
+        return side, None
+    long = w if side in "ns" else k
+    at = [s + left + 1 for s, left, _ in plangen.sections(h["own"][1])]
+    return side, [q + d for u in at for q in ((u if side in "sw" else long - 1 - u),) for d in (-2, -1, 0, 1, 2)]
+
+
+def _glued(was: list, taken: list, n: int, x0: int, y0: int, moved) -> list | None:
+    """The houses of one building, [houses, lots, ways], pushed against each other from the biggest on; None when nothing could be closed.
+    A house is never pushed against an entrance. "blind" of a house: the squares of its west and north side where the wall is shared."""
+    houses, lots, ways = was
+    cells = [{(a, j) for j, p, q in _spans(h, x0, y0) for a in range(p, q)} for h in houses]
+    mine: list = [[] for _ in houses]
+    for q in ways:  # each way goes with the house it leads to
+        ends = (q["points"][0], q["points"][-1])
+        mine[min(range(len(houses)), key=lambda k: min(max(houses[k]["bbox"][0] - u, u - houses[k]["bbox"][0] - houses[k]["bbox"][2] + 1, 0)
+                                                       + max(houses[k]["bbox"][1] - v, v - houses[k]["bbox"][1] - houses[k]["bbox"][3] + 1, 0) for u, v in ends))].append(q)
+    now = [[[h], [lot], way] for h, lot, way in zip(houses, lots, mine)]
+    order = sorted(range(len(houses)), key=lambda k: -len(cells[k]))
+    fixed, left, joined = [order[0]], order[1:], set()
+
+    def shut(k: int, side: str, touch: set) -> bool:
+        """Would a wall on these squares of the house close its entrance?"""
+        front, free = _doors(now[k][0][0])
+        x, y = now[k][0][0]["bbox"][0] - x0, now[k][0][0]["bbox"][1] - y0
+        return front == side and (free is None or any((a - x if side in "ns" else b - y) in free for a, b in touch))
+
+    def turned(k: int) -> bool:
+        """The same house with its entrance on the other side, when there is room in front of it and no way leads to the old one."""
+        h = now[k][0][0]
+        if len(h["own"]) > 5 or now[k][2]:
+            return False
+        side, (x, y, w, d) = {"s": "n", "n": "s", "e": "w", "w": "e"}[h["side"]], h["bbox"]
+        x, y = x - x0, y - y0
+        front = [(a, y - 1 - u if side == "n" else y + d + u) for a in range(x, x + w) for u in (0, 1, 2)] if side in "ns" else \
+                [(x - 1 - u if side == "w" else x + w + u, b) for b in range(y, y + d) for u in (0, 1, 2)]
+        if any(not (0 <= a < n and 0 <= b < n) or taken[b][a] not in (0, 1, 4) or any((a, b) in cells[q] for q in order if q != k) for a, b in front):
+            return False
+        now[k][0][0] = {**h, "side": side, "own": (*h["own"][:4], (h["own"][4] + 2) % 4)}
+        return True
+
+    found = True
+    while left and found:
+        found = None
+        for s, k, o, (dx, dy, side, back) in ((s, k, o, d) for s in range(SLIT + 1) for k in left for o in fixed
+                                              for d in ((1, 0, "e", "w"), (-1, 0, "w", "e"), (0, 1, "s", "n"), (0, -1, "n", "s"))):
+            there = {(a + dx * s, b + dy * s) for a, b in cells[k]}
+            touch = {(a, b) for a, b in there if (a + dx, b + dy) in cells[o]}
+            if len(touch) < 3 or any(there & cells[q] for q in order if q != k):
+                continue
+            if s and any(not (0 < a < n - 1 and 0 < b < n - 1) or any(v not in (0, 4) for c in (-1, 0, 1) for v in taken[b + c][a - 1:a + 2]) for a, b in there):
+                continue
+            was_k, was_o, at_k = now[k], now[o], {(a - dx * s, b - dy * s) for a, b in touch}
+            now[k], now[o] = [[*q] for q in was_k], [[*q] for q in was_o]
+            if (not shut(k, side, at_k) or turned(k)) and not (shut(o, back, {(a + dx, b + dy) for a, b in touch}) and (o in joined or not turned(o))) \
+                    and (new := moved(now[k], dx * s, dy * s) if s else now[k]):
+                joined |= {k, o}
+                found = k, new, there
+                break
+            now[k], now[o] = was_k, was_o
+        if found:
+            k, now[k], cells[k] = found
+            left.remove(k)
+            fixed.append(k)
+    if len(fixed) < 2:
+        return None
+    for k in order:  # all the walls that are shared now
+        others = set().union(*(cells[q] for q in order if q != k))
+        x, y = now[k][0][0]["bbox"][0] - x0, now[k][0][0]["bbox"][1] - y0
+        west, north = (sorted((a - x, b - y) for a, b in cells[k] if (a - u, b - v) in others) for u, v in ((1, 0), (0, 1)))
+        if west or north:
+            now[k][0][0] = {**now[k][0][0], "blind": [[list(q) for q in west], [list(q) for q in north]]}
+    return [[q[0][0] for q in now], [q[1][0] for q in now], [w for q in now for w in q[2]]]
 
 
 OUTER = [(*((-k, 0, k, 0), (0, 0, k, 0), (0, -k, 0, k), (0, 0, 0, k))[i], ) for k in (1, 2, 4) for i in range(4)]
@@ -2803,6 +2921,21 @@ def _aside(out: dict, plans_: dict, name: str, fl: int, box: tuple, taken: list,
     return False
 
 
+def _winged(left: set, lo: int, all_: int) -> tuple[set, list]:
+    """(squares, wings): one building of up to five straight wings grown into each other that covers the most of these squares."""
+    fits = [q for q in roofs.wings(left) if min(q[2:]) >= lo]
+    one, parts = set(), []
+    while fits and len(parts) < 5:
+        i, j, a, b = max(fits, key=lambda q: sum((u, v) not in one for u in range(q[0], q[0] + q[2]) for v in range(q[1], q[1] + q[3])))
+        new = {(u, v) for u in range(i, i + a) for v in range(j, j + b)} - one
+        if parts and len(new) < max(12, .05 * all_):
+            break
+        one |= new
+        parts.append((i, j, a, b))
+        fits = [q for q in fits if any(min(q[0] + q[2], i + a) - max(q[0], i) >= 3 and min(q[1] + q[3], j + b) - max(q[1], j) >= 3 for i, j, a, b in parts)]
+    return one, parts
+
+
 def _carve(out: dict, plans_: dict, name: str, fl: int, box: tuple, shape: frozenset | None, taken: list, n: int, x0: int, y0: int, rnd: random.Random) -> bool:
     """A building that has no room as a whole (a lane goes under it, a neighbour stands closer than on the map): as much of its own ground as is free, in rectangles, the biggest first."""
     x, y, w, h = round(box[0]), round(box[1]), round(box[2]), round(box[3])
@@ -2813,16 +2946,7 @@ def _carve(out: dict, plans_: dict, name: str, fl: int, box: tuple, shape: froze
             and not any(taken[y + j + b][x + i - 1:x + i + 2] != b"\0\0\0" for b in (-1, 0, 1))}
     done, all_ = 0, len(ground_)
     if kind not in ("flats", "boxes", "shed") and lo >= 5 and all_ >= 80 and max(w, h) <= plangen.BIG:  # one building with a corner cut off rather than several with lanes between them
-        fits = [q for q in roofs.wings(left) if min(q[2:]) >= lo]
-        one, parts = set(), []
-        while fits and len(parts) < 5:
-            i, j, a, b = max(fits, key=lambda q: sum((u, v) not in one for u in range(q[0], q[0] + q[2]) for v in range(q[1], q[1] + q[3])))
-            new = {(u, v) for u in range(i, i + a) for v in range(j, j + b)} - one
-            if parts and len(new) < max(12, .05 * all_):
-                break
-            one |= new
-            parts.append((i, j, a, b))
-            fits = [q for q in fits if any(min(q[0] + q[2], i + a) - max(q[0], i) >= 3 and min(q[1] + q[3], j + b) - max(q[1], j) >= 3 for i, j, a, b in parts)]
+        one, parts = _winged(left, lo, all_)
         if len(parts) > 1:
             i, j = min(u for u, _ in one), min(v for _, v in one)
             a, b = max(u for u, _ in one) + 1 - i, max(v for _, v in one) + 1 - j
