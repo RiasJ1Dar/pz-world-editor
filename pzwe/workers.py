@@ -106,7 +106,7 @@ def _job(kind: str, a):
     if kind == "plan":
         from . import realmap
         realmap.own_plan(tuple(a[0]), bool(a[1]))
-        return None
+        return realmap.own_news(tuple(a[0]), bool(a[1]))
     if kind == "cut":
         from . import house_copy
         for x, y, margin in a[1]:
@@ -118,6 +118,9 @@ def _job(kind: str, a):
     if kind == "bend":
         from . import bend
         return bend.tried_on(*a)
+    if kind == "springs":
+        from . import bend
+        return bend.solved(*a)
     if kind == "view":
         from . import cityview
         return cityview.cell(*a)
@@ -302,7 +305,7 @@ def run(kind: str, jobs: list, progress=None, helpers: int | None = None) -> lis
     """The answers in the order of the jobs. progress(done, all) is called here and may raise to stop everything.
     When memory runs short, helpers go home and what they had not finished is done later; they come back when there is memory."""
     out: list = [None] * len(jobs)
-    n = min(helpers or count(), len(jobs)) if len(jobs) >= FEW else 1
+    n = min(helpers or count(), len(jobs)) if helpers or len(jobs) >= FEW else 1
     ready = 0
 
     def tell():

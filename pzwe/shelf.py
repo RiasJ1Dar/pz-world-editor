@@ -62,7 +62,8 @@ def names(f: Path) -> dict[str, bool]:
     return {n: bool(v) for n, v in _ask(f, "SELECT name, less FROM drawn")}
 
 
-def put(f: Path, name: str, plan: dict, less: bool = False) -> None:
+def put(f: Path, name: str, plan: dict, less: bool = False) -> bool:
+    """-> was there a place for it: a full or a read-only disk stops nothing, but it has to be told"""
     z = zlib.compress(json.dumps(plan, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 1)
     try:
         if not f.is_file():
@@ -70,10 +71,12 @@ def put(f: Path, name: str, plan: dict, less: bool = False) -> None:
         with closing(_open(f)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS drawn (name TEXT PRIMARY KEY, less INTEGER, plan BLOB) WITHOUT ROWID")
             db.execute("INSERT OR REPLACE INTO drawn VALUES (?, ?, ?)", (name, int(less), z))
+        return True
     except sqlite3.Error as e:
         _broken(f, e)
     except OSError:
         pass
+    return False
 
 
 def tidy(f: Path, wait: bool = False) -> None:

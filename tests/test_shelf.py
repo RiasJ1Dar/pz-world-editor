@@ -6,11 +6,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pzwe import shelf  # noqa: E402
+from pzwe import config, planstore, realmap, shelf, workers  # noqa: E402
 
 
 class Shelf(unittest.TestCase):
@@ -53,6 +54,54 @@ class Shelf(unittest.TestCase):
         os.utime(self.f, (past, past))
         shelf.tidy(self.f, wait=True)
         self.assertEqual({p.name for p in d.iterdir()} - {self.f.name + "-journal"}, {self.f.name, "own-7-1.db", "abc.pzby"})
+
+    def test_a_disk_that_takes_nothing_is_told(self):
+        self.assertTrue(shelf.put(self.f, "a", {"x": 1}))
+        os.chmod(self.f, 0o444)
+        self.addCleanup(lambda: self.f.exists() and os.chmod(self.f, 0o666))
+        self.assertFalse(shelf.put(self.f, "b", {"x": 2}))
+        self.assertEqual(shelf.get(self.f, "a"), {"x": 1}, "what was there stays")
+        os.chmod(self.f, 0o666)
+        self.assertTrue(shelf.put(self.f, "b", {"x": 2}))
+
+
+@unittest.skipUnless((config.GAME_DIR / "media").is_dir(), "the game is not installed")
+class NoPlace(unittest.TestCase):
+    """The plans cannot be kept: the town is made all the same, and the notes say all there is to say."""
+    KEY = ("house0", 11, 9, 1, 0)
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = Path(t.name)
+        (self.dir / "full").write_text("", encoding="utf-8")  # a file where the folder should be: nothing can be written there
+        for p in (mock.patch.object(realmap, "_drew", {}), mock.patch.object(realmap, "_lost", set()),
+                  mock.patch.object(planstore, "CACHE", self.dir / "full"),
+                  mock.patch.object(realmap, "_own_bare", mock.Mock(side_effect=ValueError("too odd")))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def check(self):
+        simple, lost = realmap.simpler([(self.KEY, 3)])
+        self.assertIn(": 3.", simple)
+        self.assertIn(": 1.", lost)
+        self.assertIn("місця", lost)
+
+    def test_here(self):
+        self.assertTrue(realmap.own_plan(self.KEY)["rooms"])
+        self.check()
+        with mock.patch.object(planstore, "CACHE", self.dir / "free"):  # there is place again
+            realmap.own_plan(self.KEY)
+            self.assertEqual(len(realmap.simpler([(self.KEY, 3)])), 1, "the disk is no longer complained of")
+
+    def test_from_a_helper(self):
+        for turn in (0, 1):
+            news = workers._job("plan", [[*self.KEY[:4], turn], True])
+            realmap._drew.clear()
+            realmap._lost.clear()
+            self.assertEqual(realmap.simpler([(self.KEY, 3)]), [])
+            realmap.own_heard(news)
+            self.check()
 
 
 if __name__ == "__main__":

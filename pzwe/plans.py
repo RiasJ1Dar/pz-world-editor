@@ -316,21 +316,26 @@ class View:
 
     def parts(self) -> list[tuple[int, int, set]]:
         """Rooms as the game counts them: every separate piece on every level, [(room, z, squares)]."""
-        left, out = {k: r for k, r in self.at_.items()}, []
-        for k in sorted(left, key=lambda q: (q[2], q[1], q[0])):
-            if k not in left:
-                continue
-            r, z = left.pop(k), k[2]
-            piece, todo = {k[:2]}, [k]
-            while todo:
-                x, y, _ = todo.pop()
-                for dx, dy in STEP.values():
-                    o = (x + dx, y + dy, z)
-                    if left.get(o) == r:
-                        del left[o]
-                        piece.add(o[:2])
-                        todo.append(o)
-            out.append((r, z, piece))
+        out, wide = [], self.p["w"] + 2
+        ways = [(dx + dy * wide, dx, dy) for dx, dy in STEP.values()]
+        for z in self.zs:
+            left = [-1] * (wide * (self.p["h"] + 2))  # the rooms with an empty row round them
+            for y, row in enumerate(self.p["levels"][str(z)], 1):
+                left[y * wide + 1:y * wide + 1 + len(row)] = [v - 1 for v in row]
+            for k, r in enumerate(left):
+                if r < 0 or left[k] < 0:
+                    continue
+                left[k] = -1
+                x, y = k % wide - 1, k // wide - 1
+                piece, todo = {(x, y)}, [(k, x, y)]
+                while todo:
+                    k, x, y = todo.pop()
+                    for d, dx, dy in ways:
+                        if left[k + d] == r:
+                            left[k + d] = -1
+                            piece.add((x + dx, y + dy))
+                            todo.append((k + d, x + dx, y + dy))
+                out.append((r, z, piece))
         return out
 
 
@@ -458,13 +463,20 @@ def reach(v: View) -> tuple[set, set]:
     free = {k for k in v.at_.keys() | yards if k not in stop and k not in shafts}
     out = {(x, y, 0) for x in range(-1, p["w"] + 1) for y in range(-1, p["h"] + 1) if (x, y, 0) not in v.at_ and (x, y, 0) not in stop} - yards
     seen, todo = set(out), deque(out)
+    room, made = {k: r for k, r in v.at_.items() if r not in v.porch}.get, {}  # View.side() without what nobody asks here
+    for k, e in p["edges"].items():
+        z, x, y, s = k.split(",")
+        made[int(x), int(y), int(z), s] = e["kind"] in ("open", "door")
     while todo:
         x, y, z = k = todo.popleft()
         near = list(links.get(k, []))
+        r = room(k)
         for d, (dx, dy) in STEP.items():
-            e = v.side(x, y, z, d)
-            if not e or e["kind"] == "door":
-                near.append((x + dx, y + dy, z))
+            o = (x + dx, y + dy, z)
+            if o not in seen and o in free:
+                e = made.get((*(k if d in "NW" else o), "N" if d in "NS" else "W"))
+                if room(o) == r if e is None else e:
+                    near.append(o)
         for o in near:
             if o not in seen and o in free:
                 seen.add(o)

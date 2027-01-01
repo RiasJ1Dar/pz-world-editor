@@ -493,7 +493,12 @@ def foreign(ext: dict) -> set[str]:
 def blank(ext: dict, found: dict[str, str]) -> list[str]:
     """The tiles of a building (extract) that the mods they come from (homes) have no picture of: the game shows nothing there."""
     from . import owntiles
-    has = {m: owntiles.pictured(m) for m in set(found.values())}
+    has: dict = {}
+    for m in set(found.values()):
+        try:
+            has[m] = owntiles.pictured(m)
+        except (OSError, ValueError, struct.error):  # its pack cannot be read: nothing is known, and a warning must not stop the work
+            has[m] = {}
     return sorted({t for _, tiles in ext["squares"].values() for t in tiles if (m := found.get(_tileset(t))) and has[m] and t not in has[m]})
 
 
