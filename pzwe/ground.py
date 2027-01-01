@@ -338,6 +338,8 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
         ch, pos = at(x, y)
         room, old = ch.get(pos) or (-1, [])
         water = is_water(p, code)
+        if water and (x, y) in by_wall:  # a ditch ends at the wall of a house: water leaves nothing on its square
+            continue
         if soft and soft[i] and old and not water and (tileprops.is_water(old[0]) or soft[i] == 2 and _asphalt(old[0])):
             continue
         wet += water

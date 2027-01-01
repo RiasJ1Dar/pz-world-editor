@@ -127,6 +127,17 @@ class Cell(unittest.TestCase):
         self.assertEqual({q: [t for t in at(pk, *q) if t.startswith("walls_")] for q in wall}, before)
         self.assertEqual({q: at(pk, *q) for q in inside}, inside)
 
+    def test_water_does_not_wash_a_wall_away(self):
+        h, pk = lotbin.load(G, 41, 40)
+        rooms = {(i, j) for r in h.rooms if r.level == 0 and r.name != "emptyoutside" for x, y, w, d in r.rects for i in range(x, x + w) for j in range(y, y + d)}
+        wall = [q for q in ground.indoors(h) - rooms if 0 <= min(q) and max(q) < 256 and (t := at(pk, *q)) and ground.ground_of(t[0]) and any(v.startswith("walls_") for v in t)]
+        self.assertGreater(len(wall), 20)
+        before = {q: [t for t in at(pk, *q) if t.startswith("walls_")] for q in wall}
+        p = {}
+        ground.paint(p, ground.WATER, "area", rect=[X, Y, 256, 256])
+        self.assertGreater(ground.apply(h, pk, p, 41, 40)["water"], 1000)
+        self.assertEqual({q: [t for t in at(pk, *q) if t.startswith("walls_")] for q in wall}, before)
+
     def test_border_reaches_the_next_cell(self):
         p = {}
         ground.paint(p, "water", "area", rect=[X + 250, Y + 100, 6, 6])
