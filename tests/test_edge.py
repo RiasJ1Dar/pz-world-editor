@@ -84,6 +84,20 @@ class Edge(unittest.TestCase):
         realmap._make_room(q, [ring(20, 60)], 0, 0)
         self.assertEqual(q[0][1]["width"], 6)
 
+    def test_a_strip_between_walls_gets_a_lower_house(self):
+        import random
+        taken = [bytearray(256) for _ in range(256)]
+        for y in (*range(80, 100), *range(108, 130)):  # the neighbours: eight squares are left between them, six with the gaps
+            taken[y][60:140] = b"\2" * 80
+        out, plans_ = {"houses": [], "lots": [], "yard": []}, {}
+        args = (5, (80, 98, 30, 13), None, [], taken, 256, 0, 0, random.Random(1))
+        self.assertFalse(realmap._carve(out, plans_, "flats", *args[:3], *args[4:]))
+        self.assertTrue(realmap._narrow(out, plans_, *args))
+        for h in out["houses"]:
+            x, y, w, d = h["bbox"]
+            self.assertTrue(100 < y and y + d < 108, h)
+            self.assertLessEqual(h["floors"], 3)
+
 
 def floor(v) -> bool:
     return bool(v) and any("floor" in q or "carpet" in q for q in v[1])

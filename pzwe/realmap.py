@@ -1591,6 +1591,8 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
             continue
         if exact and (_block if RING in t else _exact)(out, pools, plans_, kind, fl, box, shape, serve, *([t[RING]] if RING in t else []), tag, taken, n, x0, y0, rnd):
             continue
+        if exact and kind == "flats" and tag != "garages":
+            _narrow(out, plans_, fl, box, shape, serve, taken, n, x0, y0, rnd)
         if exact and (kind == "flats" or tag == "garages"):  # no room for even a small part of it
             continue
         if fl > 2 and (kind in OWN or serve) and not HALLS & set(serve[:1]):
@@ -1850,6 +1852,18 @@ def _carve(out: dict, plans_: dict, name: str, fl: int, box: tuple, shape: froze
         if _own(out, plans_, "+".join([kind, *(serve if not done else [])]), fl, spot, taken, n, x0, y0, None, rnd, False):
             done += a * b
     return done > 0
+
+
+def _narrow(out, plans_, fl, box, shape, serve, taken, n, x0, y0, rnd) -> bool:
+    """Between the walls of an old town only a strip is often left of a block of flats, too thin for a stairwell with flats on both sides:
+    a house of up to three floors stands there, not a hole in the street."""
+    paths = _paths_under(box, shape, taken, n)
+    for x, y in paths:
+        taken[y][x] = 0
+    put = _carve(out, plans_, "+".join(["home", *serve]), max(1, min(fl, 3)), box, shape, taken, n, x0, y0, rnd)
+    for x, y in paths:
+        taken[y][x] = taken[y][x] or 4
+    return put
 
 
 def _slices(box: tuple, shape: frozenset | None, k: int) -> list[tuple]:
