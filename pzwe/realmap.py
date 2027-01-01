@@ -2069,6 +2069,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     for i, (mine, _, _) in enumerate(given):
         was, whose, need = want[i][3], want[i][7].get(WHOSE), want[i][5]
         note(mine)
+        _alike(mine)
     for h in out["houses"]:
         for v, a, b in _spans(h, x0, y0, 1):
             if 0 <= v < n:
@@ -2080,6 +2081,21 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     del out["mids"]
     out["count"] |= {"houses": len(out["houses"]), "tall": sum(h["floors"] > 2 for h in out["houses"]), "drawn": len(plans_),
                      "rich": sum(h.get("wealth") == "rich" for h in out["houses"]), "poor": sum(h.get("wealth") == "poor" for h in out["houses"])}
+
+
+def _alike(mine: list[dict]) -> None:
+    """The pieces one building is made of have the walls, windows and doors of the biggest of them: "as" = its key."""
+    if len(mine) > 1 and all(h.get("own") for h in mine):
+        big = max(mine, key=lambda h: (h["bbox"][2] * h["bbox"][3] * h["floors"], h["bbox"]))["own"]
+        for h in mine:
+            if h["own"] != big:
+                h["as"] = list(big)
+
+
+@lru_cache(maxsize=4096)
+def look(key: tuple) -> dict:
+    """What the outside of a drawn building is made of."""
+    return {k: v for k, v in own_plan(key)["style"].items() if k in ("outer", "window", "door_out")}
 
 
 LISTS = ("houses", "lots", "yard")
@@ -4188,6 +4204,8 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
                     drawn[key] = planstore.add(p, own_plan(key))
                 r, b = drawn[key]
                 _where(h, b)
+                if like := h.pop("as", None):
+                    h["look"] = look(tuple(like))
                 h |= {"src": h["bbox"][:2], "source": planstore.source(r), "type": b["type"], "floors": b["floors"], "rooms": r["rooms"]}
         q["notes"] += simpler(list(uses.items()))
     lay(p, q)

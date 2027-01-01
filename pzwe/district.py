@@ -447,7 +447,7 @@ def settle(p: dict, d: dict, replace: str | None = None, real: bool = False) -> 
         own = q.get("source")  # a building of the project, drawn for this place
         p.setdefault("moved", []).append({"src": q["src"], "to": [x, y], "margin": 1 if own else MARGIN, "clear": 2 if own else CLEAR, "bbox": q["bbox"],
                                           "cell": [x // C, y // C], "type": q["type"], "floors": q["floors"], "rooms": q["rooms"], "lot": True, "group": name,
-                                          **({"source": own} if own else {}), **({"wealth": q["wealth"]} if q.get("wealth") else {}), **({"blind": q["blind"]} if q.get("blind") else {})})
+                                          **({"source": own} if own else {}), **({"wealth": q["wealth"]} if q.get("wealth") else {}), **{k: q[k] for k in ("blind", "look") if q.get(k)}})
     p.setdefault("lines", []).extend(roads.make({**q, "group": name}) for q in d["lines"])
     if d["decor"]:
         p.setdefault("decor", []).extend({**decor.make(q["tile"], q["x"], q["y"]), "group": name} for q in d["decor"])

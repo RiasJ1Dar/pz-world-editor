@@ -279,6 +279,15 @@ class Second(unittest.TestCase):
             free[y][10:40] = b"\2" * 30  # no room in front of the other side: the slit stays, one can go in
         self.assertIsNone(realmap._glued([two, [lot(h) for h in two], []], free, n, 0, 0, moved))
 
+    def test_pieces_of_one_building_look_alike(self):
+        keys = [("flats", 26, 13, 5, 0), ("flats", 14, 12, 5, 1), ("flats", 26, 13, 5, 0)]
+        mine = [{"own": q, "bbox": [0, 0, q[1], q[2]], "floors": q[3]} for q in keys]
+        realmap._alike(mine)
+        self.assertEqual([h.get("as") for h in mine], [None, list(keys[0]), None])
+        self.assertEqual(realmap.look(keys[0]), {k: v for k, v in realmap.own_plan(keys[0])["style"].items() if k != "door_in"})
+        realmap._alike(mine[:1])
+        self.assertNotIn("as", mine[0])
+
     def test_a_shared_wall_has_no_windows(self):
         from pzwe import house_copy
         self.assertEqual(house_copy._solid(["walls_exterior_house_01_24", "fixtures_windows_01_24", "floors_interior_tilesandwood_01_42"], False, True),

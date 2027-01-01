@@ -448,6 +448,8 @@ def _apply_plan(dhdr: lotsrc.Header, dpack: lotsrc.Pack, dcx: int, dcy: int, mv:
     """_apply for a building drawn in the editor: the ground around its walls, under its porches without a floor stays."""
     from . import plans, planstore
     pl = planstore.load(mod_id, mv["source"]["file"])
+    if mv.get("look"):  # a piece of a building: outside it is made of what the biggest piece is
+        pl = {**pl, "style": {**pl["style"], **mv["look"]}}
     b = plans.build(pl)
     x0, y0, w, h = planstore.bounds(pl)
     ox, oy = mv["to"][0] - x0 - dcx * C, mv["to"][1] - y0 - dcy * C
