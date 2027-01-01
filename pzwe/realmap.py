@@ -953,6 +953,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         sides = [None if o < 2 or q["kind"] != "road" else q["width"] / 2 + q.get("walk", 0) + 1 for (o, q), _ in lines_] + [None] * len(rails)
         fixed = [bool(q.get("bridge")) for (_, q), _ in lines_] + [True] * len(rails)
         laid = _step_aside(laid, sides, fixed, [h[0] for h in homes], lambda x, y: 0 <= x < n and 0 <= y < n and raw[x, y] == water)
+        laid = _go_round(laid, sides, fixed, [h[0] for h in homes], n, lambda x, y: raw[x, y] == water)
     ways = [((o, tuple(sorted(q.items()))), simple(w)) for ((o, q), _), w in zip(lines_, laid)]
     streets = []
     for (o, look), w in sorted(join([q for q in ways if len(q[1]) > 1]), key=lambda q: q[0][0]):
@@ -1157,6 +1158,114 @@ def _graves(out: dict, dead: list, taken: list, n: int, x0: int, y0: int, luck) 
 
 
 YIELDS = 4  # squares a street may go aside
+ROUND = 12  # and how far it may go round a house
+
+
+def _go_round(ways: list, sides: list, fixed: list, rings: list, n: int, wet) -> list:
+    """The ways led round the houses they still lie on. The houses and the streets of a map were drawn by different people and differ by
+    some metres, so a street may go right through a house with free ground on both sides of it. Where it does, it goes as little aside
+    as it must and comes back; crossings, bridges and rails stay. sides: as in _step_aside."""
+    built = [bytearray(n) for _ in range(n)]
+    for ring in rings:  # as they will stand: turned straight
+        q = outline._turn(ring)[2]
+        if outline._box(q)[0] < 1:
+            continue
+        for y, b in outline.rows(q, 0).items():
+            while b and 0 <= y < n:
+                at = (b & -b).bit_length() - 1
+                long = ((b >> at) + 1 & ~(b >> at)).bit_length() - 1
+                built[y][at:min(n, at + long)] = b"\1" * (min(n, at + long) - at)
+                b = b >> at + long << at + long
+    key = lambda p: (round(p[0], 2), round(p[1], 2))  # noqa: E731
+    seen: dict = {}
+    lanes = [bytearray(n) for _ in range(n)]  # the middles of the ways, each with a number of its own
+    for i, w in enumerate(ways):
+        for k, p in enumerate(w):
+            seen[key(p)] = seen.get(key(p), 0) + 1
+        if sides[i] is not None or fixed[i]:
+            for a, b in zip(w, w[1:]):
+                m = max(1, math.ceil(math.dist(a, b)))
+                for j in range(m + 1):
+                    x, y = int(a[0] + (b[0] - a[0]) * j / m), int(a[1] + (b[1] - a[1]) * j / m)
+                    if 0 <= x < n and 0 <= y < n:
+                        lanes[y][x] = i % 250 + 1
+
+    def free(x: float, y: float, rows: list) -> int:
+        x, y = int(x), int(y)
+        return rows[y][x] if 0 <= x < n and 0 <= y < n else 0
+    out = []
+    for i, w in enumerate(ways):
+        if sides[i] is None or fixed[i] or len(w) < 2:
+            out.append(w)
+            continue
+        half, me = int(sides[i]), i % 250 + 1
+        dear = .6 if half < 5 else 1.5  # a lane winds, a big road keeps straight
+        line = []  # [x, y, to the side x, y, a corner of the way, stays]
+        turns = [((a[1] - b[1]) / d, (b[0] - a[0]) / d) if (d := math.dist(a, b)) else (0, 0) for a, b in zip(w, w[1:])]
+        for k, p in enumerate(w):
+            (a, b), (c, d) = turns[max(0, k - 1)], turns[min(k, len(turns) - 1)]
+            u, v = a + c, b + d
+            long = math.hypot(u, v)
+            line.append((*p, *((u / long, v / long) if long > .5 else (c, d)), True, seen[key(p)] > 1))
+            if k < len(turns):
+                q = w[k + 1]
+                m = max(1, round(math.dist(p, q) / (3 if half < 5 else 4)))  # so gently it goes aside: one square in so many
+                line += [(p[0] + (q[0] - p[0]) * j / m, p[1] + (q[1] - p[1]) * j / m, *turns[k], False, False) for j in range(1, m)]
+        bad = [k for k, (x, y, u, v, *_) in enumerate(line) if free(x, y, built) or any(free(x + u * t, y + v * t, built) for t in range(-half, half + 1))]
+        if not bad:
+            out.append(w)
+            continue
+        shift, last = [0] * len(line), -1
+        while bad:  # one stretch after another: from a crossing or some way before the house to some way after it
+            a = b = bad[0]
+            while bad and bad[0] <= b + 24:
+                b = bad.pop(0)
+            lo, hi = a, b
+            while lo > last + 1 and a - lo < 12 and not line[lo][5]:
+                lo -= 1
+            while hi < len(line) - 1 and hi - b < 12 and not line[hi][5]:
+                hi += 1
+            steps, was, cost0 = range(-ROUND, ROUND + 1), None, 0.0
+            ways_ = []
+            for k in range(lo, hi + 1):
+                x, y, u, v, _, stays = line[k]
+                full = [0]
+                for t in range(-ROUND - half, ROUND + half + 1):
+                    full.append(full[-1] + max(free(x + u * t + v * e, y + v * t - u * e, built) for e in (-2, 0, 2)))  # a little before and after too: corners
+                here = []
+                for t in steps:
+                    c = full[t + ROUND + 2 * half + 1] - full[t + ROUND] + .02 * abs(t)
+                    if t:
+                        X, Y = x + u * t, y + v * t
+                        if stays or k == lo > 0 or k == hi < len(line) - 1 or not (half < X < n - half and half < Y < n - half):
+                            c += 1000
+                        else:
+                            c += 20 * wet(int(X), int(Y)) + 3 * any(free(x + u * s, y + v * s, lanes) not in (0, me) for s in (range(2, t + half + 2) if t > 0 else range(t - half - 1, -1)))  # another street
+                    here.append(c)
+                cost0 += here[ROUND]
+                if was is None:
+                    was = here
+                    ways_.append(None)
+                    continue
+                new, came = [], []
+                for t, c in enumerate(here):
+                    best = min((was[s] + dear * abs(s - t), abs(s - t), s) for s in (t, t - 1, t + 1) if 0 <= s < len(was))
+                    new.append(best[0] + c)
+                    came.append(best[2])
+                was = new
+                ways_.append(came)
+            t = min(range(len(was)), key=lambda t: (was[t], abs(t - ROUND)))
+            if was[t] < cost0 - 4:
+                for k in range(hi, lo - 1, -1):
+                    shift[k] = t - ROUND
+                    t = ways_[k - lo][t] if k > lo else t
+            last = hi
+        if not any(shift):
+            out.append(w)
+            continue
+        out.append([(x + u * s, y + v * s) if s else (x, y) for k, ((x, y, u, v, corner, _), s) in enumerate(zip(line, shift))
+                    if corner or k and k < len(line) - 1 and shift[k] - shift[k - 1] != shift[k + 1] - shift[k]])
+    return out
 
 
 def _step_aside(ways: list, sides: list, fixed: list, rings: list, wet) -> list:
