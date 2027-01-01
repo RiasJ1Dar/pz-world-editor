@@ -149,11 +149,13 @@ def undoable(fn):
 
 def _cells(text: str | None) -> dict:
     """Map edits per cell: {(cx, cy): [records]} — a cell is built again when its records differ."""
+    from . import house_copy
     p = json.loads(text) if text else {}
     out: dict = {}
     for kind in ("moved", "demolished"):
         for r in p.get(kind, []):
-            out.setdefault(tuple(r["cell"]), []).append([kind, r])
+            for c in house_copy.cells_of(r):
+                out.setdefault(c, []).append([kind, r])
     for r in p.get("cleared", []):
         for c in r["cells"]:
             out.setdefault(tuple(c), []).append(["cleared", r])

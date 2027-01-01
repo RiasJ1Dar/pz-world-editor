@@ -239,7 +239,7 @@ def build_part(where: str, k: str) -> int:
     for m_ in p.get("moved", []):  # the houses of the cells round the part have done their work: they bared the ground
         m_["cell"] = tuple(m_["cell"])
     for c in cells:
-        hdr, pack, _ = house_copy.compose({**p, "moved": [{**r, "cell": list(r["cell"])} for r in p.get("moved", []) if r["cell"] == c]}, *c, about["map"], whole=p)
+        hdr, pack, _ = house_copy.compose({**p, "moved": [{**r, "cell": list(r["cell"])} for r in p.get("moved", []) if c in house_copy.cells_of(r)]}, *c, about["map"], whole=p)
         lotbin.save(d, *c, hdr, pack, base=basecell.folder(basecell.world(p), *c))
         fs, wood = newmap.features(p, *c)
         for r in p.get("moved", []):

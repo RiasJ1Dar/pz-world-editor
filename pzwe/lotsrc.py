@@ -63,6 +63,8 @@ class Header:
     rooms: list[Room]
     buildings: list[list[int]]
     density_text: str  # "zombieDensity = 1024\n{ ... }\n", kept verbatim
+    guests: list[Room] = field(default_factory=list)  # rooms of houses that stand over the edge and belong to the next cell: not in the file
+    guests: list[Room] = field(default_factory=list)  # rooms of houses that stand over the edge and belong to the next cell: not in the file
 
 
 class _Lines:

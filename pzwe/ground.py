@@ -308,7 +308,7 @@ def fresh(p: dict, code: int, x: int, y: int) -> list[str]:
 
 def indoors(h) -> set[tuple[int, int]]:
     """Squares of the ground floor of houses, with the walls on their east and south sides."""
-    return {(i, j) for r in h.rooms if r.level == 0 and r.name != "emptyoutside" for x, y, w, d in r.rects
+    return {(i, j) for r in (*h.rooms, *h.guests) if r.level == 0 and r.name != "emptyoutside" for x, y, w, d in r.rects
             for i in range(x, x + w + 1) for j in range(y, y + d + 1)}
 
 
@@ -325,7 +325,7 @@ def apply(h, pk, p: dict, cx: int, cy: int, map_folder: str = MAP) -> dict:
         return pk.chunks[x // 8 * 32 + y // 8], base + x % 8 * 8 + y % 8
 
     # the walls on the east and south stand on squares that are outside: the ground goes up to them
-    rooms = {(i, j) for r in h.rooms if r.level == 0 and r.name != "emptyoutside" for x, y, w, d in r.rects for i in range(x, x + w) for j in range(y, y + d)}
+    rooms = {(i, j) for r in (*h.rooms, *h.guests) if r.level == 0 and r.name != "emptyoutside" for x, y, w, d in r.rects for i in range(x, x + w) for j in range(y, y + d)}
     by_wall = {q for q in house - rooms if 0 <= min(q) and max(q) < C and (v := at(*q)[0].get(at(*q)[1])) and v[1] and ground_of(v[1][0])}
     house = house - by_wall
 

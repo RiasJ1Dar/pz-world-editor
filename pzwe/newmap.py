@@ -271,7 +271,7 @@ def make(p: dict, **opts) -> dict:
 def _only_own(p: dict, m: dict) -> None:
     from . import house_copy
     own = own_cells({"new_map": m})
-    at = {tuple(r["cell"]) for k in ("moved", "demolished") for r in p.get(k, [])} | {tuple(c) for a in p.get("cleared", []) for c in a["cells"]}
+    at = {c for k in ("moved", "demolished") for r in p.get(k, []) for c in house_copy.cells_of(r)} | {tuple(c) for a in p.get("cleared", []) for c in a["cells"]}
     at |= set(house_copy.drawn({k: v for k, v in p.items() if k != "new_map"}))
     at |= {(int(q["x"]) // C, int(q["y"]) // C) for k in ("placements", "objects", "spawn_points") for q in p.get(k, []) if "x" in q}
     if at - own:

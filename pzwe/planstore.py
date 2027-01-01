@@ -217,7 +217,8 @@ def save(mod_id: str, plan: dict, pid: str | None = None) -> dict:
         d = _definition(mod_id, r)
         for q in placed:
             q["stairDir"] = d["stairDir"]
-    return _finish(mod_id, p, {tuple(m["cell"]) for m in moved}, {"plan": r, "check": chk})
+    from . import house_copy
+    return _finish(mod_id, p, {c for m in moved for c in house_copy.cells_of(m)}, {"plan": r, "check": chk})
 
 
 def add(p: dict, plan: dict) -> tuple[dict, dict]:

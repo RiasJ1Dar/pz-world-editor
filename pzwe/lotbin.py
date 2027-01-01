@@ -247,6 +247,7 @@ def room_squares(h: Header, z: int | None = None) -> dict[tuple[int, int, int], 
 def nav_flags(h: Header, p: Pack) -> list[bytes]:
     """The navigation flags of a cell worked out from its tiles and rooms."""
     rooms, base = room_squares(h, 0), -p.min_level * SQUARES
+    over = {(x + i, y + j, 0) for r in h.guests if r.level == 0 for x, y, w, d in r.rects for i in range(w) for j in range(d)}
     out = []
     for cy in range(CHUNKS_PER_SIDE):
         for cx in range(CHUNKS_PER_SIDE):
@@ -263,7 +264,7 @@ def nav_flags(h: Header, p: Pack) -> list[bytes]:
                     f = f & 63 & ~(f >> 8)
                     if f & WATER:
                         f &= ~SOLID
-                if (cx * CHUNK + x, cy * CHUNK + y, 0) in rooms:
+                if (at := (cx * CHUNK + x, cy * CHUNK + y, 0)) in rooms or at in over:
                     f = f & ~NOTHING | ROOM
                 flags[y * CHUNK + x] = f
             out.append(bytes(flags))
