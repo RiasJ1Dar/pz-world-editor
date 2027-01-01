@@ -43,7 +43,7 @@ ANSWER_MAX, FILE_MAX, ITEMS_MAX = 24_000_000, 64 * 1024 * 1024, 120_000
 PIECE = (0.02, 0.01)  # degrees of longitude and latitude asked for at once
 PIECES_MAX = 64
 WAYS = ("highway", "building", "natural", "landuse", "waterway", "railway", "barrier", "leisure", "amenity")
-USED = set(WAYS) | {"shop", "tourism", "office", "man_made", "healthcare", "craft"}
+USED = set(WAYS) | {"shop", "tourism", "office", "man_made", "healthcare", "craft", "historic", "emergency"}
 _gate = threading.Lock()
 _last = [0.0]
 LATE = 7  # seconds a server may think before the next one is asked too
@@ -197,7 +197,9 @@ def _query(box: list[float]) -> str:
     w, s, e, n = box
     at = f"({s:.6f},{w:.6f},{n:.6f},{e:.6f})"
     parts = [f'way["{k}"]{at};' for k in WAYS] + [f'relation["type"="multipolygon"]["{k}"]{at};' for k in ("building", "natural", "landuse", "leisure", "amenity")]
-    parts += [f'node["{k}"]{at};' for k in ("shop", "amenity", "craft", "healthcare")] + [f'node["natural"="tree"]{at};', f'node["barrier"~"gate"]{at};']
+    parts += [f'node["{k}"]{at};' for k in ("shop", "amenity", "craft", "healthcare")] + [f'node["natural"="tree"]{at};', f'node["barrier"~"gate"]{at};',
+                                                                                              f'node["highway"~"^(traffic_signals|bus_stop|street_lamp)$"]{at};', f'node["leisure"="playground"]{at};',
+                                                                                              f'node["historic"~"^(monument|memorial)$"]{at};', f'node["tourism"="artwork"]{at};', f'node["emergency"="fire_hydrant"]{at};']
     return f"[out:json][timeout:50];({''.join(parts)});out geom;"
 
 
@@ -212,7 +214,7 @@ def fetch(box: list[float], agree: bool = False, progress=None, patience: float 
     for i, b in enumerate(todo):
         if progress:
             progress(i, len(todo))
-        name = "a_" + hashlib.sha256(("v1 " + " ".join(f"{v:.6f}" for v in b)).encode()).hexdigest()[:32] + ".json"
+        name = "a_" + hashlib.sha256(("v2 " + " ".join(f"{v:.6f}" for v in b)).encode()).hexdigest()[:32] + ".json"
         raw = _kept(name)
         if raw is None:
             raw, n = _ask(_query(b), b if len(todo) <= SMALL_PIECES else None, until)
@@ -489,7 +491,7 @@ def pbf_file(path, box: list[float], progress=None) -> list[dict]:
     """What lies in the box, from the file of a region; what was read once is kept beside it. progress(done, all)"""
     from . import workers
     path = Path(path)
-    key = hashlib.sha256(json.dumps(["v1", path.name, path.stat().st_mtime, [round(v, 6) for v in box]]).encode()).hexdigest()[:32]
+    key = hashlib.sha256(json.dumps(["v2", path.name, path.stat().st_mtime, [round(v, 6) for v in box]]).encode()).hexdigest()[:32]
     kept = _kept(f"r_{key}.json")
     if kept:
         return json.loads(kept)

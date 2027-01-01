@@ -332,7 +332,7 @@ def features(p: dict, cx: int, cy: int) -> tuple[list[tuple], list[tuple]]:
 
 # ---------------------------------------------------------------- the files of the map folder
 
-FILES = ("objects.lua", "spawnpoints.lua", "attribution.txt", "thumb.png")
+FILES = ("objects.lua", "spawnpoints.lua", "attribution.txt", "streets.xml", "thumb.png")
 
 
 def _info(p: dict, title: str) -> str:
@@ -418,7 +418,11 @@ def write(out: Path, p: dict) -> list[str]:
         mark.add_text("Software", MARK)
         picture(p).save(out / "thumb.png", pnginfo=mark, optimize=True)
         done.append(str(out / "thumb.png"))
-    for n in FILES[:3]:
+    from . import streetnames
+    if (out / streetnames.FILE).exists() is False or _ours(out / streetnames.FILE):  # a converted map may have its own
+        if names := streetnames.text(out, p, MARK):
+            want[streetnames.FILE] = names
+    for n in FILES[:4]:
         if n in want:
             (out / n).write_text(want[n], encoding="utf-8", newline="\n")
             done.append(str(out / n))

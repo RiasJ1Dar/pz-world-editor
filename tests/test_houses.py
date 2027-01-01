@@ -14,7 +14,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pzwe import bigmap, config, editor_api, footprints, history, house_copy, i18n_en, jobs, leftovers, newmap, outline, placement, plangen, plans, realmap, spawns, worldroom, zones  # noqa: E402
+from pzwe import bigmap, config, editor_api, facade, footprints, history, house_copy, i18n_en, jobs, leftovers, newmap, outline, placement, plangen, plans, realmap, spawns, tileprops, worldroom, zones  # noqa: E402
+from pzwe.dice import Dice  # noqa: E402
 
 M = 111320.0  # metres in a degree of latitude
 LAT, LON = 10.0, 20.0
@@ -280,13 +281,35 @@ class Second(unittest.TestCase):
         self.assertIsNone(realmap._glued([two, [lot(h) for h in two], []], free, n, 0, 0, moved))
 
     def test_pieces_of_one_building_look_alike(self):
-        keys = [("flats", 26, 13, 5, 0), ("flats", 14, 12, 5, 1), ("flats", 26, 13, 5, 0)]
-        mine = [{"own": q, "bbox": [0, 0, q[1], q[2]], "floors": q[3]} for q in keys]
-        realmap._alike(mine)
-        self.assertEqual([h.get("as") for h in mine], [None, list(keys[0]), None])
-        self.assertEqual(realmap.look(keys[0]), {k: v for k, v in realmap.own_plan(keys[0])["style"].items() if k != "door_in"})
-        realmap._alike(mine[:1])
-        self.assertNotIn("as", mine[0])
+        keys = [("flats", 26, 13, 5, 0), ("flats", 14, 12, 5, 1), ("boxes", 26, 6, 1, 0)]
+        mine = [{"own": q, "bbox": [40 * i, 0, q[1], q[2]], "floors": q[3]} for i, q in enumerate(keys)]
+        facade.dress(mine, {}, "", Dice(1))
+        self.assertEqual(mine[0]["look"], mine[1]["look"])
+        self.assertNotIn("look", mine[2])  # a row of garages keeps its own
+        again = [{"own": q, "bbox": [40 * i, 0, q[1], q[2]], "floors": q[3]} for i, q in enumerate(keys)]
+        facade.dress(again, {}, "", Dice(1))
+        self.assertEqual(mine, again)
+
+    def test_the_look_of_the_data_comes_first(self):
+        home = lambda **t: (h := {"own": ("house0", 12, 10, 1, 0), "bbox": [5, 5, 12, 10], "floors": 1}, facade.dress([h], t, "", Dice(1)))[0]["look"]  # noqa: E731
+        q = home(**{"building:material": "brick", "building:colour": "#6b3018", "roof:shape": "hipped", "roof:colour": "red"})
+        self.assertEqual((q["outer"], q["roof"]), ("walls_exterior_house_02_64", {"type": "hip", "sheet": "roofs_30_09"}))
+        self.assertEqual(facade.GROUP[home(**{"building:material": "wood"})["outer"]], "wood")
+        self.assertEqual(home(**{"building:colour": "white"})["outer"], "location_shop_mall_01_0")
+        self.assertIsNone(facade.colour("no such colour"))
+        block = {"own": ("flats", 26, 13, 5, 0), "bbox": [5, 5, 26, 14], "floors": 5}
+        facade.dress([block], {"roof:shape": "gabled"}, "", Dice(1))
+        self.assertNotIn("type", block["look"]["roof"])  # people walk on it
+
+    def test_every_look_can_be_built(self):
+        pl = realmap.own_plan(("house0", 12, 10, 2, 0))
+        for wall in facade.COLOUR:
+            window, door = facade.REST[facade.GROUP[wall]]
+            for kind in set(facade.SHAPES.values()) if wall.endswith("house_02_36") else ("gable",):
+                new = {**pl, "style": {**pl["style"], "outer": wall, "window": window, "door_out": door}, "roof": {**pl["roof"], "type": kind, "sheet": "roofs_30_06"}}
+                tiles = {t for _, ts in plans.build(new)["squares"].values() for t in ts}
+                self.assertIn(plans.wall_set(wall)["N"], tiles)
+                self.assertEqual([t for t in tiles if not tileprops.exists(t)], [])
 
     def test_a_shared_wall_has_no_windows(self):
         from pzwe import house_copy

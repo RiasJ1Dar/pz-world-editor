@@ -192,7 +192,7 @@ def base(d, to: str, dx: int, dy: int):
             link(f, out / name(f.name))
     for f in (d / "maps").glob("*") if (d / "maps").is_dir() else ():
         link(f, out / "maps" / name(f.name))
-    for f in (d / "map.png", d / "town.json", d / "places.json"):
+    for f in (d / "map.png", d / "town.json", d / "places.json", d / "names.json"):
         if f.exists():
             link(f, out / f.name)
     if (d / "pic").is_dir():

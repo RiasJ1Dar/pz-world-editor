@@ -25,7 +25,7 @@ from collections import Counter
 from operator import sub
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, churches, decor, district, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, shelf, workers, zones
+from . import __version__, basecell, bend, bigmap, churches, decor, district, facade, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, shelf, streetnames, streetside, workers, zones
 from . import trees as crowns, village
 from .dice import Dice, Used
 
@@ -843,10 +843,11 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         im.paste(code, (0, 0), mask)
 
     named: list = []  # streets with their names
+    called: list = []  # the name of each of lines_
     soft = village.surfaces(items, f.put, r["scale"], SOFT, BUILDING["flats"])
     if n_ := sum(v is not None for v in soft.values()):
         notes.append(f"Вулиць без асфальту, про які в OpenStreetMap не написано (за сусідніми вулицями й розміром місця): {n_}")
-    land, wet, lots, homes, use_at, lines_, rails, fences, trees, belts, gates = [], [], [], [], [], [], [], [], [], [], []
+    land, wet, lots, homes, use_at, lines_, rails, fences, trees, belts, gates, things = [], [], [], [], [], [], [], [], [], [], [], []
     for q in items:
         t = q["tags"]
         if "at" in q:
@@ -856,6 +857,8 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                     trees.append(p)
                 elif t.get("barrier") in ("gate", "swing_gate", "lift_gate", "sliding_gate", "wicket_gate", "entrance"):
                     gates.append(p)
+                elif small := streetside.kind(t):
+                    things.append((small, p))
                 elif (need := needs.of(t)) or _use(t):
                     use_at.append((p, _use(t) or "services", need))
             continue
@@ -897,6 +900,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
                 named.append((_street(t["name"]), pts))
             if look[0] or r["paths"]:
                 lines_.append((look, pts))
+                called.append(streetnames.short(t["name"]) if t.get("name") else "")
         elif t.get("barrier") in ("fence", "wall", "city_wall", "retaining_wall"):
             fences.append((pts, "concrete" if "wall" in t["barrier"] else {"chain_link": "chain_high", "metal": "iron_low", "wire": "wire", "barbed_wire": "wire"}.get(
                 t.get("fence_type", ""), "wood_low")))
@@ -957,6 +961,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         laid = _step_aside(laid, sides, fixed, [h[0] for h in homes], lambda x, y: 0 <= x < n and 0 <= y < n and raw[x, y] == water)
         built = _built([h[0] for h in homes], n)
         laid = _go_round(laid, sides, fixed, built, n, lambda x, y: raw[x, y] == water)
+    names = streetnames.chain([(s, q["width"], v) for s, ((_, q), _), w in zip(called, lines_, laid) if s for v in clip(simple(w, 1.5), 1, n - 2)])
     ways = [((o, tuple(sorted(q.items()))), simple(w)) for ((o, q), _), w in zip(lines_, laid)]
     streets = []
     for (o, look), w in sorted(join([q for q in ways if len(q[1]) > 1]), key=lambda q: q[0][0]):
@@ -998,7 +1003,7 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     for ring in lots:
         lines += _stalls(ring, taken, n, x0, y0, built)
 
-    out = {"lines": lines, "houses": [], "lots": [], "yard": [], "decor": [], "zones": [], "notes": notes, "raster": im, "share": share, "needs": {},
+    out = {"lines": lines, "houses": [], "lots": [], "yard": [], "decor": [], "zones": [], "notes": notes, "raster": im, "share": share, "needs": {}, "names": names,
            "count": {"streets": len(streets), "buildings": len(homes), "houses": 0, "fences": 0, "trees": 0}}
     if r["houses"] and homes and r.get("extra"):
         out["fixed"] = _extra(r["extra"], homes, named, f, r["scale"], notes)
@@ -1026,6 +1031,11 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
         fences += [([*ring, ring[0]], "iron_low") for rings, _ in dead for ring in rings if not _fenced(ring, fences)]
         out["count"]["fences"] = _fences(out, fences, gates, taken, n, x0, y0)
     out["count"]["graves"] = _graves(out, dead, taken, n, x0, y0, Dice(m["seed"] * 17 + 3))
+    if r["houses"]:
+        put = streetside.place(out, things, belts, taken, n, x0, y0, _most(streetside.MOST, n), Dice(m["seed"] * 23 + 9))
+        out["count"]["things"] = sum(put.values())
+        if put:
+            notes.append("Вуличні дрібниці: " + ", ".join(f"{streetside.NAMES[k]} {v}" for k, v in put.items() if v))
     spots = {(int(x), int(y)) for x, y in trees}
     hard = [v in (ground.KINDS["asphalt_light"][0], ground.KINDS["asphalt_old"][0]) for v in range(256)]
     for x, y in sorted(spots)[:_most(TREES_MAX, n)]:
@@ -2066,10 +2076,11 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
     _draw_soon(plans_)
+    paint = Dice(m["seed"] * 29 + 1)
     for i, (mine, _, _) in enumerate(given):
         was, whose, need = want[i][3], want[i][7].get(WHOSE), want[i][5]
         note(mine)
-        _alike(mine)
+        facade.dress(mine, want[i][7], was, paint)
     for h in out["houses"]:
         for v, a, b in _spans(h, x0, y0, 1):
             if 0 <= v < n:
@@ -2081,21 +2092,6 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
     del out["mids"]
     out["count"] |= {"houses": len(out["houses"]), "tall": sum(h["floors"] > 2 for h in out["houses"]), "drawn": len(plans_),
                      "rich": sum(h.get("wealth") == "rich" for h in out["houses"]), "poor": sum(h.get("wealth") == "poor" for h in out["houses"])}
-
-
-def _alike(mine: list[dict]) -> None:
-    """The pieces one building is made of have the walls, windows and doors of the biggest of them: "as" = its key."""
-    if len(mine) > 1 and all(h.get("own") for h in mine):
-        big = max(mine, key=lambda h: (h["bbox"][2] * h["bbox"][3] * h["floors"], h["bbox"]))["own"]
-        for h in mine:
-            if h["own"] != big:
-                h["as"] = list(big)
-
-
-@lru_cache(maxsize=4096)
-def look(key: tuple) -> dict:
-    """What the outside of a drawn building is made of."""
-    return {k: v for k, v in own_plan(key)["style"].items() if k in ("outer", "window", "door_out")}
 
 
 LISTS = ("houses", "lots", "yard")
@@ -4158,6 +4154,7 @@ def _big(p: dict, m: dict, q: dict, town: list | None) -> dict:
     if town:
         bigmap._save(d / "town.json", town)
     bigmap._save(d / services.FILE, m["real"].pop("places", []))
+    bigmap._save(d / streetnames.NAMES, q["names"])
     k = min(1, 4096 / max(big.size))
     big.resize((round(big.width * k), round(big.height * k))).save(d / "map.png")
     bigmap.pictures(d, big, m.get("shape"))
@@ -4193,6 +4190,7 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
                 g[f"{m['cells'][0] + i},{m['cells'][1] + j}"] = ground.pack(raw)
     if g:
         p.setdefault("ground", {}).setdefault("cells", {}).update(g)
+    m["names"] = q["names"]
     p["new_map"] = m
     at = _start(m, q)
     if q["houses"]:
@@ -4204,8 +4202,6 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
                     drawn[key] = planstore.add(p, own_plan(key))
                 r, b = drawn[key]
                 _where(h, b)
-                if like := h.pop("as", None):
-                    h["look"] = look(tuple(like))
                 h |= {"src": h["bbox"][:2], "source": planstore.source(r), "type": b["type"], "floors": b["floors"], "rooms": r["rooms"]}
         q["notes"] += simpler(list(uses.items()))
     lay(p, q)
