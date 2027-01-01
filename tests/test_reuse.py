@@ -58,7 +58,7 @@ class Reuse(unittest.TestCase):
                 mock.patch.object(realmap, "_drew", {}), mock.patch.object(shelf, "tidy"):
             bigmap.finish(d)
             self.assertEqual(ran["part"], [[str(d), "4-0"]])
-            self.assertEqual(ran["plan"], [[["house1", 8, 8, 1, 0], True]])
+            self.assertEqual(ran["plan"], [[["house1", 8, 8, 1, 0]]])
             self.assertEqual([v[1] for v in ran["cut"]], [[[300, 300, district.MARGIN]]])
             self.assertIn("2", bigmap.simpler(d)[0])  # the simpler houses of the part taken from the earlier map are still told of
             with mock.patch.object(shelf, "names", lambda f: {realmap.own_name(tuple(k)): False for k in about["drawn"]}):  # drawn anew and whole now: what the earlier map says of it is old

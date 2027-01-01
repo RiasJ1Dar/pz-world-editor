@@ -2050,7 +2050,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         given.append([q[k:] for q, k in zip(lists, was)])
     if exact:
         settled = True
-        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, boxed, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]))
+        _again(out, plans_, given, [spot(i) for i in range(len(given))], place, small, clear, taken, n, x0, y0, frozenset(i for i, q in enumerate(want) if q[5]), boxed)
         for k, q in enumerate(lists):
             q[base[k]:] = [v for g in given for v in g[k]]
     _draw_soon(plans_)
@@ -2078,12 +2078,13 @@ OUT = .9  # what a square of a house outside the building costs, when one inside
 FIRST = 2  # how often those that are still bad are placed before their neighbours
 
 
-def _again(out: dict, plans_: dict, given: list, spots: list, place, small, boxed, clear: list, taken: list, n: int, x0: int, y0: int,
-           main: frozenset = frozenset()) -> None:
+def _again(out: dict, plans_: dict, given: list, spots: list, place, small, clear: list, taken: list, n: int, x0: int, y0: int,
+           main: frozenset = frozenset(), boxed=None) -> None:
     """main: the buildings that serve something (a shop, a school), which must not be lost for others.
     Houses are placed one by one, so an early one may take the ground where the next belongs. Once all of them stand, the neighbours
     of each that is aside or unlike its building step SHOVE squares back at the most, as they are, and it is placed anew; what stood
-    before comes back unless the new is better for all of them together."""
+    before comes back unless the new is better for all of them together.
+    boxed(house, box): stands such a house in another box."""
     at: dict = {}
 
     def fields(spans: list) -> set:
@@ -2340,7 +2341,7 @@ def _again(out: dict, plans_: dict, given: list, spots: list, place, small, boxe
             for j, q in old.items():
                 give(j, q)
     # what is still unlike its building takes the free ground that is its own: a wall goes out to the street, or in from it
-    for i in range(len(given)):
+    for i in range(len(given)) if boxed else ():
         if not spots[i] or not given[i][0] or not all(h.get("own") for h in given[i][0]) or (before := worth(i)) >= LIKE - .02:
             continue
         was = lift(i)
