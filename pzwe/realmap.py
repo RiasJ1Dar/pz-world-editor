@@ -29,7 +29,7 @@ from . import trees as crowns, village
 from .dice import Dice, Used
 
 C = 256
-MADE = 7  # one more when own_plan draws the same key in another way
+MADE = 8  # one more when own_plan draws the same key in another way
 STONES = [f"location_community_cemetary_01_{i}" for i in (0, 2, 4, 8, 0, 2)]  # headstones that look south
 EXTRA_MAX = 60
 SHIFT, HOUSES_MAX, LINES_MAX, TREES_MAX, ZONES_MAX, PLANS_MAX = 8, 8000, 6000, 6000, 300, 1500
@@ -2523,6 +2523,10 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
     wide = side in "sn"
     front, deep = (w, h) if wide else (h, w)
     kind, *serve = kind.split("+")
+    if shape and (kind == "boxes" or "church" not in serve[:1] and _in_a_row(OWN.get(kind, kind), len(serve), round(front), round(deep), fl)):
+        if len(shape) < .75 * w * h:  # drawn as a box it would fill the yard
+            return False
+        shape = None
     more = "".join(f"+{q}" for q in serve)
     flats = kind == "flats" and front >= plangen.BLOCK_W[0] and deep < plangen.BLOCK_H[1] + 3
     least = SCRAP if rnd and round(min(w, h)) < 3 and kind != "boxes" else 3
@@ -2606,7 +2610,7 @@ def _drawn(kind: str, a: int, b: int, fl: int, area, seed: int, basements: int =
     """plangen.design with fewer floors, or without the outline, where the building is too small or too odd for them."""
     last = None
     for cells, floors, under in ((q, f, u) for u in sorted({basements, 0}, reverse=True)
-                                for q, f in ((area, fl), (area, 1), (None, fl), (None, 1))):
+                                for q, f in ((area, fl), (area, 1), (_inner(area), fl), (_inner(area), 1))):
         try:
             p = plangen.design(kind, a, b, floors, under, seed=seed, furniture=False, cells=cells, **more)
             if not plans.check(p)["warnings"]:
@@ -2679,7 +2683,7 @@ def own_plan(key: tuple, furniture: bool = True) -> dict:
     try:
         p = _own_bare(kind, a, b, fl, shape, seed)
     except ValueError:  # one odd building must not stop a whole town: a plain one of the same size
-        p = {**plangen.design("shop" if kind.split("+")[0] == "flats" else "house" if kind[:5] == "house" else "warehouse", a, b, 1, seed=seed, furniture=False), "less": True}
+        p = {**plangen.design("shop" if kind.split("+")[0] == "flats" else "house" if kind[:5] == "house" else "warehouse", a, b, 1, seed=seed, furniture=False, cells=_inner(outline.cells(shape[0]) if shape else None)), "less": True}
     less_ = bool(p.pop("less", False))
     p = _crowned(kind, plangen.finish(p, seed, furniture, plangen.copied_floors(0, max(map(int, p["levels"])))))
     _shelve(name, p, less_)
@@ -2690,23 +2694,37 @@ def _crowned(kind: str, p: dict) -> dict:
     return churches.crown(p) if "+church" in kind and kind[:5] != "flats" and "church" in {r["name"] for r in p["rooms"]} else p
 
 
+def _inner(area) -> frozenset | None:
+    """The largest rectangle of an outline: what a building that cannot be drawn along it stands on, for its corners may be somebody else's."""
+    if not area:
+        return None
+    x, y, w, h = max(roofs.wings(area), key=lambda q: (q[2] * q[3], q))
+    return frozenset((i, j) for i in range(x, x + w) for j in range(y, y + h))
+
+
+def _in_a_row(kind: str, rooms: int, a: int, b: int, fl: int) -> bool:
+    """Is it a row of shops (plangen.row)?"""
+    return rooms > 1 and fl == 1 and a >= 14 and b >= 6 and kind in ("shop", "office", "warehouse", "industrial")
+
+
 def _own_bare(kind: str, a: int, b: int, fl: int, shape: list, seed: int) -> dict:
     """The walls and rooms of own_plan."""
     area = outline.cells(shape[0]) if shape else None
     kind, *serve = kind.split("+")
     if serve[:1] == ["church"] and kind != "flats":
         p = churches.design(a, b, seed, area)
-        return p if not plans.check(p)["warnings"] else churches.design(a, b, seed)
+        return p if not plans.check(p)["warnings"] else churches.design(a, b, seed, _inner(area))
     rooms = [(needs.NEEDS[q]["main"], needs.NEEDS[q]["back"][0]) for q in serve]
     if kind == "boxes":
         return plangen.boxes(a, b, ("brick", "panel")[seed % 2], seed)
     elif kind[:5] == "house":
         return _drawn("house", a, b, fl, area, seed, basements=int(seed % 8 > 0 and a * b >= 40))  # nearly every house has a cellar
     elif kind == "shed":
-        return plangen.design("shop", a, b, 1, seed=seed, furniture=False, main=("shed", "garagestorage", "shed")[seed % 3], back=("storage",))
+        use = {"main": ("shed", "garagestorage", "shed")[seed % 3], "back": ("storage",)}
+        return _drawn("shop", a, b, 1, area, seed, **use) if area else plangen.design("shop", a, b, 1, seed=seed, furniture=False, **use)
     elif kind == "flats":
         return plangen.block(a, b, fl, ("panel", "brick", "panel", "stone")[seed % 4], seed, stores=rooms)
-    elif len(rooms) > 1 and fl == 1 and a >= 14 and b >= 6 and kind in ("shop", "office", "warehouse", "industrial"):
+    elif _in_a_row(kind, len(rooms), a, b, fl):
         return plangen.row(a, b, rooms, ("commercial", "brick", "modern")[seed % 3], seed)
     elif rooms:
         if kind == "office" and fl == 1:  # a church, a bank, a post office: the whole house is for that

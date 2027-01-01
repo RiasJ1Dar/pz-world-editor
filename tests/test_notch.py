@@ -123,6 +123,22 @@ class Notch(unittest.TestCase):
         self.assertEqual((p["districts"][0]["lots"], len(p["lines"])), (lots[1:], 1))
         self.assertEqual(p["lines"][0]["points"][0], [120, 110])
 
+    def test_no_room_lies_outside_the_outline(self):
+        """The corner an outline leaves free may be somebody else's."""
+        put = lambda kind, shape: (out := {"houses": [], "lots": [], "yard": []}, realmap._own(  # noqa: E731
+            out, {}, kind, 1, (20, 20, 20, 16), [bytearray(80) for _ in range(80)], 80, 0, 0, shape, random.Random(1), False, 1))[0]["houses"]
+        self.assertEqual(put("boxes", ELL), [])  # garages and rows of shops know no outline: not at all ...
+        self.assertEqual(put("shop+bank+food", ELL), [])
+        most = frozenset((i, j) for i in range(20) for j in range(16) if i < 16 or j >= 4)
+        for kind in ("boxes", "shop+bank+food"):
+            (h, ) = put(kind, most)
+            self.assertEqual(len(h["own"]), 5)  # ... or as a box that has all of its ground
+        odd = frozenset((i, j) for i in range(20) for j in range(16) if (i + j) % 7 or i < 9 and j < 9)  # nothing can be drawn along this
+        for kind in ("shed", "shop", "house0", "office", "shop+church", "warehouse"):
+            for shape in (ELL, odd):
+                p = realmap.own_plan((kind, 20, 16, 1, 0, outline.text(shape, 16)), False)
+                self.assertFalse([(x, y) for z, rows in p["levels"].items() if int(z) >= 0 for y, r in enumerate(rows) for x, v in enumerate(r) if v and (x, y) not in shape], kind)
+
     def test_the_ground_is_not_pressed_to_half(self):
         n = bend.Net(24, 8, 8, [0.0] * 64, [0.0] * 64)
         for p in range(64):
