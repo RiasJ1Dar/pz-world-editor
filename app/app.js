@@ -370,7 +370,7 @@ function drawOverlays() {
     drawFootprint({x, y, w: mv.w, h: mv.h}, st, mv.title, false);
   }
   drawLines();
-  drawDistrict();
+  drawDistrict(); drawTruth();
   drawDensity();
   drawZones();
   drawLight(); drawPhotos();
@@ -438,7 +438,7 @@ cv.addEventListener('mousemove', e => {
   if (S.zoning && !S.zoning.done) redraw();
   if (S.moving) { S.ghost = moveCorner(X, Y); redraw(); }
   if (S.clearing && S.clearing.a && !S.clearing.b) redraw();
-  if (S.decoring || S.lining || S.dist && S.dist.a) redraw();
+  if (S.decoring || S.lining || S.dist && S.dist.a || S.truth && S.truth.a) redraw();
   if (S.placing) {
     S.ghost = [X, Y];
     if (S.houseSpots && S.houseSpots.name === S.placing.name) {   // snap to the nearest allowed point
@@ -482,6 +482,7 @@ async function click(e) {
   if (S.decoring) return decorClick(X, Y);
   if (S.lining) return lineClick(X, Y, e);
   if (S.dist) return distClick(X, Y);
+  if (S.truth && S.truth.tool) return truthClick(X, Y);
   if (S.objecting) { const q = S.objecting; stopPlacing(); return q.index === undefined ? objectDialog(q.kind, X, Y, undefined, q.key) : moveObject(X, Y, q.index); }
   if (S.placing && S.houseSpots && S.houseSpots.name === S.placing.name) {
     const near = S.houseSpots.spots.reduce((best, p) => {
@@ -953,6 +954,7 @@ function startPlacing(i) {
   redraw();
 }
 function stopPlacing() {
+  truthOff();
   S.placing = null; S.ghost = null; S.houseSpots = null; S.moving = null; S.lastMove = null; S.clearing = null; S.zoning = null; S.brush = null; S.spawning = null; S.objecting = null; S.decoring = null; S.lining = null; S.dist = null; S.route = null;
   $('#placing').classList.add('hidden'); cv.classList.remove('placing'); $('#check').classList.add('hidden'); redraw();
 }

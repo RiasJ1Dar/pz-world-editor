@@ -362,6 +362,8 @@ def project_open(mod_id: str) -> dict:
         from . import bigmap
         base = bigmap.folder(p)
         p["city_left"] = (bigmap.waits(base) or int(bigmap.lost(base) > 0)) if base else 0
+    if (p.get("new_map") or {}).get("kept"):  # the window asks for it by pieces
+        p["new_map"] = {k: v for k, v in p["new_map"].items() if k != "kept"}
     return p
 
 
@@ -852,6 +854,50 @@ def place_again(mod_id: str, agree: bool = False) -> dict:
     return _joined(mod_id, _rules(mod_id, lambda p: realmap.again(p, agree)))
 
 
+@history.undoable
+def place_quarter(mod_id: str, area: list | None = None, agree: bool = False) -> dict:
+    """Make only the parts of a big town anew that an area [x, y, w, h] touches, and those with corrections (town_fix) that are not on
+    the map yet; the rest stays as it is."""
+    from . import quarter
+    return _joined(mod_id, _rules(mod_id, lambda p: quarter.renew(p, area, agree)))
+
+
+def town_truth(mod_id: str) -> dict:
+    """Does the town of the project know which real buildings its houses stand for, how many differ, and the corrections of a person."""
+    from . import quarter
+    return quarter.about(placement.open_project(mod_id))
+
+
+def town_doubts(mod_id: str, offset: int = 0, count: int = 40, what: str = "") -> dict:
+    """The buildings of the town that differ most from the real ones, the worst first (what: lost | off | near)."""
+    from . import quarter
+    return quarter.doubtful(placement.open_project(mod_id), offset, count, what)
+
+
+def town_house(mod_id: str, x: int | None = None, y: int | None = None, id: str = "") -> dict:
+    """The real building at a square of the town (or by its number in OpenStreetMap) and the houses that stand for it."""
+    from . import quarter
+    p = placement.open_project(mod_id)
+    return {"house": quarter.one(p, id) if id else quarter.at(p, x, y)}
+
+
+def town_rings(mod_id: str, area: list) -> dict:
+    """The outlines of the real buildings in an area [x, y, w, h], for drawing them over the map."""
+    from . import quarter
+    return quarter.outlines(placement.open_project(mod_id), area)
+
+
+@history.undoable
+def town_fix(mod_id: str, id: str, fix: dict | None = None) -> dict:
+    """Correct one building of a big town: {"gone": True} or any of {"kind", "floors", "front"}; None takes the correction away. It stays
+    when the town is made anew; place_quarter puts it on the map."""
+    from . import quarter
+    p = placement.open_project(mod_id)
+    r = quarter.correct(p, id, fix)
+    placement.save_project(p)
+    return {"result": r, "project": project_open(mod_id)}
+
+
 def map_view(mod_id: str, width: int = 7600, area: list | None = None) -> dict:
     """Draw the project's own map from above at an angle, as the game shows it, without the game: a picture up to 7600 pixels wide.
     area [x, y, w, h] in squares: only that place, closer."""
@@ -878,7 +924,7 @@ def place_start(what: str, mod_id: str = "", **opts) -> dict:
     """Do place_preview (what = preview), place_new (new), place_continue (continue), place_again (again) or map_view (view) in the background; job_status tells how far it is."""
     from . import jobs
     run = {"preview": lambda: place_preview(**opts), "new": lambda: place_new(mod_id, **opts), "continue": lambda: place_continue(mod_id),
-           "again": lambda: place_again(mod_id, **opts),
+           "again": lambda: place_again(mod_id, **opts), "quarter": lambda: place_quarter(mod_id, **opts),
            "view": lambda: map_view(mod_id, **opts)}.get(what)
     if not run:
         raise ValueError(f"Немає такого завдання: {what}")
@@ -2286,6 +2332,30 @@ def register(mcp) -> None:
     def _town_continue(mod_id: str) -> dict:
         """Go on with a town whose making was stopped, in the background (editor_job)."""
         return place_start("continue", mod_id)
+
+    @mcp.tool(name="editor_town_doubts")
+    def _town_doubts(mod_id: str, offset: int = 0, count: int = 30, what: str = "") -> dict:
+        """The buildings of a real town that differ most from the real ones, the worst first: {id, x, y, far (squares), like (%), size, fix}.
+        what: "" all | lost (not on the map) | off (far away or of another shape) | near."""
+        return town_doubts(mod_id, offset, count, what)
+
+    @mcp.tool(name="editor_town_house")
+    def _town_house(mod_id: str, x: int | None = None, y: int | None = None, id: str = "") -> dict:
+        """The real building at a square of a town, or by its number ("way/12"), and how its house on the map differs from it."""
+        return town_house(mod_id, x, y, id)
+
+    @mcp.tool(name="editor_town_fix")
+    def _town_fix(mod_id: str, id: str, gone: bool = False, kind: str | None = None, floors: int | None = None, front: str | None = None) -> dict:
+        """Correct one building of a big town by its number: gone=True (there is none), or kind (house, flats, shop, office, works, school,
+        hospital, church, garages, shed, barn), floors, front (n e s w, the side of the entrance); nothing of these takes the correction
+        away. It stays when the town is made anew. editor_town_quarter puts the corrections on the map."""
+        return town_fix(mod_id, id, {"gone": gone, "kind": kind, "floors": floors, "front": front} if gone or kind or floors or front else None)["result"]
+
+    @mcp.tool(name="editor_town_quarter")
+    def _town_quarter(mod_id: str, area: list[int] | None = None, internet_allowed: bool = False) -> dict:
+        """Make only a part of a big town anew, in the background (editor_job): what the area [x, y, w, h] touches and the places of the
+        corrections that wait. internet_allowed as in editor_place_new."""
+        return place_start("quarter", mod_id, area=area, agree=internet_allowed)
 
     @mcp.tool(name="editor_place_estimate")
     def _place_estimate(size: int, alone: bool = False, over: bool = False) -> dict:

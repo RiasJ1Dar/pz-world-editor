@@ -28,7 +28,7 @@ class Files(unittest.TestCase):
         self.assertEqual(bad, {})
 
     def test_js_keys_exist(self):
-        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "place.js", "models.js", "photos.js", "guide.js", "tip.js"))
+        js = "".join((ROOT / "app" / f).read_text(encoding="utf-8") for f in ("app.js", "build.js", "lines.js", "map.js", "district.js", "truth.js", "place.js", "models.js", "photos.js", "guide.js", "tip.js"))
         html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
         used = set(re.findall(r"\bt\('([\w.]+)'", js)) | set(re.findall(r'data-i18n(?:-\w+)?="([\w.]+)"', html))
         have = set(texts("en"))

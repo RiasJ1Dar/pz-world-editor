@@ -25,7 +25,7 @@ from collections import Counter
 from operator import sub
 from pathlib import Path
 
-from . import __version__, basecell, bend, bigmap, churches, decor, district, facade, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, regions, roads, roofs, satellite, services, sheets, shelf, streetnames, streetside, workers, zones
+from . import __version__, basecell, bend, bigmap, churches, decor, district, facade, footprints, ground, jobs, needs, newmap, osm, outline, overture, parking, placement, plangen, planparts, plans, planstore, quarter, regions, roads, roofs, satellite, services, sheets, shelf, streetnames, streetside, workers, zones
 from . import trees as crowns, village
 from .dice import Dice, Used
 
@@ -811,8 +811,10 @@ def _area(rings: list) -> float:
     return sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:]))) / 2 for r in rings)
 
 
-def convert(items: list[dict], m: dict, sky=None) -> dict:
-    """The data on the squares of the map m; writes nothing. sky(frame) -> the pictures of satellite.on_map."""
+def convert(items: list[dict], m: dict, sky=None, only: tuple | None = None, facts: dict | None = None) -> dict:
+    """The data on the squares of the map m; writes nothing. sky(frame) -> the pictures of satellite.on_map.
+    only (x0, y0, x1, y1): just what is near these squares of the map; it comes out as it does with the whole map;
+    facts: what the program has seen in the whole town (out["facts"] of that time), so that a part is judged as it was then."""
     from PIL import Image, ImageDraw
     n, r = m["size"], m["real"]
     x0, y0 = (v * C for v in m["cells"][:2])
@@ -845,8 +847,15 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     named: list = []  # streets with their names
     called: list = []  # the name of each of lines_
     soft = village.surfaces(items, f.put, r["scale"], SOFT, BUILDING["flats"])
+    whole, facts = facts is None, {} if facts is None else facts
+    if whole:
+        facts["soft"] = soft
+    else:
+        soft = {k: facts.get("soft", {}).get(k, v) for k, v in soft.items()}
     if n_ := sum(v is not None for v in soft.values()):
         notes.append(f"Вулиць без асфальту, про які в OpenStreetMap не написано (за сусідніми вулицями й розміром місця): {n_}")
+    if only:
+        items = near(items, f, only)
     land, wet, lots, homes, use_at, lines_, rails, fences, trees, belts, gates, things = [], [], [], [], [], [], [], [], [], [], [], []
     for q in items:
         t = q["tags"]
@@ -1003,10 +1012,15 @@ def convert(items: list[dict], m: dict, sky=None) -> dict:
     for ring in lots:
         lines += _stalls(ring, taken, n, x0, y0, built)
 
-    out = {"lines": lines, "houses": [], "lots": [], "yard": [], "decor": [], "zones": [], "notes": notes, "raster": im, "share": share, "needs": {}, "names": names,
+    out = {"lines": lines, "houses": [], "lots": [], "yard": [], "decor": [], "zones": [], "notes": notes, "raster": im, "share": share, "needs": {}, "names": names, "facts": facts, "whole": whole,
            "count": {"streets": len(streets), "buildings": len(homes), "houses": 0, "fences": 0, "trees": 0}}
     if r["houses"] and homes and r.get("extra"):
         out["fixed"] = _extra(r["extra"], homes, named, f, r["scale"], notes)
+    if fronts := [q for q in homes if q[1].get(FRONT)]:
+        out["fronts"] = []
+        for ring, t, *_ in fronts:
+            a, b, c, d_ = outline._box(ring)
+            out["fronts"].append(((a + c) / 2, (b + d_) / 2, max(4, min(c - a, d_ - b) / 2), t[FRONT]))
     if r["houses"] and homes:
         homes = village.boxes(homes, [q[0] for q in belts if q[2].get("landuse") == "garages"], r["scale"], lambda t: _use(t) or t.get("addr:housenumber"))
         if seen and "works" in seen:
@@ -1606,6 +1620,7 @@ def _kind(ring: list, t: dict, area: float, use_at: list, belts: list) -> str:
 
 
 SIGHTS = {"name", "amenity", "leisure", "attraction", "historic", "castle_type", "sport", "tourism", "disused:amenity", "man_made", "religion"}
+FRONT = "worlded:front"  # the side of its entrance a person has chosen
 WHOSE = "worlded:id"  # which building of the data a house stands for: _tally counts them
 PIECE = "worlded:piece"  # a tag of our own: not the first piece of a bent building
 GUESS = "worlded:floors"  # floors of a block nobody has counted, from the blocks round it
@@ -1681,9 +1696,10 @@ def _works(homes: list, pic, step: int, scale: float, notes: list) -> list:
     return out
 
 
-def _storeys(homes: list, scale: float) -> None:
+def _storeys(homes: list, scale: float, facts: dict | None = None, all_: bool = True) -> None:
     """Floors of the blocks of flats nobody has counted: as in the counted ones near by and of the same years (those of the seventies have
     five, those of the nineties nine). Measured by whole buildings, before they are cut into pieces."""
+    seen = {} if facts is None else facts.setdefault("guess", {})
     known: dict = {}
     ask, whole = [], {}
     for ring, t in homes:  # a building of several parts is as high in all of them
@@ -1711,6 +1727,9 @@ def _storeys(homes: list, scale: float) -> None:
             like = [(e, q[3]) for q in close if (e := math.dist((x, y), q[:2])) < 400]
         some = sorted(n for _, n in sorted(like)[:5])
         n = some[len(some) // 2] if len(some) > 2 else usual
+        if all_ and n:
+            seen[v] = n
+        n = n if all_ else seen.get(v, n)
         for i in parts[v] if n else ():
             homes[i] = homes[i][0], {**homes[i][1], GUESS: str(n)}
 
@@ -1779,6 +1798,11 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
         plain = sum(said) < .5 * len(said)
     else:  # where the blocks are marked as blocks, the rest are none
         plain = village or len(blocks) >= 5
+    seen = out.get("facts", {})
+    if out.get("whole", True):
+        seen |= {"usual": usual, "village": village, "plain": plain}
+    else:
+        usual, village, plain = seen.get("usual", usual), seen.get("village", village), seen.get("plain", plain)
     homes = _traders(homes, belts, scale)
     use_at = _beside(homes, use_at) + _grounds(homes, belts, use_at)
     done: set = set()
@@ -1791,7 +1815,7 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
              for rings, _, q in belts if q.get("landuse") in ("industrial", "retail", "commercial", "farmyard") or q.get("amenity") in ("school", "hospital")]
     exact = m["real"].get("form", "game") == "map"
     homes = list(homes)
-    _storeys(homes, scale)
+    _storeys(homes, scale, out.setdefault("facts", {}), out.get("whole", True))
     if exact:
         homes = _market(homes, scale)
     if exact:  # only its first piece has the shop, the school or the name of a bent building
@@ -1900,13 +1924,18 @@ def _houses(out: dict, homes: list, use_at: list, belts: list, taken: list, m: d
                 have.append(need)
     spare = [q for q in spare if id(q) not in gone]
     added = []
-    if m["real"].get("supply", True) and spare:
+    if not out.get("whole", True):  # a part of a town: its extra shops are where the whole town has them
+        for q in spare:
+            if need := seen.get("shops", {}).get(q[7].get(WHOSE)):
+                q[1], q[3], q[5] = "shop", "", [need]
+    elif m["real"].get("supply", True) and spare:
         heart = [q[0] for q in use_at] or [(q[4][0], q[4][1]) for q in want]
         mx, my = (sorted(q[i] for q in heart)[len(heart) // 2] for i in (0, 1))
         spare.sort(key=lambda q: (q[1] == "home", math.hypot(q[4][0] - mx, q[4][1] - my) * luck.at(*q[4][:2]).uniform(.4, 1.6)))
         for need, q in zip(needs.missing(have, homely), spare[:max(1, len(want) // 8)]):
             q[1], q[3], q[5] = "shop", "", [need]
             added.append(need)
+            seen.setdefault("shops", {})[q[7].get(WHOSE)] = need
     want = _rows(want)
     if added:
         out["notes"].append("Щоб у місті було що шукати, додано: " + ", ".join(f"{needs.NEEDS[q]['uk']} {added.count(q)}" for q in dict.fromkeys(added)))
@@ -3163,7 +3192,10 @@ def _own(out: dict, plans_: dict, kind: str, fl: int, box: tuple, taken: list, n
     what, *sells = kind.split("+")
     if free and _in_a_row(OWN.get(what, what), len(sells), round(max(w, h)), round(min(w, h)), fl):
         free = False  # each shop of a row has its door on the long side, even when the end is nearer to the street
-    far = {s: _far(box, s, taken, n) for s in ("snew" if free else "sn" if wide else "ew")}
+    may = "snew" if free else "sn" if wide else "ew"
+    if (told := _told(out, box)) and told in may:
+        may = told
+    far = {s: _far(box, s, taken, n) for s in may}
     side = min(far, key=lambda s: (far[s] is None, far[s] or 0))
     wide = side in "sn"
     front, deep = (w, h) if wide else (h, w)
@@ -3419,6 +3451,12 @@ def wealth(t: dict, kind: str, fl: int, rnd: random.Random) -> str:
     if kind == "flats" and fl >= 3:
         return "poor"
     return "rich" if luck < .2 else "poor" if luck < .5 else ""
+
+
+def _told(out: dict, box: tuple) -> str | None:
+    """The side a person wants the entrance of this building on."""
+    x, y = box[0] + box[2] / 2, box[1] + box[3] / 2
+    return next((s for a, b, r, s in out.get("fronts", ()) if math.dist((a, b), (x, y)) <= r), None)
 
 
 def _far(box, side: str, taken: list, n: int, reach: int = 40) -> int | None:
@@ -3693,6 +3731,10 @@ def _yards(out: dict, belts: list, taken: list, n: int, x0: int, y0: int, rnd: r
     the game decides when it is first seen (sandbox: animals on ranches)."""
     homes = [h for h in out["houses"] if h["type"] == "home" and h["floors"] < 3]
     share = .3 if len(homes) < village.TOWN / 2 else .05  # a village or the outskirts of a town
+    if out.get("whole", True):
+        out.setdefault("facts", {})["yards"] = share
+    else:
+        share = out["facts"].get("yards", share)
     town: set = set()  # squares of 64 with blocks, shops and offices in them or beside them
     for h in out["houses"]:
         if h["floors"] > 2 or h["type"] not in ("home", "shed", "outbuilding", "farm", "boxes", "industry"):
@@ -3868,12 +3910,14 @@ def drawn_ahead(tell=None, stop: bool = False) -> None:
         now.rest(tell)
 
 
-def _all_of(m: dict, d: dict, agree: bool) -> dict:
-    """What stands on the map of a place, for its data."""
+def _all_of(m: dict, d: dict, agree: bool, only: tuple | None = None, facts: dict | None = None) -> dict:
+    """What stands on the map of a place, for its data. only: see convert()."""
     any_size()
+    if fix := m["real"].get("fix"):
+        d["items"] = [w for v in d["items"] if (w := mended(v, fix.get(v["id"])))]
     m["real"] |= {"date": d["date"], "credit": d["credit"]}
     items = [{**v, "tags": {**v["tags"], WHOSE: v["id"]}} if v["tags"].get("building", "no") != "no" else v for v in d["items"]]
-    q = convert(items, m, (lambda f: satellite.on_map(f, True)) if agree else None)
+    q = convert(items, m, (lambda f: satellite.on_map(f, True)) if agree else None, only, facts)
     if n := sum(v["id"][:5] == "seen/" for v in d["items"]):
         q["notes"].append(f"Будинків, яких немає в OpenStreetMap, додано за знімками згори: {n}")
     elif d.get("bare"):
@@ -3886,10 +3930,62 @@ def _all_of(m: dict, d: dict, agree: bool) -> dict:
         own = newmap.own_cells({"new_map": m})
         q["houses"] = [h for h in q["houses"] if (h["bbox"][0] // C, h["bbox"][1] // C) in own]
         q["decor"] = [v for v in q["decor"] if (v["x"] // C, v["y"] // C) in own]
-    _tally(m, d["items"], q)
+    _tally(m, near(d["items"], frame_of(m), only) if only else d["items"], q)
     f, x0, y0, own = frame_of(m), m["cells"][0] * C, m["cells"][1] * C, newmap.own_cells({"new_map": m})
     m["real"]["places"] = services.places(d["items"], f.put, m["size"], lambda x, y: (int(x + x0) // C, int(y + y0) // C) in own)  # compared with the finished map
     return q
+
+
+# what a person can make of a building that is not right: {"gone": True} or any of {"kind", "floors", "front"}
+KINDS_OF = {"house": "house", "flats": "apartments", "shop": "retail", "office": "office", "works": "industrial", "school": "school", "hospital": "hospital",
+            "church": "church", "garages": "garages", "shed": "shed", "barn": "barn"}
+
+
+def fixed(q: dict) -> dict:
+    """A correction that holds; ValueError says what is wrong."""
+    if q.get("gone"):
+        return {"gone": True}
+    out = {}
+    if q.get("kind"):
+        if q["kind"] not in KINDS_OF:
+            raise ValueError("Немає такого виду будівлі")
+        out["kind"] = q["kind"]
+    if q.get("floors"):
+        if not 1 <= int(q["floors"]) <= plans.MAX_Z:
+            raise ValueError(f"Поверхів може бути від 1 до {plans.MAX_Z}")
+        out["floors"] = int(q["floors"])
+    if q.get("front"):
+        if q["front"] not in TURN:
+            raise ValueError("Сторона входу: n, e, s або w")
+        out["front"] = q["front"]
+    return out
+
+
+def mended(v: dict, fix: dict | None) -> dict | None:
+    """A building of the data as a person has corrected it; None: it is not there at all."""
+    if not fix or "rings" not in v:
+        return v
+    if fix.get("gone"):
+        return None
+    t = dict(v["tags"])
+    if fix.get("kind"):
+        t = {k: w for k, w in t.items() if k.startswith(("building:", "roof:", "addr:", "name"))} | {"building": KINDS_OF[fix["kind"]]}
+    if fix.get("floors"):
+        t = {k: w for k, w in t.items() if k not in ("height", "building:height", "est_height", "building:min_level", "min_height")} | {"building:levels": str(fix["floors"])}
+    if fix.get("front"):
+        t[FRONT] = fix["front"]
+    return {**v, "tags": t}
+
+
+def near(items: list[dict], f: Frame, box: tuple, more: int = 64) -> list[dict]:
+    """Those of the data that lie in a box of the map, or more squares from it."""
+    a, b, c, d = box[0] - more, box[1] - more, box[2] + more, box[3] + more
+    out = []
+    for q in items:
+        pts = [f.put(p) for p in ([q["at"]] if "at" in q else q["line"] if "line" in q else [p for r in q["rings"] for p in r])]
+        if pts and min(p[0] for p in pts) <= c and max(p[0] for p in pts) >= a and min(p[1] for p in pts) <= d and max(p[1] for p in pts) >= b:
+            out.append(q)
+    return out
 
 
 def _tally(m: dict, items: list[dict], q: dict) -> None:
@@ -3910,13 +4006,16 @@ def _tally(m: dict, items: list[dict], q: dict) -> None:
             given += 1
             lost += v["id"] not in there
             real[v["id"]] = {**v, "tags": {**v["tags"], "building:levels": str(fixed[v["id"]])}} if v["id"] in fixed else v
+    lost_, twice = lost, set()
     if lost and (twice := _twice(real, there, f)):
         given, lost = given - len(twice), lost - len(twice)
         q["notes"].append(f"Будівель, чиє місце в даних уже займає інша (намальовані двічі або одна всередині одної): {len(twice)}")
     q["count"] |= {"houses": len(q["houses"]), "tall": sum(h["floors"] > 2 for h in q["houses"]), "given": given, "lost": lost}
     if given:
         q["notes"].append(f"Будівель у даних: {given}, з них на карті: {given - lost} ({100 * (given - lost) / given:.1f} %). Решта менша за найменший будинок гри, стоїть просто на дорозі або зрослася із сусідньою")
-        if t := _truth(m, real, stand, x0, y0):
+        q["stand"], q["each"] = stand, {}
+        q["real"] = {k: [f.whole(r) for r in v["rings"][:1]][0] for k, v in real.items() if k not in (twice if lost_ else ())}
+        if t := _truth(m, real, stand, x0, y0, q["each"]):
             q["count"]["truth"] = t
             q["notes"].append(f"Точність: на своєму місці (до {NEAR} квадратів) стоять {t['place']} % будинків, форму й розмір мають {t['shape']} %")
             if not t["floors"]:
@@ -3964,9 +4063,10 @@ def _twice(real: dict, there: set, f: Frame) -> set:
 NEAR, LIKE = 3, .7  # a building is in its place within so many squares, and has its shape when so much of the two is the same
 
 
-def _truth(m: dict, real: dict, stand: list, x0: int, y0: int) -> dict:
+def _truth(m: dict, real: dict, stand: list, x0: int, y0: int, each: dict | None = None) -> dict:
     """How true the town is, building by building: the shares (%) that stand in their place and have their shape and size (each turned
-    straight, as the game wants it), how many floors the data knows, and those that differ most: [{x, y, far, like, size}]."""
+    straight, as the game wants it), how many floors the data knows, and those that differ most: [{x, y, far, like, size}].
+    each: gets {number of a building: (how far it stands, how alike it is)}."""
     f, group, sets = frame_of(m), {}, {}  # a row of garages is one house of several buildings, a long block several houses of one
     for h, of in stand:
         ids = [v for v in of if v in real]
@@ -4031,6 +4131,8 @@ def _truth(m: dict, real: dict, stand: list, x0: int, y0: int) -> dict:
                 same += max(h["floors"] for h in g["houses"]) == int(v["tags"]["building:levels"])
         n += 1
         rows.append((big, far, like, round(b[0]) + x0, round(b[1]) + y0))
+        if each is not None:
+            each |= dict.fromkeys(g["ids"], (round(far, 1), round(like, 2)))
     if not n:
         return {}
     bad = sorted((r for r in rows if r[0] >= 60 and (r[1] > 8 or r[2] < .5)), key=lambda r: -math.sqrt(r[0]) * (min(1, r[1] / 20) + 1 - r[2]))[:12]
@@ -4139,10 +4241,7 @@ def again(p: dict, agree: bool = False) -> dict:
     m["real"].pop("town", None)
     link.drop(p)
     out = _big(p, m, q, town)
-    keep = {m["city"], *history.forget_bases(p["mod_id"], old.name, ready=lambda name: (old.parent / name / "base.json").exists() and not bigmap.waits(old.parent / name))}  # those that "undo" can bring back stay, others are only a weight on the disk
-    for f in old.parent.iterdir():
-        if f.is_dir() and f.name not in keep and (f / "base.json").exists():
-            shutil.rmtree(f, ignore_errors=True)
+    history.clean_bases(p["mod_id"], old, m["city"])
     return out
 
 
@@ -4155,6 +4254,7 @@ def _big(p: dict, m: dict, q: dict, town: list | None) -> dict:
         bigmap._save(d / "town.json", town)
     bigmap._save(d / services.FILE, m["real"].pop("places", []))
     bigmap._save(d / streetnames.NAMES, q["names"])
+    quarter.save(d, quarter.record(m, q))
     k = min(1, 4096 / max(big.size))
     big.resize((round(big.width * k), round(big.height * k))).save(d / "map.png")
     bigmap.pictures(d, big, m.get("shape"))
@@ -4191,6 +4291,7 @@ def make(p: dict, agree: bool = False, **opts) -> dict:
     if g:
         p.setdefault("ground", {}).setdefault("cells", {}).update(g)
     m["names"] = q["names"]
+    m["kept"] = {k: v if k in ("fix", "real") else [] for k, v in quarter.record(m, q).items()}
     p["new_map"] = m
     at = _start(m, q)
     if q["houses"]:

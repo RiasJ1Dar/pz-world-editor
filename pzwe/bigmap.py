@@ -48,8 +48,9 @@ FEATURES = "features.json.gz"
 FRESH = "not-in-the-mod"  # an empty file in the base while its cells are not in the mod yet
 
 
-def split(p: dict, m: dict, q: dict) -> str:
-    """Write what each part needs to be made on its own. Returns the name of the base."""
+def split(p: dict, m: dict, q: dict, old: Path | None = None, only: set[str] | None = None) -> str:
+    """Write what each part needs to be made on its own. Returns the name of the base.
+    only: just these parts ("i-j") are new (q has what is near them and all the houses), the cells of the others are those of the base old."""
     from . import ground, roads
     name = f"{time.time_ns() // 1000000:x}"
     d = placement.check_writable(placement.MODS_DIR / p["mod_id"] / DIR / name)
@@ -62,7 +63,7 @@ def split(p: dict, m: dict, q: dict) -> str:
     rows = {}
     for i in range(n):
         for j in range(n):
-            if (x0 + i, y0 + j) not in own:
+            if (x0 + i, y0 + j) not in own or only and not any(f"{(i + a) // STEP * STEP}-{(j + b) // STEP * STEP}" in only for a in (-1, 0, 1) for b in (-1, 0, 1)):
                 continue
             raw = raster.crop((i * C, j * C, i * C + C, j * C + C)).tobytes()
             if any(raw):
@@ -75,6 +76,8 @@ def split(p: dict, m: dict, q: dict) -> str:
 
     put = {k: v for k, v in put.items() if v["cells"]}
     parts = [k for k in parts if k in put]
+    if only:
+        put = {k: v for k, v in put.items() if f"{k[0]}-{k[1]}" in only}
 
     def of(a, b, c, e, more):
         side = STEP * C
@@ -100,12 +103,32 @@ def split(p: dict, m: dict, q: dict) -> str:
     more = [z for z in roads.zones_of({"lines": q["lines"] + q["yard"]})]
     from . import zones
     more += zones.wealth_zones({"moved": q["houses"]})
-    _save(d / "zones.json", [z for z in [*q["zones"], *more] if any((int(r[0]) // C, int(r[1]) // C) in own for r in z["rects"])])
+    here = [z for z in [*q["zones"], *more] if any((int(r[0]) // C, int(r[1]) // C) in own for r in z["rects"])]
+    was = _load(old / "base.json") if only else {}
+    if only:
+        mine = {tuple(c) for v in put.values() for c in v["cells"]}
+        new = lambda z: (int(z["rects"][0][0]) // C, int(z["rects"][0][1]) // C) in mine  # noqa: E731
+        here = [z for z in (_load(old / "zones.json") if (old / "zones.json").exists() else []) if not new(z)] + [z for z in here if new(z)]
+        signs = {**{k: v for k, v in was.get("signs", {}).items() if k not in only}, **signs}
+        _take_rest(old, d, {(x0 + i, y0 + j) for i in range(n) for j in range(n)} & own - mine)
+    _save(d / "zones.json", here)
     uses = Counter(tuple(h["own"]) for h in q["houses"] if h.get("own"))
     kinds = sorted(uses, key=str)
     _save(d / "base.json", {"m": m, "mod_id": p["mod_id"], "map": p.get("map", basecell.MAP), "parts": [f"{i}-{j}" for i, j in parts], "signs": signs,
-                            "count": q["count"], "streets": streets(q["lines"]), "taken": sorted({tuple(h["src"]) for h in q["houses"] if not h.get("own")}), "drawn": kinds, "uses": [uses[k] for k in kinds]})
+                            "count": {**was["count"], "houses": len(q["houses"])} if only else q["count"], "streets": was.get("streets", []) if only else streets(q["lines"]), "taken": sorted({tuple(h["src"]) for h in q["houses"] if not h.get("own")}), "drawn": kinds, "uses": [uses[k] for k in kinds]})
     return name
+
+
+def _take_rest(old: Path, d: Path, cells: set) -> None:
+    """The ready cells of an earlier base for one in which only some parts are new."""
+    from .quarter import link
+    features = json.loads(gzip.decompress((old / FEATURES).read_bytes()))
+    (d / "maps").mkdir(exist_ok=True)
+    for x, y in sorted(cells):
+        for n in (f"{x}_{y}.lotheader", f"world_{x}_{y}.lotpack", f"chunkdata_{x}_{y}.bin", f"maps/biomemap_{x}_{y}.png"):
+            if (old / n).exists():
+                link(old / n, d / n)
+        _save(d / f"map-{x}-{y}.json", features.get(f"{x}-{y}", [[], []]))
 
 
 LEVELS = 5

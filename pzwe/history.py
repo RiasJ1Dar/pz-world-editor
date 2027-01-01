@@ -38,7 +38,7 @@ LABELS = {  # editor_api function -> what the step did, for the window's tooltip
     "decor_remove": "Видалення предметів",
     "density_paint": "Пензель густини зомбі", "density_remove": "Видалення густини зомбі",
     "district_put": "Район", "district_remove": "Видалення району", "map_new": "Нова карта", "place_new": "Карта справжнього місця", "place_continue": "Продовження карти міста", "map_change": "Зміна нової карти",
-    "map_link": "Траса до світу гри", "place_again": "Перебудова справжнього місця",
+    "map_link": "Траса до світу гри", "place_again": "Перебудова справжнього місця", "place_quarter": "Перебудова частини міста", "town_fix": "Правка будинку міста",
     "room_rename": "Назви кімнат", "room_rename_remove": "Повернення назв кімнат",
 }
 
@@ -73,6 +73,17 @@ def _base(text: str | None) -> str | None:
         return (json.loads(text or "{}").get("new_map") or {}).get("city")
     except ValueError:
         return None
+
+
+def clean_bases(mod_id: str, old, now: str) -> None:
+    """Take away the bases of big maps (beside the folder old) that neither the present map nor "undo" needs."""
+    import shutil
+
+    from . import bigmap
+    keep = {now, *forget_bases(mod_id, old.name, ready=lambda name: (old.parent / name / "base.json").exists() and not bigmap.waits(old.parent / name))}
+    for f in old.parent.iterdir():
+        if f.is_dir() and f.name not in keep and (f / "base.json").exists():
+            shutil.rmtree(f, ignore_errors=True)
 
 
 def forget_bases(mod_id: str, now: str, most: int = 2, ready=lambda name: True) -> set[str]:

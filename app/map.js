@@ -31,7 +31,7 @@ function renderMap() {
     $('#nmAgain').onclick = () => { if (confirm(t('nmap.againAsk'))) jobStart('again', {agree: true}).catch(e => msg(esc(e.message), 'bad')); };
   }
   const sel = $('#nmAlone'); sel.add(new Option(t('nmap.over'), '2')); if (m.over) sel.value = '2';
-  mapPlaces(m, box, sel);
+  mapPlaces(m, box, sel); renderTruth(box);
   if (S.project.city_left) {
     box.insertAdjacentHTML('beforeend', t('job.unfinished', S.project.city_left));
     $('#nmMore').onclick = () => jobStart('continue', {}).catch(e => msg(esc(e.message), 'bad'));
