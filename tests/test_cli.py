@@ -78,5 +78,18 @@ class Command(unittest.TestCase):
             cli._wait("place_start", {}, print)
 
 
+class Window(unittest.TestCase):
+    def test_nothing_of_the_persons_edge_opens_beside_the_editor(self):
+        import tempfile
+        for running in (True, False):  # one more window on a running editor, and the window of a new one
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "RUNS_DIR", Path(d)), mock.patch.object(app, "EDGE", Path(__file__)), \
+                    mock.patch.object(app.E, "app_running", return_value=running), mock.patch.object(app, "serve"), \
+                    mock.patch.object(app.leftovers, "later"), mock.patch.object(app.subprocess, "run") as run, mock.patch("builtins.print"):
+                app.main([])
+            (command,), _ = run.call_args
+            self.assertLessEqual({"--disable-extensions", "--disable-sync", "--disable-background-mode"}, set(command))
+            self.assertTrue(any(q.startswith("--user-data-dir=" + d) for q in command))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -432,6 +432,16 @@ def _embedded(a) -> int:
     return 0
 
 
+def _window(url: str) -> list[str]:
+    """The command that opens the editor in a window of its own. Its own profile: closing the window ends the app, and the person's Edge is
+    not touched. Edge signs a new profile in with the account of Windows and brings all the person's extensions there, and those open pages
+    of their own beside the editor: so no extensions and no sync in this window."""
+    profile = RUNS_DIR / "_worlded-app-window"
+    profile.mkdir(parents=True, exist_ok=True)
+    return [str(EDGE), f"--app={url}", f"--user-data-dir={profile}", "--window-size=1500,950", "--no-first-run", "--no-default-browser-check",
+            "--disable-extensions", "--disable-sync", "--disable-background-mode"]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Редактор світу (Project Zomboid)")
     ap.add_argument("--port", type=int, default=E.APP_PORT)
@@ -449,8 +459,7 @@ def main(argv=None):
     url = f"http://127.0.0.1:{a.port}/" + (f"?{a.open}" if a.open else "")
     if E.app_running(a.port) and not a.no_window:  # already running: just open one more window on it
         if EDGE.exists():
-            subprocess.run([str(EDGE), f"--app={url}", f"--user-data-dir={RUNS_DIR / '_worlded-app-window'}",
-                            "--window-size=1500,950", "--no-first-run", "--no-default-browser-check"])
+            subprocess.run(_window(url))
         else:
             import webbrowser
             webbrowser.open(url)
@@ -468,11 +477,7 @@ def main(argv=None):
         except KeyboardInterrupt:
             pass
     else:
-        profile = RUNS_DIR / "_worlded-app-window"
-        profile.mkdir(parents=True, exist_ok=True)
-        # its own window profile: closing the window ends the app; the user's Edge is not touched
-        subprocess.run([str(EDGE), f"--app={url}", f"--user-data-dir={profile}", "--window-size=1500,950",
-                        "--no-first-run", "--no-default-browser-check"])
+        subprocess.run(_window(url))
     srv.shutdown()
 
 
