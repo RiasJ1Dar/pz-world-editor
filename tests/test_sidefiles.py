@@ -39,6 +39,8 @@ class SideFiles(unittest.TestCase):
         text = f.read_text(encoding="utf-8")
         self.assertIn(f"x={q['x']}, y={q['y']}", text)
         self.assertIn('local MAP = "T map"', text)
+        # the mod is on, the world was made on another map: registering there stops the loading (seen in the game)
+        self.assertLess(text.index("getLotDirectories():contains(MAP) then return end"), text.index("Basements.getAPIv1()"))
         west = [r for r in gamebasements.places() if r["props"]["StairDirection"] == "S"]
         self.assertIn('stairDir="W"', gamebasements.lua("T", "T map", west))  # the game knows N and not N
         for name in re.findall(r'Access="(\w+)"', text):  # the stairs are looked up in the same map

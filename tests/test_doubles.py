@@ -67,7 +67,11 @@ class Doubles(unittest.TestCase):
         self._take(*CELL)
         lua = placement.MODS_DIR / M / "42" / "media" / "lua" / "shared" / M / doubles.FILE
         old = (self.out / "31_48.lotheader").read_bytes()
+        base = lua.with_name("GameBasements.lua")
+        base.parent.mkdir(parents=True, exist_ok=True)
+        base.write_text("-- of an older version", encoding="utf-8")
         E.project_build(M)
+        self.assertFalse(base.exists() and "older version" in base.read_text(encoding="utf-8"))  # written anew, or not needed
         self.assertIn("{31, 48}", lua.read_text(encoding="utf-8"))
         self.assertEqual((self.out / "31_48.lotheader").read_bytes(), old)
         (self.out / "31_48.lotheader").unlink()

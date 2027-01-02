@@ -71,6 +71,8 @@ def lua(mod_id: str, map_id: str, rows: list[dict]) -> str:
         *(f"    {{ name={basements._lua_str(q['name'])}, x={q['x']}, y={q['y']}, z={q['z']}, w={q['w']}, h={q['h']}, "
           f"properties={_row(q['props'])} }}," for q in rows), "}", "",
         "Events.OnLoadMapZones.Add(function()",
+        "    -- a world without this map: the game would look for basements it has not loaded and stop loading the world",
+        "    if not getWorld():getMetaGrid():getLotDirectories():contains(MAP) then return end",
         "    local api = Basements.getAPIv1()",
         "    api:addBasementDefinitions(MAP, definitions)",
         "    api:addAccessDefinitions(MAP, stairs)",
