@@ -12,6 +12,9 @@ from pzwe import atlas, bigmap, district, house_copy, realmap, shelf, workers  #
 from pzwe.dice import Dice, Used  # noqa: E402
 
 
+HOUSE = ["Polygon", [[[1, 1], [9, 1], [9, 9], [1, 9]]], [["building", "Residential"]]]
+
+
 class Reuse(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
