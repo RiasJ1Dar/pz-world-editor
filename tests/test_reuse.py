@@ -30,7 +30,7 @@ class Reuse(unittest.TestCase):
             else:
                 (d / f"part-{k}.json").write_text(json.dumps({"cells": [[x, 7]]}), encoding="utf-8")
         if ready:
-            (d / bigmap.FEATURES).write_bytes(gzip.compress(json.dumps({"40-7": [["house"], []]}).encode()))
+            (d / bigmap.FEATURES).write_bytes(gzip.compress(json.dumps({"40-7": [[HOUSE], []]}).encode()))
         return d
 
     def test_only_what_changed_is_made(self):
@@ -40,7 +40,7 @@ class Reuse(unittest.TestCase):
         self.assertEqual(bigmap.left(d), ["4-0"])
         self.assertEqual((d / "40_7.lotheader").read_text(encoding="utf-8"), "a 0-0")
         self.assertFalse((d / "41_7.lotheader").exists())
-        self.assertEqual(json.loads((d / "map-40-7.json").read_text(encoding="utf-8")), [["house"], []])
+        self.assertEqual(json.loads((d / "map-40-7.json").read_text(encoding="utf-8")), [[HOUSE], []])
 
     def test_only_the_plans_of_what_is_made_are_drawn(self):
         """The plans of a town are thousands: a part that is made anew needs only those of its own houses."""

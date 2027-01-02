@@ -639,6 +639,8 @@ def project_build(mod_id: str, host: bool = False) -> dict:
         crowd.write(p, out)  # a map made before 0.8 has the same crowd everywhere, in the fields too
     if (out := house_copy.map_dir(mod_id)).is_dir():
         from . import doubles
+        from . import atlas, newmap
+        atlas.mend(out, newmap.own_cells(p))  # a town made before 0.10.0 could make the game fall when its map is opened
         doubles.write(mod_id, out, p)  # cells drawn before 0.9.1 have no such file, and nothing draws them again here
     if host:
         from . import worlds

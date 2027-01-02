@@ -299,7 +299,7 @@ def change(p: dict, alone=None, zombies=None, where: str | None = None) -> dict:
 
 def features(p: dict, cx: int, cy: int) -> tuple[list[tuple], list[tuple]]:
     """What the player's paper map shows of a cell: (water and roads, forest), in blocks of 2 and 4 squares."""
-    from . import roads, zones
+    from . import atlas, roads, zones
     r = ground.rasters(roads.merged(p)).get((cx, cy))
     if not r:
         return [], []
@@ -327,7 +327,7 @@ def features(p: dict, cx: int, cy: int) -> tuple[list[tuple], list[tuple]]:
     out = polys({v for v in used if ground.BY_CODE.get(v) == ground.WATER}, 2, ("water", "river"))
     out += polys({v for v in street if ground.BY_CODE.get(v, "").startswith("asphalt")}, 2, ("highway", "secondary"))
     out += polys({v for v in street if not ground.BY_CODE.get(v, "").startswith("asphalt")}, 2, ("highway", "trail"))
-    return out, polys({ground.KINDS[ground.FOREST][0]}, 4, ("natural", "forest"))
+    return atlas.light(out, atlas.CORNERS - 6000), polys({ground.KINDS[ground.FOREST][0]}, 4, ("natural", "forest"))
 
 
 # ---------------------------------------------------------------- the files of the map folder

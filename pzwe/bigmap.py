@@ -317,6 +317,7 @@ def finish(d: Path, tell=None) -> None:
                 wood[x, y] = [one(v) for v in w]
         (d / FEATURES).write_bytes(gzip.compress(json.dumps(kept, separators=(",", ":")).encode(), 6))  # for reuse() by the next map
         atlas.write(d, atlas.FILES[1], wood)
+        maps = atlas.spread(maps, [tuple(map(int, k.split("-"))) for k in kept])
         atlas.write(d, atlas.FILES[0], maps)  # the last: when it is there, all is
         for f in d.glob("map-*.json"):
             f.unlink()

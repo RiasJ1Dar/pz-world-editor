@@ -36,6 +36,70 @@ class Format(unittest.TestCase):
         self.assertEqual(len(atlas.outline({(0, 0), (1, 1)})), 2)  # touching at a corner
 
 
+def _street(blocks) -> list:
+    """Streets as the ground gives them: a rectangle for each block."""
+    k = atlas.BLOCK
+    return [("Polygon", [[(x * k, y * k), (x * k + k, y * k), (x * k + k, y * k + k), (x * k, y * k + k)]], [("highway", "secondary")]) for x, y in blocks]
+
+
+class Streets(unittest.TestCase):
+    def test_a_slanting_street_has_straight_borders(self):
+        out = atlas.streets(_street({(x, y) for x in range(128) for y in range(128) if abs(x - y) < 4}))
+        self.assertEqual(len(out), 1)
+        self.assertLess(len(out[0][1][0]), 12)
+
+    def test_a_slanting_path_stays_whole(self):
+        out = atlas.streets(_street({(i, i) for i in range(10, 100)}))
+        self.assertEqual(len(out), 1)
+        xs = [x for x, _ in out[0][1][0]]
+        self.assertEqual((min(xs), max(xs)), (20, 200))
+
+    def test_a_yard_inside_a_street_stays_empty(self):
+        out = atlas.streets(_street({(x, y) for x in range(40) for y in range(40) if not (10 <= x < 30 and 10 <= y < 30)}))
+        self.assertEqual([len(f[1]) for f in out], [2])
+        self.assertEqual(atlas._area(out[0][1][0]) + atlas._area(out[0][1][1]), (40 * 40 - 20 * 20) * atlas.BLOCK ** 2)
+
+    def test_streets_of_two_cells_meet(self):
+        whole = {(x, y) for x in range(256) for y in range(128) if abs(y * 3 - x) < 12}
+        left = atlas.streets(_street({q for q in whole if q[0] < 128}))
+        right = atlas.streets(_street({(x - 128, y) for x, y in whole if x >= 128}))
+        ends = [sorted({y for f in fs for r in f[1] for x, y in r if x == e}) for fs, e in ((left, 256), (right, 0))]
+        self.assertTrue(all(ends))
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(ends[0], ends[1])), atlas.BLOCK)
+
+    def test_the_game_can_show_any_cell(self):
+        import random
+        rnd = random.Random(1)
+        full = _street({(rnd.randrange(128), rnd.randrange(128)) for _ in range(7000)})
+        self.assertGreater(atlas.weight(full), atlas.CORNERS)
+        with tempfile.TemporaryDirectory() as d:
+            atlas.write(Path(d), "worldmap.xml", {(40, 40): full})
+            got = atlas.read_cell(Path(d) / "worldmap.xml.bin", 40, 40)
+        self.assertTrue(got)
+        self.assertLessEqual(atlas.weight(got), atlas.CORNERS)
+
+    def test_a_house_over_the_edge_is_in_both_cells(self):
+        house = ("Polygon", [[(200, 250), (300, 250), (300, 290), (200, 290)]], [("building", "Residential")])
+        got = atlas.spread({(40, 40): [house], (41, 40): []}, [(40, 41)])
+        self.assertEqual(got[41, 40][0][1][0][0], (-56, 250))
+        self.assertEqual(got[40, 41][0][1][0][0], (200, -6))
+        self.assertNotIn((41, 41), got)  # not ours
+        self.assertEqual(atlas.spread(got, [(40, 41)]), got)
+
+    def test_an_older_town_is_mended_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            heavy = _street({(x, y) for x in range(0, 128) for y in range(0, 128) if x % 6 == 0 and y % 6 < 4 or y % 30 == 0})
+            self.assertGreater(atlas.weight(heavy), atlas.CORNERS)
+            (d / "worldmap.xml").write_text(atlas.MARK, encoding="utf-8")
+            (d / "worldmap.xml.bin").write_bytes(atlas.to_bytes({(40, 40): heavy}))
+            self.assertTrue(atlas.mend(d))
+            self.assertLessEqual(atlas.weight(atlas.read_cell(d / "worldmap.xml.bin", 40, 40)), atlas.CORNERS)
+            self.assertFalse(atlas.mend(d))
+            (d / "worldmap.xml").write_text("the map of another program", encoding="utf-8")
+            self.assertFalse(atlas.mend(d))
+
+
 class House(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(placement.MODS_DIR / MOD, ignore_errors=True)

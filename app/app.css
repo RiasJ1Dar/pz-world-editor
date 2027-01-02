@@ -267,4 +267,4 @@ button.danger { background: #a3262b; border-color: #a3262b; color: #fff; }
 .tour .ok { color: var(--ok); }
 .tour .bad { color: var(--bad-text); }
 .truth{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.truth h4{margin:0 0 4px}.truth label.chk{display:flex;align-items:center;gap:8px;margin:8px 0}.truth .row,#check .row{flex-wrap:wrap}#ttForm label:not(.chk){display:grid;grid-template-columns:84px minmax(0,1fr);align-items:center;gap:8px;margin:6px 0}#ttForm input[type=number]{width:100%}
-#check ul.tall{max-height:46vh;overflow:auto}
+#check ul.tall{ list-style: none; padding-left: 0;max-height:46vh;overflow:auto}
